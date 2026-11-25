@@ -830,6 +830,16 @@ public static partial class AchievementEngine
         ["漠河", "三亚", "阿克陶", "抚远"];
     private static readonly IReadOnlyList<string> EastRedSunRisesStations = ["东方红", "太阳升"];
 
+    // 「高瞻远瞩」的第二个识别条件：昆明—丽江一线售卖一人软包的四个区间。
+    // 区间按行程的起讫站判定，两个方向都算。
+    private static readonly IReadOnlyList<(string First, string Second)> OnePersonCompartmentSections =
+    [
+        ("昆明", "丽江"),
+        ("丽江", "大理"),
+        ("大理", "鹤庆"),
+        ("鹤庆", "丽江")
+    ];
+
     /// <summary>「经验分阶」的说明尾巴：满分要求、满分经验与变化趋势。
     /// MaxExperience 只在表列上限实际达不到时才覆盖（目前只有「两面一体」）。</summary>
     private sealed record ExperienceChangeNote(
@@ -1454,9 +1464,10 @@ public static partial class AchievementEngine
             NarrativeNote: "你是不是也和你的那个TA一起出行呢",
             Trigger: i => First(i.Trips, trip => IsRomanticDate(Departure(trip)) &&
                 HasCoupledEmu(trip.RollingStock))),
-        new("farsighted", FunJourneys, "view_day_outlined", "高瞻远瞩", "乘坐双层列车的上层席位", 25,
+        new("farsighted", FunJourneys, "view_day_outlined", "高瞻远瞩",
+            "乘坐双层列车的上层席位，或在昆明—丽江、丽江—大理、大理—鹤庆、鹤庆—丽江区间乘坐一人软包", 25,
             NarrativeNote: "再也不怕隔壁列车挡视线了",
-            Trigger: i => First(i.Trips, trip => trip.SeatNumber is not null && Regex.IsMatch(trip.SeatNumber, @"上(?!铺)"))),
+            Trigger: i => First(i.Trips, UnlocksFarsighted)),
         new("extraCarriage", FunJourneys, "rv_hookup", "未雨绸缪", "乘坐一次加车车厢", 15,
             NarrativeNote: "看准站务指示，加车可以加在任何位置",
             Trigger: i => First(i.Trips, trip => HasExtraCarriage(trip.SeatNumber))),
@@ -4532,6 +4543,20 @@ public static partial class AchievementEngine
     private static bool UnlocksSoundSleep(PublicTrip trip) =>
         NormalizedSeatType(trip.SeatType) is "高级软卧" or "高级动卧" &&
         (trip.SeatNumber?.Trim().Contains("下铺", StringComparison.Ordinal) ?? false);
+
+    private static bool UnlocksFarsighted(PublicTrip trip) =>
+        (trip.SeatNumber is not null && Regex.IsMatch(trip.SeatNumber, @"上(?!铺)")) ||
+        RodeOnePersonCompartment(trip);
+
+    private static bool RodeOnePersonCompartment(PublicTrip trip)
+    {
+        if (NormalizedSeatType(trip.SeatType) != "一人软包") return false;
+        var from = NormalizedStation(trip.FromStation);
+        var to = NormalizedStation(trip.ToStation);
+        return OnePersonCompartmentSections.Any(section =>
+            (from == section.First && to == section.Second) ||
+            (from == section.Second && to == section.First));
+    }
 
     private static string? CommonTrainCategory(string value)
     {
