@@ -9,6 +9,7 @@ import 'package:raillog/src/pages/settings/data_sync_settings_page.dart';
 import 'package:raillog/src/pages/settings/display_settings_page.dart';
 import 'package:raillog/src/pages/settings/email_connection_settings_page.dart';
 import 'package:raillog/src/pages/settings/journal_settings_page.dart';
+import 'package:raillog/src/pages/settings/map_animation_settings_page.dart';
 import 'package:raillog/src/pages/settings/my_reviews_page.dart';
 import 'package:raillog/src/pages/settings/ticket_12306_settings_page.dart';
 import 'package:raillog/src/pages/settings/ticket_generator_settings_page.dart';
@@ -54,16 +55,17 @@ class SettingsPage extends StatelessWidget {
                       const SettingsSectionHeader(title: '个性化'),
                       const SizedBox(height: AppSpacing.sm),
                       const SettingsListCard(
-                        children: [_DisplayEntry(), _JournalEntry()],
+                        children: [
+                          _DisplayEntry(),
+                          _MapAnimationEntry(),
+                          _JournalEntry(),
+                        ],
                       ),
                       const SizedBox(height: AppSpacing.xxl),
                       const SettingsSectionHeader(title: '车票'),
                       const SizedBox(height: AppSpacing.sm),
                       const SettingsListCard(
-                        children: [
-                          _TicketGeneratorEntry(),
-                          _TicketOcrEntry(),
-                        ],
+                        children: [_TicketGeneratorEntry(), _TicketOcrEntry()],
                       ),
                       const SizedBox(height: AppSpacing.xxl),
                       const SettingsSectionHeader(title: '数据'),
@@ -85,17 +87,14 @@ class SettingsPage extends StatelessWidget {
                             icon: Icons.handshake_outlined,
                             title: '合作应用',
                             subtitle: '查看 RailLog 的合作应用',
-                            onTap: () => _push(
-                              context,
-                              const PartnerApplicationsPage(),
-                            ),
+                            onTap: () =>
+                                _push(context, const PartnerApplicationsPage()),
                           ),
                           SettingsNavTile(
                             icon: Icons.newspaper_outlined,
                             title: '更新日志',
                             subtitle: '查看最新版本的发布时间与更新内容',
-                            onTap: () =>
-                                _push(context, const UpdateLogPage()),
+                            onTap: () => _push(context, const UpdateLogPage()),
                           ),
                           SettingsNavTile(
                             icon: Icons.groups_outlined,
@@ -257,6 +256,18 @@ class _JournalEntry extends StatelessWidget {
     title: '行程手账',
     subtitle: '手账版式与空白模板导出',
     onTap: () => _push(context, const JournalSettingsPage()),
+  );
+}
+
+class _MapAnimationEntry extends StatelessWidget {
+  const _MapAnimationEntry();
+
+  @override
+  Widget build(BuildContext context) => SettingsNavTile(
+    icon: Icons.map_outlined,
+    title: '地图与动画',
+    subtitle: '不停靠站、地图跟随、自动缩放与时刻表版本',
+    onTap: () => _push(context, const MapAnimationSettingsPage()),
   );
 }
 

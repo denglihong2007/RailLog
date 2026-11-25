@@ -185,34 +185,47 @@ class _TimetableCorrectionSheetState extends State<_TimetableCorrectionSheet> {
     if (picked == null) return;
     setState(() {
       row.arrival = picked;
-      final departure = row.departure;
-      if (departure != null &&
-          departure.isBefore(picked) &&
-          _sameDay(departure, picked)) {
-        row.departure = departure.add(const Duration(days: 1));
-      }
+      _renormalize();
     });
   }
 
   Future<void> _editDeparture(_EditRow row, int index) async {
-    var picked = await _pickTime(
+    final picked = await _pickTime(
       row.departure,
       row.arrival ?? _rowBaseDate(index),
     );
     if (picked == null) return;
-    final arrival = row.arrival;
-    if (arrival != null &&
-        picked.isBefore(arrival) &&
-        _sameDay(picked, arrival)) {
-      picked = picked.add(const Duration(days: 1));
-    }
-    setState(() => row.departure = picked);
+    setState(() {
+      row.departure = picked;
+      _renormalize();
+    });
   }
 
   Future<void> _editPass(_EditRow row, int index) async {
     final picked = await _pickTime(row.passTime, _rowBaseDate(index));
     if (picked == null) return;
-    setState(() => row.passTime = picked);
+    setState(() {
+      row.passTime = picked;
+      _renormalize();
+    });
+  }
+
+  /// 把整条时刻按先后顺序理一遍。
+  ///
+  /// 时间选择器只给时分，日期继承上一站；跨午夜时用户选的「00:15」会落在上一
+  /// 站的同一天，看着比上一站还早。这里统一顺延到次日，保证时刻单调递增，
+  /// 动画时间轴不会出现负的运行时间，也不会因为补录站点把后面整条线推翻。
+  void _renormalize() {
+    DateTime? cursor;
+    DateTime? lift(DateTime? value, DateTime? floor) =>
+        rollForward(value, floor ?? cursor);
+
+    for (final row in _rows) {
+      row.arrival = lift(row.arrival, null);
+      row.passTime = lift(row.passTime, null);
+      row.departure = lift(row.departure, row.arrival ?? row.passTime ?? cursor);
+      cursor = row.departure ?? row.arrival ?? row.passTime ?? cursor;
+    }
   }
 
   /// 点圆点直接在停站/通过之间切换。
@@ -227,6 +240,7 @@ class _TimetableCorrectionSheetState extends State<_TimetableCorrectionSheet> {
         row.kind = _EditKind.stop;
         row.arrival ??= row.passTime;
       }
+      _renormalize();
     });
   }
 
@@ -556,7 +570,3 @@ String _clock(DateTime value) =>
     '${value.hour.toString().padLeft(2, '0')}:'
     '${value.minute.toString().padLeft(2, '0')}';
 
-bool _sameDay(DateTime first, DateTime second) =>
-    first.year == second.year &&
-    first.month == second.month &&
-    first.day == second.day;

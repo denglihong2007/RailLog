@@ -1,7 +1,26 @@
 import 'package:raillog/src/models/timetable_version.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/trip_schedule_times.dart';
+import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/train_service.dart';
+
+/// 一次时刻表读取的结果：拿到的时刻、实际使用的版本，以及读不到时的原因。
+///
+/// 详情页既要把时刻叠到简图上，也要在查不到时告诉用户「换个版本试试」，
+/// 所以把原因一并带出来，而不是静默失败。
+class TripScheduleTimesResult {
+  const TripScheduleTimesResult({this.times, this.version, this.message});
+
+  final TripScheduleTimes? times;
+
+  /// 实际读取用的版本号；没取到版本时为空。
+  final String? version;
+
+  /// 没有匹配到时刻时的原因，用于提示用户。
+  final String? message;
+
+  bool get hasTimes => times != null;
+}
 
 /// 为行程详情读取历史时刻表，并校验它与用户录入的发/到时刻是否一致。
 ///
@@ -12,15 +31,98 @@ class TripScheduleTimeService {
   /// 只缓存成功的匹配：网络失败时下次进入还能再试。
   static final Map<String, TripScheduleTimes> _cache = {};
 
-  static Future<TripScheduleTimes?> load(TripRecord trip) async {
-    final key = _cacheKey(trip);
-    final cached = _cache[key];
-    if (cached != null) return cached;
-    try {
-      final versions = await TrainService.fetchTimetableVersions();
-      final version = resolveTimetableVersion(trip.departureTime, versions);
-      if (version == null) return null;
+  /// 读取失败的结论也缓存一小会儿：切版本时会主动清空，平时不必反复打接口。
+  static final Map<String, TripScheduleTimesResult> _failures = {};
 
+  static List<String>? _versionsCache;
+
+  /// 出发日期附近的两个候选版本；取不到时返回空列表。
+  static Future<List<TimetableVersionOption>> suggestedVersions(
+    DateTime departureTime,
+  ) async {
+    final versions = await _versions();
+    if (versions.isEmpty) return const [];
+    return timetableVersionsAround(departureTime, versions);
+  }
+
+  /// 没有用户手选版本时的默认版本。
+  ///
+  /// 设置里打开「自动推荐」时取与出发日期最接近的版本；关掉时退回原来的
+  /// [resolveTimetableVersion] 规则，老用户的既有表现不变。
+  static Future<String?> defaultVersion(TripRecord trip) async {
+    final versions = await _versions();
+    if (versions.isEmpty) return null;
+    if (MapSettings.instance.autoRecommendTimetableVersion) {
+      final options = timetableVersionsAround(
+        trip.departureTime,
+        versions,
+        limit: 1,
+      );
+      if (options.isNotEmpty) return options.first.version;
+    }
+    return resolveTimetableVersion(trip.departureTime, versions);
+  }
+
+  /// 读一次时刻表；[version] 为空时按默认规则选版本。
+  ///
+  /// 缓存按版本隔离：同一趟车换版本后会重新查，不会把两个版本的时刻混在一起。
+  static Future<TripScheduleTimes?> load(
+    TripRecord trip, {
+    String? version,
+  }) async {
+    final result = await loadWithStatus(trip, version: version);
+    return result.times;
+  }
+
+  static Future<TripScheduleTimesResult> loadWithStatus(
+    TripRecord trip, {
+    String? version,
+  }) async {
+    final versions = await _versions();
+    if (versions.isEmpty) {
+      return const TripScheduleTimesResult(message: '没有取到可用的时刻表数据版本');
+    }
+    var resolvedVersion = version;
+    if (resolvedVersion == null) {
+      if (MapSettings.instance.autoRecommendTimetableVersion) {
+        final recommended = timetableVersionsAround(
+          trip.departureTime,
+          versions,
+          limit: 1,
+        );
+        resolvedVersion = recommended.isEmpty
+            ? null
+            : recommended.first.version;
+      }
+      // 自动推荐取不到（版本号都不是日期）时退回原来的规则。
+      resolvedVersion ??= resolveTimetableVersion(trip.departureTime, versions);
+    }
+    if (resolvedVersion == null) {
+      return const TripScheduleTimesResult(message: '没有与出发日期匹配的时刻表版本');
+    }
+
+    final key = _cacheKey(trip, resolvedVersion);
+    final cached = _cache[key];
+    if (cached != null) {
+      return TripScheduleTimesResult(times: cached, version: resolvedVersion);
+    }
+    final cachedFailure = _failures[key];
+    if (cachedFailure != null) return cachedFailure;
+
+    final result = await _fetch(trip, resolvedVersion);
+    if (result.hasTimes) {
+      _cache[key] = result.times!;
+    } else {
+      _failures[key] = result;
+    }
+    return result;
+  }
+
+  static Future<TripScheduleTimesResult> _fetch(
+    TripRecord trip,
+    String version,
+  ) async {
+    try {
       // 只认同号车次：检索是前缀匹配，退而取其次会把别的车的时刻叠到这条行程上。
       final lookup = await TrainService.lookupHistoricalSchedule(
         trainNumber: trip.trainNumber,
@@ -28,14 +130,24 @@ class TripScheduleTimeService {
         version: version,
         fallbackToFirst: false,
       );
-      if (lookup == null) return null;
+      if (lookup == null) {
+        return TripScheduleTimesResult(
+          version: version,
+          message: '版本 $version 里查不到车次 ${trip.trainNumber}',
+        );
+      }
 
       final indexes = findJourneyStopIndexes(
         lookup.stops,
         trip.fromStation,
         trip.toStation,
       );
-      if (indexes == null) return null;
+      if (indexes == null) {
+        return TripScheduleTimesResult(
+          version: version,
+          message: '版本 $version 的车次不含${trip.fromStation}→${trip.toStation}区间',
+        );
+      }
       final (boardingIndex, alightingIndex) = indexes;
 
       final resolved = TrainService.resolveScheduleDateTimes(
@@ -50,14 +162,43 @@ class TripScheduleTimeService {
         departureTime: trip.departureTime,
         arrivalTime: trip.arrivalTime,
       );
-      if (times != null) _cache[key] = times;
-      return times;
+      if (times == null) {
+        return TripScheduleTimesResult(
+          version: version,
+          message: '版本 $version 的到发时刻与本条行程录入的时间不一致',
+        );
+      }
+      return TripScheduleTimesResult(times: times, version: version);
     } catch (_) {
-      return null;
+      return TripScheduleTimesResult(
+        version: version,
+        message: '读取版本 $version 的时刻表失败',
+      );
     }
   }
 
-  static String _cacheKey(TripRecord trip) => [
+  /// 切换版本后清空缓存，避免新旧版本的数据混用。
+  static void clearCache() {
+    _cache.clear();
+    _failures.clear();
+  }
+
+  static Future<List<String>> _versions() async {
+    final cached = _versionsCache;
+    if (cached != null) return cached;
+    final fetched = await TrainService.fetchTimetableVersions();
+    // 接口偶尔会重复下发同一个版本，去重后下拉里不会出现两条一样的。
+    final versions = <String>[];
+    for (final version in fetched) {
+      if (version.trim().isEmpty || versions.contains(version)) continue;
+      versions.add(version);
+    }
+    if (versions.isNotEmpty) _versionsCache = versions;
+    return versions;
+  }
+
+  static String _cacheKey(TripRecord trip, String version) => [
+    version,
     trip.trainNumber,
     trip.departureTime.toIso8601String(),
     trip.arrivalTime?.toIso8601String() ?? '',

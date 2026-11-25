@@ -15,7 +15,8 @@ const Duration _forwardWindow = Duration(days: 31);
 
 /// 解析版本号为日期；格式不对返回 null。
 DateTime? parseTimetableVersion(String version) {
-  final match = RegExp(r'^(\d{4})\.(\d{2})\.(\d{2})$').firstMatch(version.trim());
+  final match = RegExp(r'^(\d{4})\.(\d{2})\.(\d{2})$')
+      .firstMatch(version.trim());
   if (match == null) return null;
   final year = int.parse(match.group(1)!);
   final month = int.parse(match.group(2)!);
@@ -63,4 +64,75 @@ String? resolveTimetableVersion(DateTime date, List<String> versions) {
     }
   }
   return best.$2;
+}
+
+/// 一个可供选择的时刻表数据版本。
+///
+/// 用户可能遇到「运行图在出发日期附近调整过」的情况：默认的版本规则未必选中用户
+/// 想要的那一版，所以详情页把最接近出发日期的两个版本都列出来让用户自己切换。
+class TimetableVersionOption {
+  const TimetableVersionOption({
+    required this.version,
+    required this.date,
+    this.recommended = false,
+  });
+
+  /// 版本号原始值，形如 `2003.11.25`；接口与缓存都用它。
+  final String version;
+
+  final DateTime date;
+
+  /// 与出发日期最接近的那一版。
+  final bool recommended;
+
+  /// `2003-11-25`，比版本号里的点更贴近中文界面里的日期写法。
+  String get dateLabel {
+    final month = date.month < 10 ? '0${date.month}' : '${date.month}';
+    final day = date.day < 10 ? '0${date.day}' : '${date.day}';
+    return '${date.year}-$month-$day';
+  }
+
+  /// 版本号本身就是日期时只写一遍，避免出现「2025-01-05（2025.01.05）」。
+  String get label {
+    final compact = dateLabel.replaceAll('-', '.');
+    return version == compact ? dateLabel : '$dateLabel（$version）';
+  }
+}
+
+/// 出发日期前后的两个版本：当天生效的那一版，以及之后调整的第一版。
+///
+/// 运行图按日期生效，「出发日期当天生效」就是日期不晚于出发日期的最后一版，
+/// 所以它排在前面并标为推荐；再补上出发日之后的第一个版本，方便用户对照调整后
+/// 的时刻。某一侧没有版本时只返回存在的那一侧；日期解析失败的版本号跳过。
+List<TimetableVersionOption> timetableVersionsAround(
+  DateTime date,
+  List<String> versions, {
+  int limit = 2,
+}) {
+  final target = _dateOnly(date);
+  final parsed = <(DateTime, String)>[];
+  for (final version in versions) {
+    final day = parseTimetableVersion(version);
+    if (day != null) parsed.add((day, version));
+  }
+  if (parsed.isEmpty) return const [];
+  parsed.sort((first, second) {
+    final byDate = first.$1.compareTo(second.$1);
+    return byDate != 0 ? byDate : first.$2.compareTo(second.$2);
+  });
+  final chosen = <(DateTime, String)>[];
+  final before = parsed.lastIndexWhere((entry) => !entry.$1.isAfter(target));
+  if (before >= 0) chosen.add(parsed[before]);
+  final after = parsed.indexWhere((entry) => entry.$1.isAfter(target));
+  if (after >= 0) chosen.add(parsed[after]);
+  // 只剩一侧时 chosen 里只有一项，推荐那一项。
+  final count = limit < 1 ? 1 : limit;
+  return [
+    for (var index = 0; index < chosen.length && index < count; index++)
+      TimetableVersionOption(
+        version: chosen[index].$2,
+        date: chosen[index].$1,
+        recommended: index == 0,
+      ),
+  ];
 }

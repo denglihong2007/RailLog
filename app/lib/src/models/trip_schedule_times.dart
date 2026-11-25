@@ -379,6 +379,21 @@ List<String> stationOccurrenceKeys(List<String> stationNames) {
   return keys;
 }
 
+/// 把 [value] 顺延到不早于 [floor] 的那一天，只动日期、不动时分。
+///
+/// 手动补录时刻时时间选择器只给时分，跨午夜的「00:15」会落在上一站同一天，看着
+/// 比上一站还早。这里统一往后顺延，最多两天，既能覆盖跨午夜，也能防止录错的
+/// 时刻被推得太远。
+DateTime? rollForward(DateTime? value, DateTime? floor) {
+  if (value == null || floor == null) return value;
+  var lifted = value;
+  for (var guard = 0; guard < 2; guard++) {
+    if (!lifted.isBefore(floor)) break;
+    lifted = lifted.add(const Duration(days: 1));
+  }
+  return lifted;
+}
+
 /// 在车次站序里找出上车站与下车站的下标。
 ///
 /// 下车站必须在上车站之后；同名站出现两次（折返）时取上车站之后第一次遇到的那个。

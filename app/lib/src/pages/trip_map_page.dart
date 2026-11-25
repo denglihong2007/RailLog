@@ -12,8 +12,10 @@ enum _DatePreset { all, thisYear, recentYear, custom }
 
 /// 打开地图弹窗里的某趟行程。返回 `true` 表示行程被改动过（例如删除），
 /// 地图需要重新读取数据。
-typedef TripMapTripOpener =
-    Future<bool?> Function(BuildContext context, TripMapTripRef trip);
+typedef TripMapTripOpener = Future<bool?> Function(
+  BuildContext context,
+  TripMapTripRef trip,
+);
 
 class TripMapPage extends StatefulWidget {
   const TripMapPage({super.key, this.trips, this.openTrip});
@@ -38,6 +40,19 @@ class _TripMapPageState extends State<TripMapPage> {
   void initState() {
     super.initState();
     _sourceFuture = _loadSource();
+    // 底图显示层级（文字标注、POI）改在设置里，回到地图要立刻生效，
+    // 不能等下次重新打开页面。
+    MapSettings.instance.addListener(_onMapSettingsChanged);
+  }
+
+  @override
+  void dispose() {
+    MapSettings.instance.removeListener(_onMapSettingsChanged);
+    super.dispose();
+  }
+
+  void _onMapSettingsChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<_MapSourceData> _loadSource() async {
@@ -278,9 +293,8 @@ class _FilterBar extends StatelessWidget {
             const SizedBox(width: 12),
             Text(
               '${data.mappedTripCount}/${data.tripCount} 段轨迹',
-              style: Theme.of(
-                context,
-              ).textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant),
+              style: Theme.of(context).textTheme.labelMedium
+                  ?.copyWith(color: colors.onSurfaceVariant),
             ),
             if (data.missingStations.isNotEmpty) ...[
               const SizedBox(width: 6),
