@@ -1120,7 +1120,8 @@ public static partial class AchievementEngine
                 trips => Percent(HighAltitudeSectionCount(trips), HighAltitudeSections.Count),
                 p => 0.4 * p - 20),
             ChangeNote: new($"{HighAltitudeSections.Count} 段高海拔区间全部行经", "区间数越多，经验越高（线性递增）"),
-            Trigger: i => HighAltitudeSectionCount(i.Trips) >= 3 ? i.LatestTrip : null),
+            Trigger: i => FirstIntersectingSectionThresholdCompletion(
+                i.Trips, AvailableSections(HighAltitudeSections), 3)),
         new("missedEra", Touring, "trending_down", "生不逢时", "行经至少 3 条降标修建且无法恢复的线路的区间", 10,
             MaxExperience: 50,
             NarrativeNote: "高阻牛叉♪降标满地开花♪",
@@ -1131,7 +1132,8 @@ public static partial class AchievementEngine
                 trips => Percent(DowngradedSectionCount(trips), DowngradedSections.Count),
                 p => 0.7 * p - 30),
             ChangeNote: new($"{DowngradedSections.Count} 条降标线路全部行经", "线路数越多，经验越高（线性递增）"),
-            Trigger: i => DowngradedSectionCount(i.Trips) >= 3 ? i.LatestTrip : null),
+            Trigger: i => FirstIntersectingSectionThresholdCompletion(
+                i.Trips, AvailableSections(DowngradedSections), 3)),
         new("hundredThousandKilometers", Milestones, "route_outlined", "轻车熟路", "累计乘车里程至少 100,000 公里", 25,
             NarrativeNote: "你对哪里的印象最深刻呢",
             Progress: (trips, reviews, today, context) => P(trips.Where(trip => trip.MileageKm > 0).Sum(trip => trip.MileageKm), 100000),
@@ -4830,6 +4832,25 @@ public static partial class AchievementEngine
             foreach (var section in availableSections)
                 if (segments.Any(segment => CoversRouteSection(segment, section)))
                     covered.Add(section.Name);
+            if (covered.Count >= required) return trip;
+        }
+        return null;
+    }
+
+    /// <summary>至少行经 <paramref name="required"/> 个不同区段时返回该次行程。
+    /// 与 <see cref="FirstSectionThresholdCompletion"/> 不同，走法与区段有交集即可，不必完整走完。</summary>
+    private static PublicTrip? FirstIntersectingSectionThresholdCompletion(
+        List<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections,
+        int required)
+    {
+        var covered = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var trip in trips)
+        {
+            foreach (var segment in RouteSegments(trip))
+                foreach (var section in availableSections)
+                    if (IntersectsRouteSection(segment, section))
+                        covered.Add(section.Name);
             if (covered.Count >= required) return trip;
         }
         return null;
