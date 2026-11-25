@@ -2626,14 +2626,14 @@ public static partial class AchievementEngine
         trips.Count(trip => IsSubstituteSeat(trip.SeatType));
 
     /// <summary>「象塔一隅」「左右为难」的进度：两个限制（至少 10 次、占二等座行程 1/3 以上）
-    /// 取更严的那个作为目标次数，当前值就是落座该排的次数。</summary>
+    /// 取更严的那个作为目标次数，当前值就是落座该排的次数。无座与不对号入座没有座位号，不计入分母。</summary>
     private static AchievementProgress SeatRowProgress(List<PublicTrip> trips, char row)
     {
         var secondClass = 0;
         var matching = 0;
         foreach (var trip in trips)
         {
-            if (NormalizedSeatType(trip.SeatType) != "二等座") continue;
+            if (!CountsTowardSeatRow(trip)) continue;
             secondClass++;
             if (SeatRow(trip.SeatNumber) == row) matching++;
         }
@@ -3980,6 +3980,16 @@ public static partial class AchievementEngine
         (trip.SeatNumber ?? string.Empty).Contains("无座", StringComparison.Ordinal) ||
         (trip.SeatType ?? string.Empty).Contains("无座", StringComparison.Ordinal);
 
+    /// <summary>不对号入座：座位号里带“不对号”即算（“加3车不对号入座”“99车不对号入座”）。</summary>
+    private static bool IsNonReservedSeat(PublicTrip trip) =>
+        (trip.SeatNumber ?? string.Empty).Contains("不对号", StringComparison.Ordinal) ||
+        (trip.SeatType ?? string.Empty).Contains("不对号", StringComparison.Ordinal);
+
+    /// <summary>「象塔一隅」「左右为难」的分母：只数确实有座位的二等座行程。
+    /// 无座与不对号入座既不会落座某排，也不该抬高 1/3 的门槛。</summary>
+    private static bool CountsTowardSeatRow(PublicTrip trip) =>
+        NormalizedSeatType(trip.SeatType) == "二等座" && !IsNoSeat(trip) && !IsNonReservedSeat(trip);
+
     private static string NormalizedSeatType(string? value)
     {
         var normalized = Regex.Replace(value?.Trim() ?? string.Empty, "[上中下]铺$", string.Empty);
@@ -5275,14 +5285,15 @@ public static partial class AchievementEngine
             : matches.OrderBy(trip => trips.IndexOf(trip)).First();
     }
 
-    /// <summary>「象塔一隅」「左右为难」：二等座行程中落座指定排号至少 10 次且占三分之一以上。</summary>
+    /// <summary>「象塔一隅」「左右为难」：有座位的二等座行程中落座指定排号至少 10 次且占三分之一以上，
+    /// 无座与不对号入座不计入分母。</summary>
     private static PublicTrip? FirstSeatRowCompletion(List<PublicTrip> trips, char row)
     {
         var secondClass = 0;
         var matching = 0;
         foreach (var trip in trips)
         {
-            if (NormalizedSeatType(trip.SeatType) != "二等座") continue;
+            if (!CountsTowardSeatRow(trip)) continue;
             secondClass++;
             if (SeatRow(trip.SeatNumber) != row) continue;
             matching++;
