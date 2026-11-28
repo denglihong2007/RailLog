@@ -3614,20 +3614,14 @@ public static partial class AchievementEngine
     {
         // 同名区段可能有多条走法（天兴洲：京广高铁 / 滠武线；大胜关：京沪高速线 / 宁蓉线……）。
         // 去重只用于展示，判定必须遍历全部走法，否则只认表里排在前面的那一条。
-        return CollectionRequirements(
-            trips,
-            availableSections
-                .GroupBy(section => section.Name, StringComparer.Ordinal)
-                .Select(group => (
-                    Key: group.Key,
-                    Label: SectionLabel(group.ToList()))),
-            trip =>
-            {
-                var segments = RouteSpans(trip);
-                return availableSections
-                    .Where(section => segments.Any(segment => CoversRouteSection(segment, section)))
-                    .Select(section => section.Name);
-            });
+        var coverage = SectionCoverageOf(trips, availableSections);
+        return availableSections
+            .GroupBy(section => section.Name, StringComparer.Ordinal)
+            .Select(group => new AchievementRequirement(
+                group.Key,
+                SectionLabel(group.ToList()),
+                coverage.FirstTripByName.GetValueOrDefault(group.Key)))
+            .ToList();
     }
 
     /// <summary>区段类详细进度的标签：线路（多条用顿号）＋「：」＋名称。</summary>
@@ -3747,7 +3741,7 @@ public static partial class AchievementEngine
 
     private static int AirportStationCount(IEnumerable<PublicTrip> trips) => trips
         .SelectMany(trip => new[] { trip.FromStation, trip.ToStation })
-        .Select(station => Regex.Replace(station.Trim(), "站$", string.Empty))
+        .Select(NormalizedStation)
         .Where(station => station.Contains("机场", StringComparison.Ordinal) || AirportStationsWithoutAirportSuffix.Contains(station))
         .Distinct(StringComparer.Ordinal)
         .Count();
@@ -3791,22 +3785,33 @@ public static partial class AchievementEngine
 
     private static int MaxSameTrainTicketChain(List<PublicTrip> trips)
     {
-        var chainLengths = Enumerable.Repeat(1, trips.Count).ToArray();
-        for (var currentIndex = 0; currentIndex < trips.Count; currentIndex++)
+        // 原来对每趟行程回扫全部更早的行程（O(n²)）。接续只可能发生在「同一车次、
+        // 上一程到达站等于本程出发站」的行程之间，因此按这两个字段归堆；
+        // 堆里被「到达更晚且链不更长」支配的条目永远不会再用到，可以直接丢掉。
+        var candidates = new Dictionary<(string Train, string Station), List<(DateTime Arrival, int Chain)>>();
+        var maximum = 0;
+        foreach (var current in trips)
         {
-            var current = trips[currentIndex];
+            var chain = 1;
             var train = current.TrainNumber.Trim().ToUpperInvariant();
             var from = NormalizedStation(current.FromStation);
-            if (train.Length == 0 || from.Length == 0) continue;
-            for (var previousIndex = 0; previousIndex < currentIndex; previousIndex++)
+            if (train.Length > 0 && from.Length > 0 &&
+                candidates.TryGetValue((train, from), out var previous))
             {
-                var previous = trips[previousIndex];
-                if (previous.ArrivalTime is null || previous.TrainNumber.Trim().ToUpperInvariant() != train ||
-                    NormalizedStation(previous.ToStation) != from || Departure(current) < previous.ArrivalTime) continue;
-                chainLengths[currentIndex] = Math.Max(chainLengths[currentIndex], chainLengths[previousIndex] + 1);
+                var departure = Departure(current);
+                foreach (var (arrival, length) in previous)
+                    if (arrival <= departure && length + 1 > chain) chain = length + 1;
             }
+            if (chain > maximum) maximum = chain;
+            if (train.Length == 0 || current.ArrivalTime is not { } arrivalOfCurrent) continue;
+            var to = NormalizedStation(current.ToStation);
+            if (to.Length == 0) continue;
+            var key = (train, to);
+            if (!candidates.TryGetValue(key, out var next)) candidates[key] = next = [];
+            next.RemoveAll(entry => entry.Arrival >= arrivalOfCurrent && entry.Chain <= chain);
+            next.Add((arrivalOfCurrent, chain));
         }
-        return trips.Count == 0 ? 0 : chainLengths.Max();
+        return maximum;
     }
 
     /// <summary>驾轻就熟：同一车次（忽略空白与大小写）累计乘坐满十次时返回那趟行程。</summary>
@@ -4086,58 +4091,64 @@ public static partial class AchievementEngine
     private static bool IsHardOrSecondClass(PublicTrip trip) =>
         NormalizedSeatType(trip.SeatType) is "硬座" or "二等座";
 
-    /// <summary>某日 00:00-06:00 是否被硬座/二等座行程完整覆盖（可跨多段）。</summary>
-    private static bool NightCovered(List<PublicTrip> trips, DateTime date)
-    {
-        var start = date.Date;
-        var end = start.AddHours(6);
-        var intervals = new List<(DateTime Start, DateTime End)>();
-        foreach (var trip in trips)
-        {
-            if (!IsHardOrSecondClass(trip)) continue;
-            var departure = Departure(trip);
-            var arrival = trip.ArrivalTime ?? departure;
-            if (arrival <= start || departure >= end) continue;
-            intervals.Add((departure < start ? start : departure, arrival > end ? end : arrival));
-        }
-        intervals.Sort((a, b) => a.Start.CompareTo(b.Start));
-        var cursor = start;
-        foreach (var (intervalStart, intervalEnd) in intervals)
-        {
-            if (intervalStart > cursor) break;
-            if (intervalEnd > cursor) cursor = intervalEnd;
-            if (cursor >= end) return true;
-        }
-        return false;
-    }
-
-    private static PublicTrip? LastTripOfNight(List<PublicTrip> trips, DateTime date)
-    {
-        var end = date.Date.AddHours(6);
-        return trips
-            .Where(trip => IsHardOrSecondClass(trip) &&
-                Departure(trip) < end && (trip.ArrivalTime ?? Departure(trip)) > date.Date)
-            .OrderBy(trip => trip.ArrivalTime ?? Departure(trip))
-            .LastOrDefault();
-    }
-
+    /// <summary>连续整夜（00:00-06:00 被硬座/二等座行程完整覆盖）的最长天数，
+    /// 以及首次达到 <paramref name="target"/> 天时当晚到达最晚的那趟行程。</summary>
     private static (int Streak, PublicTrip? Completion) OvernightStreak(
         List<PublicTrip> trips, int target)
     {
         if (trips.Count == 0) return (0, null);
-        var dates = trips
-            .SelectMany(trip => new[]
+        // 原实现按「每个日期都把全部行程扫一遍」判定整夜覆盖，日期跨度大时是
+        // O(天数 × 行程数)。先把行程按夜晚归堆，每晚只合并与之相交的几段。
+        var legsByNight = new Dictionary<DateTime, List<(DateTime Start, DateTime End)>>();
+        var lastOfNight = new Dictionary<DateTime, (PublicTrip Trip, DateTime Arrival)>();
+        var earliest = DateTime.MaxValue;
+        var latest = DateTime.MinValue;
+        foreach (var trip in trips)
+        {
+            var departure = Departure(trip);
+            var arrival = trip.ArrivalTime ?? departure;
+            var departureDate = departure.Date;
+            var arrivalDate = arrival.Date;
+            if (departureDate < earliest) earliest = departureDate;
+            if (departureDate > latest) latest = departureDate;
+            if (arrivalDate < earliest) earliest = arrivalDate;
+            if (arrivalDate > latest) latest = arrivalDate;
+            if (!IsHardOrSecondClass(trip)) continue;
+            var lastDate = arrivalDate > departureDate ? arrivalDate : departureDate;
+            for (var date = departureDate.AddDays(-1); date <= lastDate; date = date.AddDays(1))
             {
-                Departure(trip).Date,
-                (trip.ArrivalTime ?? Departure(trip)).Date
-            })
-            .ToList();
+                var end = date.AddHours(6);
+                if (arrival <= date || departure >= end) continue;
+                if (!legsByNight.TryGetValue(date, out var legs))
+                    legsByNight[date] = legs = [];
+                legs.Add((
+                    departure < date ? date : departure,
+                    arrival > end ? end : arrival));
+                if (!lastOfNight.TryGetValue(date, out var last) || arrival >= last.Arrival)
+                    lastOfNight[date] = (trip, arrival);
+            }
+        }
+
         var streak = 0;
         var maximum = 0;
         PublicTrip? completion = null;
-        for (var date = dates.Min(); date <= dates.Max(); date = date.AddDays(1))
+        for (var date = earliest; date <= latest; date = date.AddDays(1))
         {
-            if (!NightCovered(trips, date))
+            if (!legsByNight.TryGetValue(date, out var legs))
+            {
+                streak = 0;
+                continue;
+            }
+            legs.Sort((left, right) => left.Start.CompareTo(right.Start));
+            var end = date.AddHours(6);
+            var cursor = date;
+            foreach (var (legStart, legEnd) in legs)
+            {
+                if (legStart > cursor) break;
+                if (legEnd > cursor) cursor = legEnd;
+                if (cursor >= end) break;
+            }
+            if (cursor < end)
             {
                 streak = 0;
                 continue;
@@ -4145,7 +4156,7 @@ public static partial class AchievementEngine
             streak++;
             maximum = Math.Max(maximum, streak);
             if (completion is null && streak >= target)
-                completion = LastTripOfNight(trips, date);
+                completion = lastOfNight[date].Trip;
         }
         return (maximum, completion);
     }
@@ -4160,42 +4171,113 @@ public static partial class AchievementEngine
         (string Route, string From, string To) segment) =>
         new(line.Name, segment.Route, segment.From, segment.To);
 
-    private static bool IsHistoricalLineCovered(List<PublicTrip> trips, HistoricalLine line) =>
-        line.Segments.All(segment =>
-            trips.Any(trip => TripCoversSection(trip, HistoricalSection(line, segment))));
+    // 一趟行程是否行经某条百年线路的区段，只由这趟行程本身决定。同一份行程会被 8 轮
+    // 求值（经验回馈）以及进度/明细/分阶回调反复比对，因此按行程对象缓存成位图。
+    private static readonly IReadOnlyList<RailwaySection> HistoricalLineSections =
+        HistoricalLines
+            .SelectMany(line => line.Segments.Select(segment => HistoricalSection(line, segment)))
+            .ToList();
+
+    private static readonly IReadOnlyDictionary<HistoricalLine, int[]> HistoricalLineSectionIndices =
+        BuildHistoricalLineSectionIndices();
+
+    private static readonly IReadOnlyDictionary<HistoricalLine, int> HistoricalLineOrder =
+        HistoricalLines
+            .Select((line, index) => (Line: line, Index: index))
+            .ToDictionary(entry => entry.Line, entry => entry.Index);
+
+    /// <summary>区段下标 → 所属线路下标。一条线路的区段在 HistoricalLineSections 里连续排列。</summary>
+    private static readonly int[] HistoricalSectionLine = BuildHistoricalSectionLine();
+
+    private static int[] BuildHistoricalSectionLine()
+    {
+        var sectionLine = new int[HistoricalLineSections.Count];
+        foreach (var line in HistoricalLines)
+            foreach (var section in HistoricalLineSectionIndices[line])
+                sectionLine[section] = HistoricalLineOrder[line];
+        return sectionLine;
+    }
+
+    // 每条线路的完成下标只取决于这份行程列表；进度、满分、分阶与明细各问一次，再乘上
+    // 8 轮经验回馈，按列表实例缓存后整轮只扫一遍。
+    private static readonly ConditionalWeakTable<List<PublicTrip>, int[]> HistoricalCompletionCache = new();
+
+    private static readonly ConditionalWeakTable<PublicTrip, bool[]> HistoricalCoverageCache = new();
+
+    private static IReadOnlyDictionary<HistoricalLine, int[]> BuildHistoricalLineSectionIndices()
+    {
+        var indices = new Dictionary<HistoricalLine, int[]>();
+        var next = 0;
+        foreach (var line in HistoricalLines)
+        {
+            var sections = new int[line.Segments.Count];
+            for (var index = 0; index < sections.Length; index++) sections[index] = next++;
+            indices[line] = sections;
+        }
+        return indices;
+    }
+
+    private static bool[] HistoricalCoverage(PublicTrip trip) =>
+        HistoricalCoverageCache.GetValue(trip, source =>
+        {
+            var spans = RouteSpans(source);
+            var coverage = new bool[HistoricalLineSections.Count];
+            for (var index = 0; index < coverage.Length; index++)
+                coverage[index] = spans.Any(span =>
+                    CoversRouteSection(span, HistoricalLineSections[index]));
+            return coverage;
+        });
+
+    /// <summary>每条线路在前若干趟行程里全部行经的最早行程下标；永远行经不了为 -1。
+    /// 一趟行程可以同时补上多条线路的区段，因此按行程推进前缀、逐段标记即可。</summary>
+    private static int[] HistoricalLineCompletionIndices(List<PublicTrip> trips) =>
+        HistoricalCompletionCache.GetValue(trips, source =>
+        {
+            var completions = new int[HistoricalLines.Count];
+            Array.Fill(completions, -1);
+            var pending = HistoricalLines.Select(line => line.Segments.Count).ToArray();
+            var remaining = pending.Sum();
+            var done = new bool[HistoricalLineSections.Count];
+            for (var index = 0; index < source.Count && remaining > 0; index++)
+            {
+                var coverage = HistoricalCoverage(source[index]);
+                for (var section = 0; section < coverage.Length; section++)
+                {
+                    if (done[section] || !coverage[section]) continue;
+                    done[section] = true;
+                    remaining--;
+                    var line = HistoricalSectionLine[section];
+                    if (--pending[line] > 0) continue;
+                    completions[line] = index;
+                }
+            }
+            return completions;
+        });
+
+    private static int HistoricalLineCompletionIndex(List<PublicTrip> trips, HistoricalLine line) =>
+        HistoricalLineCompletionIndices(trips)[HistoricalLineOrder[line]];
 
     private static int CompletedHistoricalLineCount(IEnumerable<PublicTrip> trips)
     {
         var list = trips as List<PublicTrip> ?? trips.ToList();
-        return HistoricalLines.Count(line => IsHistoricalLineCovered(list, line));
+        return HistoricalLineCompletionIndices(list).Count(index => index >= 0);
     }
 
     private static PublicTrip? FirstHistoricalLineCompletion(List<PublicTrip> trips, int target)
     {
-        var seen = new List<PublicTrip>();
-        var completed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var trip in trips)
-        {
-            seen.Add(trip);
-            foreach (var line in HistoricalLines)
-            {
-                if (completed.Contains(line.Name)) continue;
-                if (IsHistoricalLineCovered(seen, line)) completed.Add(line.Name);
-            }
-            if (completed.Count >= target) return trip;
-        }
-        return null;
+        // 线路是否在前 N 趟里全部行经，只取决于各段最早被行经的那趟行程，因此不必
+        // 按前缀逐趟重扫：第 target 早的完成点就是解锁行程。
+        var completions = HistoricalLineCompletionIndices(trips)
+            .Where(index => index >= 0)
+            .OrderBy(index => index)
+            .ToList();
+        return completions.Count >= target ? trips[completions[target - 1]] : null;
     }
 
     private static PublicTrip? FirstHistoricalLineTrip(List<PublicTrip> trips, HistoricalLine line)
     {
-        var seen = new List<PublicTrip>();
-        foreach (var trip in trips)
-        {
-            seen.Add(trip);
-            if (IsHistoricalLineCovered(seen, line)) return trip;
-        }
-        return null;
+        var index = HistoricalLineCompletionIndex(trips, line);
+        return index >= 0 ? trips[index] : null;
     }
 
     /// <summary>百年长河的明细格式：广三线：广湛高速线（荔湾所-佛山）、广茂线（狮山西所-三水）。</summary>
@@ -4920,14 +5002,46 @@ public static partial class AchievementEngine
         return null;
     }
 
+    // 附表 5 有二百多座车站，逐趟线性扫一遍太贵；按站名（含旧名别名）建索引直接查。
+    private static readonly IReadOnlyDictionary<string, IReadOnlyList<CapitalStation>> CapitalStationsByName =
+        BuildCapitalStationIndex();
+
+    private static IReadOnlyDictionary<string, IReadOnlyList<CapitalStation>> BuildCapitalStationIndex()
+    {
+        var index = new Dictionary<string, List<CapitalStation>>(StringComparer.Ordinal);
+        foreach (var capital in CapitalStations)
+        {
+            AddCapitalStation(index, capital.Station, capital);
+            foreach (var alias in capital.Aliases) AddCapitalStation(index, alias, capital);
+        }
+        return index.ToDictionary(
+            entry => entry.Key,
+            entry => (IReadOnlyList<CapitalStation>)entry.Value,
+            StringComparer.Ordinal);
+    }
+
+    private static void AddCapitalStation(
+        Dictionary<string, List<CapitalStation>> index, string station, CapitalStation capital)
+    {
+        if (!index.TryGetValue(station, out var capitals)) index[station] = capitals = [];
+        if (!capitals.Contains(capital)) capitals.Add(capital);
+    }
+
     /// <summary>这趟行程到访的附表5 车站（站名与旧站名都按归一化后精确比对）。</summary>
     private static IEnumerable<CapitalStation> CapitalStationsVisitedBy(PublicTrip trip)
     {
-        var stations = new[] { NormalizedStation(trip.FromStation), NormalizedStation(trip.ToStation) };
-        return CapitalStations.Where(capital =>
-            stations.Any(station =>
-                station == capital.Station ||
-                capital.Aliases.Contains(station, StringComparer.Ordinal)));
+        var visited = new List<CapitalStation>(2);
+        foreach (var station in new[]
+                 {
+                     NormalizedStation(trip.FromStation),
+                     NormalizedStation(trip.ToStation)
+                 })
+        {
+            if (!CapitalStationsByName.TryGetValue(station, out var capitals)) continue;
+            foreach (var capital in capitals)
+                if (!visited.Contains(capital)) visited.Add(capital);
+        }
+        return visited;
     }
 
     private static HashSet<string> CapitalCitiesFor(PublicTrip trip) =>
@@ -5533,7 +5647,13 @@ public static partial class AchievementEngine
         if (station.Length > 0) stations.Add(station);
     }
 
-    private static string NormalizedStation(string value) => Regex.Replace(value.Trim(), "站$", string.Empty);
+    // 站名归一化在区段判定里是超热路径（每趟行程 × 每个区段一次），用 EndsWith
+    // 代替 Regex：Trim 已去掉首尾空白，行尾换行不会让两者产生差异。
+    private static string NormalizedStation(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed.EndsWith('站') ? trimmed[..^1] : trimmed;
+    }
 
     private static TimeSpan ValidDuration(PublicTrip trip) =>
         trip.ArrivalTime is not null && trip.ArrivalTime >= Departure(trip)
@@ -5677,21 +5797,66 @@ public static partial class AchievementEngine
             CoversRouteSection(segment, "京广线", "武昌", "广州"));
     }
 
-    private static int SectionCoverageCount(
+    /// <summary>一组区段的覆盖结果：按区段名去重后的第一趟行程，以及「第 N 个区段首次
+    /// 凑齐」对应的行程下标（升序）。</summary>
+    private sealed record SectionCoverage(
+        IReadOnlyDictionary<string, PublicTrip> FirstTripByName,
+        IReadOnlyList<int> SelectionIndices);
+
+    // 「行程 × 区段」是笛卡尔积，同一组输入会被进度、明细、满分、分阶与触发器反复求值，
+    // 再乘上 8 轮经验回馈。结果只取决于这两个入参，按实例缓存。
+    private static readonly ConditionalWeakTable<IReadOnlyList<PublicTrip>,
+        ConcurrentDictionary<IReadOnlyList<RailwaySection>, SectionCoverage>> SectionCoverageCache = new();
+
+    private static SectionCoverage SectionCoverageOf(
         IEnumerable<PublicTrip> trips,
         IReadOnlyList<RailwaySection> availableSections)
     {
-        var covered = new HashSet<string>(StringComparer.Ordinal);
-        var sections = availableSections;
-        foreach (var trip in trips)
-        {
-            var segments = RouteSpans(trip);
-            foreach (var section in sections)
-                if (segments.Any(segment => CoversRouteSection(segment, section)))
-                    covered.Add(section.Name);
-        }
-        return covered.Count;
+        if (trips is not List<PublicTrip> list)
+            return ComputeSectionCoverage(
+                trips as IReadOnlyList<PublicTrip> ?? trips.ToList(), availableSections);
+        var cache = SectionCoverageCache.GetValue(list, _ =>
+            new ConcurrentDictionary<IReadOnlyList<RailwaySection>, SectionCoverage>(
+                ReferenceEqualityComparer.Instance));
+        return cache.GetOrAdd(availableSections, sections => ComputeSectionCoverage(list, sections));
     }
+
+    private static SectionCoverage ComputeSectionCoverage(
+        IReadOnlyList<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections)
+    {
+        var firstIndex = new int[availableSections.Count];
+        Array.Fill(firstIndex, -1);
+        var remaining = availableSections.Count;
+        for (var index = 0; index < trips.Count && remaining > 0; index++)
+        {
+            var segments = RouteSpans(trips[index]);
+            for (var section = 0; section < firstIndex.Length; section++)
+            {
+                if (firstIndex[section] >= 0) continue;
+                if (!segments.Any(segment => CoversRouteSection(segment, availableSections[section]))) continue;
+                firstIndex[section] = index;
+                remaining--;
+            }
+        }
+        // 同名区段可能有多条走法，去重后取最早行经的那一趟。
+        var firstByName = new Dictionary<string, PublicTrip>(StringComparer.Ordinal);
+        var indexByName = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var section = 0; section < firstIndex.Length; section++)
+        {
+            if (firstIndex[section] < 0) continue;
+            var name = availableSections[section].Name;
+            if (indexByName.TryGetValue(name, out var known) && known <= firstIndex[section]) continue;
+            indexByName[name] = firstIndex[section];
+            firstByName[name] = trips[firstIndex[section]];
+        }
+        return new SectionCoverage(firstByName, indexByName.Values.OrderBy(index => index).ToArray());
+    }
+
+    private static int SectionCoverageCount(
+        IEnumerable<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections) =>
+        SectionCoverageOf(trips, availableSections).FirstTripByName.Count;
 
     private static PublicTrip? FirstSectionCompletion(
         List<PublicTrip> trips,
@@ -5710,16 +5875,12 @@ public static partial class AchievementEngine
         IReadOnlyList<RailwaySection> availableSections,
         int required)
     {
-        var covered = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var trip in trips)
-        {
-            var segments = RouteSpans(trip);
-            foreach (var section in availableSections)
-                if (segments.Any(segment => CoversRouteSection(segment, section)))
-                    covered.Add(section.Name);
-            if (covered.Count >= required) return trip;
-        }
-        return null;
+        // 第 k 个区段凑齐的那趟行程，就是按区段名去重后第 k 早的「首次行经」行程。
+        if (required <= 0) return trips.Count > 0 ? trips[0] : null;
+        var coverage = SectionCoverageOf(trips, availableSections);
+        return coverage.SelectionIndices.Count >= required
+            ? trips[coverage.SelectionIndices[required - 1]]
+            : null;
     }
 
     /// <summary>至少行经 <paramref name="required"/> 个不同区段时返回该次行程。
@@ -5745,13 +5906,18 @@ public static partial class AchievementEngine
     private static IReadOnlyList<RailwaySection> AvailableSections(
         IReadOnlyList<RailwaySection> sections)
     {
-        return sections
+        // 同一份静态附表会被进度、明细、满分与分阶反复取用，结果又是区段覆盖缓存的
+        // 键之一；按源列表实例缓存，既省去重复过滤，也让缓存键保持稳定。
+        return AvailableSectionCache.GetValue(sections, source => source
             .Where(section =>
                 SectionStations(section) is { } stations &&
                 TryRouteStation(stations, section.FromStation, out _) &&
                 TryRouteStation(stations, section.ToStation, out _))
-            .ToList();
+            .ToList());
     }
+
+    private static readonly ConditionalWeakTable<IReadOnlyList<RailwaySection>, IReadOnlyList<RailwaySection>>
+        AvailableSectionCache = new();
 
     private static IReadOnlyDictionary<string, int>? SectionStations(RailwaySection section) =>
         section.SpansLines
@@ -5981,10 +6147,7 @@ public static partial class AchievementEngine
         // 统一用整族站序，分段和区段才在同一套序号上比较。
         var stations = FamilyChain(routeName);
         if (stations is null && !spansLines)
-            stations = RouteStations.Value.GetValueOrDefault(routeName) ??
-                RouteStations.Value.FirstOrDefault(item =>
-                    item.Key.Contains(routeName, StringComparison.Ordinal) ||
-                    RouteNameMatches(routeName, item.Key)).Value;
+            stations = RouteStationsByName(routeName);
         if (stations is null) return false;
         if (!TryRouteStation(stations, segment.FromStation, out var from) ||
             !TryRouteStation(stations, segment.ToStation, out var to)) return false;
@@ -5993,6 +6156,18 @@ public static partial class AchievementEngine
         var low = Math.Min(start, end); var high = Math.Max(start, end);
         return Math.Min(from, to) <= low && Math.Max(from, to) >= high;
     }
+
+    // 「行程 × 区段」的组合会把同一条线路名反复送进模糊回退，而回退要线性扫整个
+    // 线路库（近 800 条）。线路库只读，按名缓存查表结果即可。
+    private static readonly ConcurrentDictionary<string, Lazy<IReadOnlyDictionary<string, int>?>> RouteStationsByNameCache = new();
+
+    private static IReadOnlyDictionary<string, int>? RouteStationsByName(string routeName) =>
+        RouteStationsByNameCache.GetOrAdd(routeName, name =>
+            new Lazy<IReadOnlyDictionary<string, int>?>(() =>
+                RouteStations.Value.GetValueOrDefault(name) ??
+                RouteStations.Value.FirstOrDefault(item =>
+                    item.Key.Contains(name, StringComparison.Ordinal) ||
+                    RouteNameMatches(name, item.Key)).Value)).Value;
 
     private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> LoadRouteStations()
     {
