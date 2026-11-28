@@ -24,6 +24,7 @@ const actionLabels: Record<string, string> = {
   'trip.delete': '删除行程',
   'review.delete': '删除评价',
   'review-reaction.delete': '删除评价回应',
+  'rolling-stock.replace': '批量替换车型',
   'ticket-password.set': '设置 PDF 下载密码',
   'ticket-password.clear': '清除 PDF 下载密码',
   'pdf-request.revoke': '撤销 PDF 请求 Key',

@@ -345,6 +345,55 @@ public sealed record AdminPdfRequestPage(
 
 public sealed record AdminPdfCleanupResult(int Removed);
 
+// ---- 车型/编组原始串 ----
+
+/// <summary>
+/// 某个车型/编组原始串及其使用量。已软删除的行程也计入：批量替换是数据
+/// 维护操作，恢复后的旧记录同样需要保持命名一致。
+/// </summary>
+public sealed record AdminRollingStockItem(
+    string Value,
+    long TripCount,
+    long UserCount,
+    long DeletedTripCount);
+
+public sealed record AdminRollingStockPage(
+    long TotalValues,
+    long TotalTrips,
+    long TotalUsers,
+    IReadOnlyList<AdminRollingStockItem> Items);
+
+/// <summary>
+/// 批量查找替换的请求。DryRun 默认为 true：调用方没有明确说明要写库时，
+/// 绝不能仅因漏传字段就改动全站数据。
+/// </summary>
+public sealed record AdminRollingStockReplaceRequest
+{
+    public string? Find { get; init; }
+    public string? Replace { get; init; }
+    public bool CaseSensitive { get; init; }
+    public bool DryRun { get; init; } = true;
+    public bool NotifyUsers { get; init; } = true;
+}
+
+/// <summary>一条将被（或已被）改写的原始串；ResultValue 为空表示替换后不再有车型。</summary>
+public sealed record AdminRollingStockReplaceValue(
+    string Value,
+    string? ResultValue,
+    long TripCount,
+    long UserCount,
+    long DeletedTripCount);
+
+public sealed record AdminRollingStockReplaceResult(
+    bool Applied,
+    long TotalValues,
+    long TotalTrips,
+    long TotalUsers,
+    long DeletedTrips,
+    long NotifiedUsers,
+    bool Truncated,
+    IReadOnlyList<AdminRollingStockReplaceValue> Items);
+
 // ---- 用户等级分界线 ----
 
 /// <summary>某一等级的用户数；Percent 以全部注册用户为分母。</summary>

@@ -2795,6 +2795,21 @@ tr.muted {
   gap: 8px;
 }
 
+/* ---------- 车型批量替换 ---------- */
+.replace-options {
+  display: grid;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.replace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+}
+
 .pill.blue {
   background: var(--blue-soft);
   color: var(--blue);

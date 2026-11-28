@@ -392,6 +392,47 @@ export interface AdminDuplicateResolveResult {
   affectedUsers: number
 }
 
+export interface AdminRollingStockItem {
+  value: string
+  tripCount: number
+  userCount: number
+  deletedTripCount: number
+}
+
+export interface AdminRollingStockPage {
+  totalValues: number
+  totalTrips: number
+  totalUsers: number
+  items: AdminRollingStockItem[]
+}
+
+export interface AdminRollingStockReplaceValue {
+  value: string
+  resultValue: string | null
+  tripCount: number
+  userCount: number
+  deletedTripCount: number
+}
+
+export interface AdminRollingStockReplaceResult {
+  applied: boolean
+  totalValues: number
+  totalTrips: number
+  totalUsers: number
+  deletedTrips: number
+  notifiedUsers: number
+  truncated: boolean
+  items: AdminRollingStockReplaceValue[]
+}
+
+export interface AdminRollingStockReplaceInput {
+  find: string
+  replace: string
+  caseSensitive: boolean
+  dryRun: boolean
+  notifyUsers: boolean
+}
+
 export interface AdminOverview {
   counts: AdminOverviewCounts
   overspeedTripCount: number
@@ -773,6 +814,20 @@ export const api = {
   resolveDuplicates() {
     return request<AdminDuplicateResolveResult>('/api/admin/duplicates/resolve', {
       method: 'POST',
+    })
+  },
+  rollingStocks(query: string, offset: number, limit: number) {
+    const params = new URLSearchParams({
+      offset: String(offset),
+      limit: String(limit),
+    })
+    if (query) params.set('query', query)
+    return request<AdminRollingStockPage>(`/api/admin/rolling-stocks?${params}`)
+  },
+  replaceRollingStocks(input: AdminRollingStockReplaceInput) {
+    return request<AdminRollingStockReplaceResult>('/api/admin/rolling-stocks/replace', {
+      method: 'POST',
+      body: JSON.stringify(input),
     })
   },
   ticketPasswordStatus() {

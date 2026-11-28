@@ -636,6 +636,41 @@ public sealed class AdminController(
         return Ok(result);
     }
 
+    // ---- 车型/编组原始串 ----
+
+    /// <summary>浏览全站行程里出现过的车型/编组原始串，按使用量排序。</summary>
+    [HttpGet("rolling-stocks")]
+    public async Task<ActionResult<AdminRollingStockPage>> GetRollingStocks(
+        [FromQuery] string? query,
+        [FromQuery] int offset = 0,
+        [FromQuery] int limit = 30) =>
+        Ok(await database.GetAdminRollingStocksAsync(query, offset, limit));
+
+    /// <summary>
+    /// 在全部车型原始串里做查找替换：DryRun 时只返回受影响范围与预览，
+    /// 正式执行后改动会同步到客户端，并重算受影响用户的成就。
+    /// </summary>
+    [HttpPost("rolling-stocks/replace")]
+    public async Task<ActionResult<AdminRollingStockReplaceResult>> ReplaceRollingStocks(
+        AdminRollingStockReplaceRequest request)
+    {
+        var (result, error) = await database.ReplaceAdminRollingStocksAsync(request);
+        if (result is null)
+            return BadRequest(new MessageResponse(error ?? "批量替换失败"));
+        if (result.Applied)
+        {
+            var target = request.Replace is { Length: > 0 }
+                ? $"「{request.Find}」→「{request.Replace}」"
+                : $"「{request.Find}」→（空）";
+            await AuditAsync(
+                "rolling-stock.replace",
+                target: target,
+                detail: $"替换 {result.TotalTrips} 条行程 / {result.TotalUsers} 名用户" +
+                        $"（含已删除 {result.DeletedTrips} 条），通知 {result.NotifiedUsers} 人");
+        }
+        return Ok(result);
+    }
+
     // ---- 排行榜 ----
 
     [HttpGet("leaderboards")]
