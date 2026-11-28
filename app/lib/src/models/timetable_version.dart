@@ -82,7 +82,7 @@ class TimetableVersionOption {
 
   final DateTime date;
 
-  /// 与出发日期最接近的那一版。
+  /// 默认推荐给用户的那一版。日期上最该用的那一版查不到这趟车时，会改推荐另一版。
   final bool recommended;
 
   /// `2003-11-25`，比版本号里的点更贴近中文界面里的日期写法。
@@ -104,6 +104,9 @@ class TimetableVersionOption {
 /// 运行图按日期生效，「出发日期当天生效」就是日期不晚于出发日期的最后一版，
 /// 所以它排在前面并标为推荐；再补上出发日之后的第一个版本，方便用户对照调整后
 /// 的时刻。某一侧没有版本时只返回存在的那一侧；日期解析失败的版本号跳过。
+///
+/// 这里只按日期定推荐。调用方若知道「这趟车在某版里查不查得到」，用
+/// [withRecommendationForAvailable] 把推荐改到第一个查得到的版本上。
 List<TimetableVersionOption> timetableVersionsAround(
   DateTime date,
   List<String> versions, {
@@ -133,6 +136,38 @@ List<TimetableVersionOption> timetableVersionsAround(
         version: chosen[index].$2,
         date: chosen[index].$1,
         recommended: index == 0,
+      ),
+  ];
+}
+
+/// 按「有没有这趟车的时刻」重设推荐标记。
+///
+/// [options] 按日期顺序排列，[available] 按同样顺序记录各项是否可用（调用方
+/// 一边探测一边追加，找到第一个可用项就停）。推荐给第一个可用项——日期上最该
+/// 用的那版查不到时，推荐顺延到下一版；全不可用时保留 [options] 原有的推荐
+/// （通常是日期上最该用的那版），保证下拉里始终有且只有一个「推荐」。
+List<TimetableVersionOption> withRecommendationForAvailable(
+  List<TimetableVersionOption> options,
+  List<bool> available,
+) {
+  if (options.isEmpty) return options;
+  var recommended = -1;
+  for (var index = 0; index < options.length; index++) {
+    if (index < available.length && available[index]) {
+      recommended = index;
+      break;
+    }
+  }
+  if (recommended < 0) {
+    recommended = options.indexWhere((option) => option.recommended);
+  }
+  if (recommended < 0) recommended = 0;
+  return [
+    for (var index = 0; index < options.length; index++)
+      TimetableVersionOption(
+        version: options[index].version,
+        date: options[index].date,
+        recommended: index == recommended,
       ),
   ];
 }

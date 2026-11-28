@@ -365,7 +365,7 @@ class _TimetableCard extends StatelessWidget {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('自动推荐数据版本'),
-              subtitle: const Text('按出发日期推荐最接近的两个历史时刻表版本'),
+              subtitle: const Text('按出发日期列出最近的两个历史时刻表版本，优先推荐能查到本趟车的一版'),
               value: settings.autoRecommendTimetableVersion,
               onChanged: settings.setAutoRecommendTimetableVersion,
             ),

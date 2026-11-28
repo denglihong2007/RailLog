@@ -65,6 +65,37 @@ void main() {
     });
   });
 
+  group('withRecommendationForAvailable', () {
+    const versions = ['2024.06.01', '2025.01.05', '2025.02.01'];
+    final options = timetableVersionsAround(DateTime(2025, 1, 10), versions);
+
+    test('日期上最该用的版本查不到时改推荐另一版', () {
+      final marked = withRecommendationForAvailable(options, [false, true]);
+      expect(marked.map((option) => option.recommended), [false, true]);
+      // 顺序保持按日期，不因推荐变化而重排。
+      expect(
+        marked.map((option) => option.version),
+        options.map((option) => option.version),
+      );
+    });
+
+    test('第一版有数据时保持原推荐', () {
+      final marked = withRecommendationForAvailable(options, [true, true]);
+      expect(marked.map((option) => option.recommended), [true, false]);
+    });
+
+    test('两版都查不到时保留日期上的推荐', () {
+      final marked = withRecommendationForAvailable(options, [false, false]);
+      expect(marked.map((option) => option.recommended), [true, false]);
+    });
+
+    test('只有一个候选时它就是推荐', () {
+      final single = timetableVersionsAround(DateTime(2023, 1, 1), versions);
+      final marked = withRecommendationForAvailable(single, [false]);
+      expect(marked.single.recommended, isTrue);
+    });
+  });
+
   group('resolveTimetableVersion', () {
     // 真实的快照间隔结构：2003→2004 与 2016→2017 各有一个超过一年的空档，
     // 约 20% 的日期会走到「按绝对距离取最近」这条回退分支。

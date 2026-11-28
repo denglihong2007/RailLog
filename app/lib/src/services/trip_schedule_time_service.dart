@@ -36,29 +36,40 @@ class TripScheduleTimeService {
 
   static List<String>? _versionsCache;
 
-  /// 出发日期附近的两个候选版本；取不到时返回空列表。
+  /// 出发日期附近的候选版本，取不到时返回空列表。
+  ///
+  /// 「推荐」不只看日期：按日期最该用的那一版可能恰好查不到这趟车（或到发时刻
+  /// 与录入对不上），另一版反而有。这时推荐有的那一版，用户一进详情页就不会先
+  /// 看到「查不到」再去手动切换。两版都查不到时仍推荐日期上最该用的那一版。
   static Future<List<TimetableVersionOption>> suggestedVersions(
-    DateTime departureTime,
+    TripRecord trip,
   ) async {
     final versions = await _versions();
     if (versions.isEmpty) return const [];
-    return timetableVersionsAround(departureTime, versions);
+    final options = timetableVersionsAround(trip.departureTime, versions);
+    if (options.length < 2) return options;
+    final available = <bool>[];
+    for (final option in options) {
+      final result = await _loadForVersion(trip, option.version);
+      available.add(result.hasTimes);
+      // 找到第一个有数据的版本就够定推荐了；后面的等用户真的切过去再查。
+      if (result.hasTimes) break;
+    }
+    return withRecommendationForAvailable(options, available);
   }
 
   /// 没有用户手选版本时的默认版本。
   ///
-  /// 设置里打开「自动推荐」时取与出发日期最接近的版本；关掉时退回原来的
-  /// [resolveTimetableVersion] 规则，老用户的既有表现不变。
+  /// 设置里打开「自动推荐」时取候选里第一个查得到这趟车的版本（日期顺序优先）；
+  /// 关掉时退回原来的 [resolveTimetableVersion] 规则，老用户的既有表现不变。
   static Future<String?> defaultVersion(TripRecord trip) async {
     final versions = await _versions();
     if (versions.isEmpty) return null;
     if (MapSettings.instance.autoRecommendTimetableVersion) {
-      final options = timetableVersionsAround(
-        trip.departureTime,
-        versions,
-        limit: 1,
-      );
-      if (options.isNotEmpty) return options.first.version;
+      final options = await suggestedVersions(trip);
+      for (final option in options) {
+        if (option.recommended) return option.version;
+      }
     }
     return resolveTimetableVersion(trip.departureTime, versions);
   }
@@ -85,14 +96,14 @@ class TripScheduleTimeService {
     var resolvedVersion = version;
     if (resolvedVersion == null) {
       if (MapSettings.instance.autoRecommendTimetableVersion) {
-        final recommended = timetableVersionsAround(
-          trip.departureTime,
-          versions,
-          limit: 1,
-        );
-        resolvedVersion = recommended.isEmpty
-            ? null
-            : recommended.first.version;
+        // 按日期顺序取第一个「真有时刻」的版本，不能直接拿日期上最接近的：
+        // 那一版可能查不到这趟车，而另一版查得到。
+        for (final option in await suggestedVersions(trip)) {
+          if (option.recommended) {
+            resolvedVersion = option.version;
+            break;
+          }
+        }
       }
       // 自动推荐取不到（版本号都不是日期）时退回原来的规则。
       resolvedVersion ??= resolveTimetableVersion(trip.departureTime, versions);
@@ -100,16 +111,23 @@ class TripScheduleTimeService {
     if (resolvedVersion == null) {
       return const TripScheduleTimesResult(message: '没有与出发日期匹配的时刻表版本');
     }
+    return _loadForVersion(trip, resolvedVersion);
+  }
 
-    final key = _cacheKey(trip, resolvedVersion);
+  /// 读某一版并写进缓存。候选版本的可用性探测与正式读取共用它，避免重复打接口。
+  static Future<TripScheduleTimesResult> _loadForVersion(
+    TripRecord trip,
+    String version,
+  ) async {
+    final key = _cacheKey(trip, version);
     final cached = _cache[key];
     if (cached != null) {
-      return TripScheduleTimesResult(times: cached, version: resolvedVersion);
+      return TripScheduleTimesResult(times: cached, version: version);
     }
     final cachedFailure = _failures[key];
     if (cachedFailure != null) return cachedFailure;
 
-    final result = await _fetch(trip, resolvedVersion);
+    final result = await _fetch(trip, version);
     if (result.hasTimes) {
       _cache[key] = result.times!;
     } else {

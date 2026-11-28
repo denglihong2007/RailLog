@@ -1574,7 +1574,7 @@ class _ViaRouteDisplayState extends State<_ViaRouteDisplay> {
   Future<void> _loadScheduleTimes() async {
     final requestId = ++_scheduleRequestId;
     final versions = await TripScheduleTimeService.suggestedVersions(
-      widget.trip.departureTime,
+      widget.trip,
     );
     final saved = await TripPassTimeStore.load(widget.trip);
     final result = await TripScheduleTimeService.loadWithStatus(
