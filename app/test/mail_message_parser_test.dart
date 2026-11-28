@@ -170,6 +170,102 @@ void main() {
       );
     });
 
+    test('候补订单兑现成功通知：没有票种、车次后是半角逗号也能解析', () {
+      final content =
+          '您在中国铁路客户服务中心网站(12306.cn)成功办理了候补购票业务， \n'
+          '成功兑现了2张车票，票款共计98.00元，订单号码\n'
+          'EN20250501。\n'
+          '车票信息如下：\n'
+          '1.张三，2025年05月03日08:12开，北京西站-保定东站，C2201次列车,'
+          '3车07F号，二等座，票价49.0元，检票口3B。\n'
+          '2.李四，2025年05月03日08:12开，北京西站-保定东站，C2201次列车,'
+          '3车07D号，二等座，票价49.0元，检票口3B。\n';
+      final orders = TicketEmailParser.parse(
+        content,
+        messageId: 'waitlist-message',
+        subject: '网上购票系统-候补订单兑现成功通知',
+      );
+
+      expect(orders, hasLength(2));
+      expect(orders.map((order) => order.passengerName), ['张三', '李四']);
+      expect(orders.first.trainCode, 'C2201');
+      expect(orders.first.fromStation, '北京西站');
+      expect(orders.first.toStation, '保定东站');
+      expect(orders.first.coachName, '3');
+      expect(orders.first.seatName, '07F');
+      expect(orders.first.seatType, '二等座');
+      expect(orders.first.price, 49);
+      expect(orders.first.startTime, DateTime(2025, 5, 3, 8, 12));
+      expect(orders.first.sequenceNo, 'EN20250501');
+      expect(orders.first.statusText, '候补兑现');
+      expect(orders.first.canImport, isTrue);
+    });
+
+    test('改签通知：金额里的「00.」不会被当成车票序号', () {
+      final content =
+          '您好！ \n'
+          '您于2025年05月02日在中国铁路客户服务中心网站(12306.cn)成功改签车票2张，'
+          '新车票票款共计147.00元。订单号码 EN60000001。改签后的车票信息如下: \n'
+          '1.张三，2025年05月02日10:34开，北京西站-保定东站，C2201次列车，'
+          '2车05A号，一等座，成人票，票价147.0元，检票口二楼4号检票口，电子客票。\n'
+          '2.李四，2025年05月02日10:34开，北京西站-保定东站，C2201次列车，'
+          '2车05C号，一等座，成人票，票价147.0元，检票口二楼4号检票口，电子客票。\n';
+      final orders = TicketEmailParser.parse(
+        content,
+        messageId: 'reschedule-message',
+        subject: '网上购票系统-用户改签通知',
+      );
+
+      expect(orders, hasLength(2));
+      expect(orders.map((order) => order.passengerName), ['张三', '李四']);
+      expect(orders.first.trainCode, 'C2201');
+      expect(orders.first.fromStation, '北京西站');
+      expect(orders.first.toStation, '保定东站');
+      expect(orders.first.coachName, '2');
+      expect(orders.first.seatName, '05A');
+      expect(orders.first.seatType, '一等座');
+      expect(orders.first.price, 147);
+      expect(orders.first.sequenceNo, 'EN60000001');
+      // 改签通知里的票是改签后的新车票，应该能导入。
+      expect(orders.first.statusText, '改签');
+      expect(orders.first.canImport, isTrue);
+    });
+
+    test('变更到站通知（转发件）：识别为变更后的新车票且可导入', () {
+      final content =
+          '-------- 转发邮件信息 --------\n'
+          '发件人："12306@rails.com.cn" <12306@rails.com.cn>\n'
+          '主题：网上购票系统-用户变更到站通知\n'
+          '尊敬的 张三先生：\n'
+          '您好！\n'
+          '您于2025年05月24日在中国铁路客户服务中心网站(12306.cn)成功变更车票1张，'
+          '新车票票款共计14.50元。 订单号码 E00000001 。变更后的车票信息如下:\n'
+          '1.张三，2025年05月25日10:57开，北京西站-保定东站，C2201次列车，'
+          '13车61号，硬座，成人票，票价14.5元，电子客票。\n'
+          '（4）改签、变更到站、退票相关规则详见退改说明。\n';
+      final orders = TicketEmailParser.parse(
+        content,
+        messageId: 'change-station-message',
+        subject: 'Fw:网上购票系统-用户变更到站通知（张三转发）',
+      );
+
+      expect(orders, hasLength(1));
+      final order = orders.single;
+      expect(order.passengerName, '张三');
+      expect(order.trainCode, 'C2201');
+      expect(order.fromStation, '北京西站');
+      expect(order.toStation, '保定东站');
+      expect(order.startTime, DateTime(2025, 5, 25, 10, 57));
+      expect(order.coachName, '13');
+      expect(order.seatName, '61');
+      expect(order.seatType, '硬座');
+      expect(order.price, 14.5);
+      expect(order.sequenceNo, 'E00000001');
+      // 状态不能写成「变更到站」：那是 canImport 里作废原票的标记。
+      expect(order.statusText, '变更后车票');
+      expect(order.canImport, isTrue);
+    });
+
     test('折行的 GBK 编码主题可以正确还原', () {
       final subject = gbk.encode('网上购票系统-用户支付通知');
       final raw = Uint8List.fromList(
