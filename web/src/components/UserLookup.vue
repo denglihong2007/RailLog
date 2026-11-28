@@ -260,6 +260,17 @@ const achievementIconCodepoints: Record<string, number> = {
   hiking: 0xe313,
   shield_outlined: 0xf379,
   emoji_objects_outlined: 0xf01e,
+  tram: 0xe676,
+  directions_railway: 0xe1da,
+  route: 0xf0561,
+  nights_stay: 0xe430,
+  videogame_asset: 0xe6aa,
+  casino: 0xe143,
+  chair_alt: 0xe14e,
+  grid_view: 0xe2ea,
+  autorenew: 0xe0c1,
+  history_toggle_off: 0xe316,
+  sensor_occupied: 0xf07c1,
 }
 
 const userInitial = computed(() => dashboard.value?.user.displayName.trim().charAt(0) || '旅')
