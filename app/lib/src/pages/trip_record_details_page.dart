@@ -10,6 +10,7 @@ import 'package:raillog/src/models/train_model_parser.dart';
 import 'package:raillog/src/models/timetable_version.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/trip_schedule_times.dart';
+import 'package:raillog/src/models/via_route_reversal.dart';
 import 'package:raillog/src/pages/manual_trip_page.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/pages/settings/ticket_generator_settings_page.dart';
@@ -2525,34 +2526,20 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
     routeSectionIds.add(routeSectionId);
   }
 
-  /// 第 [index] 段是否从上一段的终点原路折返（换向）。
-  ///
-  /// 折返不一定退回到上一段的起点，所以不能只看「首尾同名」：判据是折返后的
-  /// 第一站此前已经走过。数据库给了站序时按站序确认；查不到站序（手动线路或
-  /// 读库失败）时退回「线路名相同 + 首尾相接」——推断式合并只会在折返处把
-  /// 同一条线拆成两段。
+  /// 第 [index] 段是否从上一段的终点原路折返（换向）。判定见
+  /// [isReversalDeparture]：站序读得到时按站序确认，读不到时只认原路退回。
   bool _isReversalDeparture(int index) {
     final segments = widget.trip.viaRouteSegments;
     if (index <= 0 || index >= segments.length) return false;
-    final previous = segments[index - 1];
-    final current = segments[index];
-    final sameRoute =
-        viaRouteLabel(previous.routeName) == viaRouteLabel(current.routeName);
-    if (!_sameStation(previous.toStation, current.fromStation)) return false;
-
-    final previousStations = _routeStations[index - 1];
-    final currentStations = _routeStations[index];
-    if (previousStations != null &&
-        previousStations.length >= 2 &&
-        currentStations != null &&
-        currentStations.length >= 2) {
-      // 折返后的第一站就是上一段来时的前一站：原路退回，必然重复最近一跳。
-      return _sameStation(
-        previousStations[previousStations.length - 2].name,
-        currentStations[1].name,
-      );
-    }
-    return sameRoute && current.routeName.trim().isNotEmpty;
+    List<String>? stationNames(int segmentIndex) => _routeStations[segmentIndex]
+        ?.map((station) => station.name)
+        .toList(growable: false);
+    return isReversalDeparture(
+      previous: segments[index - 1],
+      current: segments[index],
+      previousStations: stationNames(index - 1),
+      currentStations: stationNames(index),
+    );
   }
 
   bool _sameStation(String first, String second) {
