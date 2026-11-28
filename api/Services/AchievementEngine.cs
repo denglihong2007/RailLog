@@ -433,11 +433,11 @@ public static partial class AchievementEngine
             ["K"] = new(Families: ["25A", "25B", "25G", "18", "18A", "19", "19A"]),
             ["V"] = new(Families: ["25A", "25B", "25G", "18", "18A", "19", "19A"]),
             ["Y"] = new(AnyCoach: true),
-            ["L"] = new(AnyCoach: true, AnyBoxcar: true,
+            ["L"] = new(AnyCoach: true,
                 ExcludedCoaches: ["25C", "25Z", "25K", "25T", "19K", "19T", "25DT"]),
-            ["A"] = new(AnyCoach: true, AnyBoxcar: true,
+            ["A"] = new(AnyCoach: true,
                 ExcludedCoaches: ["25C", "25Z", "25K", "25T", "19K", "19T", "25DT"]),
-            ["numeric"] = new(AnyCoach: true, AnyBoxcar: true,
+            ["numeric"] = new(AnyCoach: true,
                 ExcludedCoaches: ["25C", "25Z", "25K", "25T", "19K", "19T", "25DT"])
         };
 
@@ -458,7 +458,7 @@ public static partial class AchievementEngine
             ["V"] = new(Families: ["25A", "25B", "25G", "18", "18A", "19", "19A"]),
             ["Y"] = new(Families: ["25", "25B", "25G", "25Z", "25K", "25T",
                 "19K", "19T", "18", "18A", "19", "19A"]),
-            ["numeric"] = new(AnyCoach: true, AnyBoxcar: true,
+            ["numeric"] = new(AnyCoach: true,
                 ExcludedCoaches: ["25C", "25Z", "25K", "25T", "25DT"])
         };
 
@@ -4244,8 +4244,6 @@ public static partial class AchievementEngine
         if (rule.AnyEmu && model.Category == TrainCategory.EMU) return true;
         if (rule.AnyEarlyEmu && EarlyEmuModels.Any(target =>
             RollingStockModelMatches(model, target.Model))) return true;
-        if (rule.AnyBoxcar && model.Category == TrainCategory.Coach &&
-            model.Model.StartsWith("P", StringComparison.OrdinalIgnoreCase)) return true;
         if (rule.AnyCoach && model.Category == TrainCategory.Coach &&
             !(rule.ExcludedCoaches?.Contains(model.Model, StringComparer.OrdinalIgnoreCase) ?? false))
             return true;
@@ -4255,6 +4253,11 @@ public static partial class AchievementEngine
         if (rule.OptionalModels is { } optional && MatchesAnyModel(model, optional)) return true;
         return false;
     }
+
+    /// <summary>棚车（P 字头）不参与鸟栖泉中判定。</summary>
+    private static bool IsBoxcar(TrainModelParseResult model) =>
+        model.Category == TrainCategory.Coach &&
+        model.Model.StartsWith("P", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>型号精确匹配时同样兼容 CR200J1 / CR200J3 的写法。</summary>
     private static bool MatchesAnyModel(
@@ -4273,7 +4276,10 @@ public static partial class AchievementEngine
         if (!rules.TryGetValue(letter, out var rule)) return false;
         if (rule.YearFrom is int from && Departure(trip).Year < from) return false;
         if (rule.YearTo is int to && Departure(trip).Year > to) return false;
-        var models = TrainModelParser.ParseTrainString(trip.RollingStock);
+        // 机车与棚车不参与车次字母与车底的匹配：只看动车组与客车。
+        var models = TrainModelParser.ParseTrainString(trip.RollingStock)
+            .Where(model => model.Category != TrainCategory.Locomotive && !IsBoxcar(model))
+            .ToList();
         return models.Count > 0 && !models.Any(model => ModelMatchesLetterRule(model, rule));
     }
 
@@ -6435,7 +6441,6 @@ public static partial class AchievementEngine
         bool AnyEmu = false,
         bool AnyCoach = false,
         bool AnyEarlyEmu = false,
-        bool AnyBoxcar = false,
         IReadOnlyList<string>? ExcludedCoaches = null,
         int? YearFrom = null,
         int? YearTo = null);
