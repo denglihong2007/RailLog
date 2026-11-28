@@ -3206,22 +3206,27 @@ public static partial class AchievementEngine
                 NormalizedStation(trip.FromStation) == item.From)))
         .ToList();
 
-    /// <summary>「远古字母」的两类条件：A/N/L 字头（2004–2009）、G 字头（2000 以前）。</summary>
+    /// <summary>「远古字母」的条件：A/N/L 字头（2004–2009）与 G 字头（2000 以前），逐项列出。</summary>
     private static IReadOnlyList<AchievementRequirement> AncientLettersRequirements(
         List<PublicTrip> trips)
     {
-        var anl = First(trips, trip =>
+        PublicTrip? FirstAncientLetter(string letter) => First(trips, trip =>
         {
             var year = Departure(trip).Year;
             return year is >= 2004 and <= 2009 &&
-                Regex.IsMatch(trip.TrainNumber.Trim(), @"^[ANL]\s*\d", RegexOptions.IgnoreCase);
+                Regex.IsMatch(
+                    trip.TrainNumber.Trim(),
+                    "^" + letter + @"\s*\d",
+                    RegexOptions.IgnoreCase);
         });
         var g = First(trips, trip =>
             Departure(trip).Year < 2000 &&
             Regex.IsMatch(trip.TrainNumber.Trim(), @"^G", RegexOptions.IgnoreCase));
         return
         [
-            new AchievementRequirement("ANL", "A/N/L 字头（2004–2009）", anl),
+            new AchievementRequirement("A", "A 字头（2004–2009）", FirstAncientLetter("A")),
+            new AchievementRequirement("N", "N 字头（2004–2009）", FirstAncientLetter("N")),
+            new AchievementRequirement("L", "L 字头（2004–2009）", FirstAncientLetter("L")),
             new AchievementRequirement("G", "G 字头（2000 以前）", g)
         ];
     }
