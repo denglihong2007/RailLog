@@ -2,19 +2,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/ticket_12306_order.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 
-/// 三个导入页共用的步骤标题：圆形图标 + 「步骤 N」 + 标题 + 右侧操作。
+/// 三个导入页共用的区块标题：圆形图标 + 标题 + 右侧操作。
 class TicketImportStepHeader extends StatelessWidget {
   const TicketImportStepHeader({
     super.key,
     required this.icon,
     required this.title,
-    this.step,
     this.trailing,
   });
 
   final IconData icon;
   final String title;
-  final int? step;
   final Widget? trailing;
 
   @override
@@ -34,19 +32,7 @@ class TicketImportStepHeader extends StatelessWidget {
         ),
         const SizedBox(width: 12),
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (step != null)
-                Text(
-                  '步骤 $step',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelMedium?.copyWith(color: colors.primary),
-                ),
-              Text(title, style: Theme.of(context).textTheme.titleMedium),
-            ],
-          ),
+          child: Text(title, style: Theme.of(context).textTheme.titleMedium),
         ),
         ?trailing,
       ],
@@ -85,9 +71,8 @@ class TicketImportEmptyState extends StatelessWidget {
           Text(
             title,
             textAlign: TextAlign.center,
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(color: colors.onSurfaceVariant),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(color: colors.onSurfaceVariant),
           ),
           const SizedBox(height: 6),
           Text(
@@ -118,7 +103,8 @@ class TicketOrderSelectionTile extends StatelessWidget {
     required this.imported,
     required this.enabled,
     required this.onChanged,
-    this.hideStatusWhenImportable = false,
+    this.hideSourceStatus = false,
+    this.alreadyExists = false,
   });
 
   final Ticket12306Order order;
@@ -127,18 +113,34 @@ class TicketOrderSelectionTile extends StatelessWidget {
   final bool enabled;
   final ValueChanged<bool?>? onChanged;
 
-  /// 「邮件导入」「电子发票」这类来源说明不必每张卡片都重复，
-  /// 只显示退票、改签、红字发票等异常状态。
-  final bool hideStatusWhenImportable;
+  /// 「邮件导入」「电子发票」这类来源说明不必每张卡片都重复；
+  /// 退票、改签、候补兑现、红字发票等仍然要显示给用户看。
+  final bool hideSourceStatus;
+
+  /// 本地已有同车次、同日、同区间的行程；仍可手动勾选导入。
+  final bool alreadyExists;
+
+  static const _sourceStatuses = {'邮件导入', '电子发票'};
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final status = imported
         ? '已导入'
-        : hideStatusWhenImportable && order.canImport
+        : !order.canImport
+        ? order.statusText
+        : alreadyExists
+        ? '已有行程'
+        : hideSourceStatus && _sourceStatuses.contains(order.statusText)
         ? ''
         : order.statusText;
+    final statusColor = imported
+        ? colors.primary
+        : !order.canImport
+        ? colors.error
+        : alreadyExists
+        ? colors.tertiary
+        : colors.primary;
     final canToggle = enabled && !imported && onChanged != null;
     return AppCard.filled(
       color: selected ? colors.primaryContainer : colors.surfaceContainerLow,
@@ -204,9 +206,8 @@ class TicketOrderSelectionTile extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 status,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: order.canImport ? colors.primary : colors.error,
-                ),
+                style: Theme.of(context).textTheme.labelMedium
+                    ?.copyWith(color: statusColor),
               ),
             ],
           ],
@@ -225,6 +226,7 @@ class TicketOrderSelectionToolbar extends StatelessWidget {
     required this.allSelected,
     required this.enabled,
     required this.onToggleAll,
+    this.existingCount = 0,
   });
 
   final int selectedCount;
@@ -232,6 +234,9 @@ class TicketOrderSelectionToolbar extends StatelessWidget {
   final bool allSelected;
   final bool enabled;
   final ValueChanged<bool?> onToggleAll;
+
+  /// 其中与本地已有行程重复的条数；「全选」不会勾选这些车票。
+  final int existingCount;
 
   @override
   Widget build(BuildContext context) {
@@ -248,9 +253,20 @@ class TicketOrderSelectionToolbar extends StatelessWidget {
           child: const Text('全选'),
         ),
         const Spacer(),
-        Text(
-          '已选择 $selectedCount / $selectableCount',
-          style: TextStyle(color: colors.onSurfaceVariant),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Text(
+              '已选择 $selectedCount / $selectableCount',
+              style: TextStyle(color: colors.onSurfaceVariant),
+            ),
+            if (existingCount > 0)
+              Text(
+                '$existingCount 条已有行程，全选时不勾选',
+                style: Theme.of(context).textTheme.labelSmall
+                    ?.copyWith(color: colors.onSurfaceVariant),
+              ),
+          ],
         ),
       ],
     );

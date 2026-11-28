@@ -6,14 +6,18 @@ import 'package:raillog/src/pages/settings/ticket_12306_settings_page.dart';
 import 'package:raillog/src/services/ticket_12306_auth_settings.dart';
 import 'package:raillog/src/services/ticket_12306_service.dart';
 import 'package:raillog/src/services/ticket_order_confirmation.dart';
+import 'package:raillog/src/services/trip_import_dedup_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/ticket_order_selection.dart';
 
 class Import12306Page extends StatefulWidget {
-  const Import12306Page({super.key, this.service});
+  const Import12306Page({super.key, this.service, this.existingOrderLookup});
 
   final Ticket12306Service? service;
+
+  /// 去重用的已有行程读取器；测试里注入假实现，避免碰本地数据库。
+  final ExistingOrderLookup? existingOrderLookup;
 
   @override
   State<Import12306Page> createState() => _Import12306PageState();
@@ -22,12 +26,16 @@ class Import12306Page extends StatefulWidget {
 class _Import12306PageState extends State<Import12306Page> {
   late final Ticket12306Service _service =
       widget.service ?? Ticket12306Service();
+  late final ExistingOrderLookup _existingOrderLookup =
+      widget.existingOrderLookup ??
+      TripImportDedupService.findExistingOrderKeys;
   Ticket12306Credentials? _credentials;
   bool _loadingCredentials = true;
   bool _credentialsExpired = false;
   List<Ticket12306Order> _orders = const [];
   final Set<String> _selectedKeys = {};
   final Set<String> _importedKeys = {};
+  Set<String> _existingKeys = const {};
   bool _querying = false;
   bool _importing = false;
   bool _extendedLoaded = false;
@@ -40,6 +48,24 @@ class _Import12306PageState extends State<Import12306Page> {
         (order) => order.canImport && !_importedKeys.contains(order.dedupKey),
       )
       .toList(growable: false);
+
+  /// 「全选」只勾这些；已有行程留给用户自己决定要不要再导入。
+  List<Ticket12306Order> get _autoSelectableOrders => _selectableOrders
+      .where((order) => !_existingKeys.contains(order.dedupKey))
+      .toList(growable: false);
+
+  int get _existingCount => _selectableOrders
+      .where((order) => _existingKeys.contains(order.dedupKey))
+      .length;
+
+  Future<Set<String>> _lookupExisting(List<Ticket12306Order> orders) async {
+    try {
+      return await _existingOrderLookup(orders);
+    } catch (_) {
+      // 本地库读取失败只影响标记，不该阻断导入。
+      return const {};
+    }
+  }
 
   @override
   void initState() {
@@ -86,6 +112,7 @@ class _Import12306PageState extends State<Import12306Page> {
         _orders = const [];
         _extendedLoaded = false;
         _selectedKeys.clear();
+        _existingKeys = const {};
         _message = null;
         _messageIsError = false;
       }
@@ -107,6 +134,7 @@ class _Import12306PageState extends State<Import12306Page> {
     setState(() {
       _querying = true;
       _selectedKeys.clear();
+      _existingKeys = const {};
       _message = null;
       _messageIsError = false;
     });
@@ -166,8 +194,11 @@ class _Import12306PageState extends State<Import12306Page> {
         }
       }
       if (!mounted) return;
+      final existingKeys = await _lookupExisting(merged);
+      if (!mounted) return;
       setState(() {
         _orders = merged;
+        _existingKeys = existingKeys;
         _extendedLoaded = extendedLoaded;
         _messageIsError = warning != null;
         _message =
@@ -198,6 +229,7 @@ class _Import12306PageState extends State<Import12306Page> {
       _orders = const [];
       _extendedLoaded = false;
       _selectedKeys.clear();
+      _existingKeys = const {};
       _message = null;
       _messageIsError = false;
     });
@@ -276,9 +308,13 @@ class _Import12306PageState extends State<Import12306Page> {
 
   void _toggleAll(bool? selected) {
     setState(() {
-      _selectedKeys.clear();
       if (selected == true) {
-        _selectedKeys.addAll(_selectableOrders.map((order) => order.dedupKey));
+        // 已有行程不默认勾选，用户手动勾过的保留。
+        _selectedKeys.addAll(
+          _autoSelectableOrders.map((order) => order.dedupKey),
+        );
+      } else {
+        _selectedKeys.clear();
       }
     });
   }
@@ -302,9 +338,10 @@ class _Import12306PageState extends State<Import12306Page> {
         : AppSpacing.lg;
     final credentials = _credentials;
     final selectable = _selectableOrders;
+    final autoSelectable = _autoSelectableOrders;
     final allSelected =
-        selectable.isNotEmpty &&
-        selectable.every((order) => _selectedKeys.contains(order.dedupKey));
+        autoSelectable.isNotEmpty &&
+        autoSelectable.every((order) => _selectedKeys.contains(order.dedupKey));
 
     return Scaffold(
       appBar: AppBar(
@@ -335,7 +372,6 @@ class _Import12306PageState extends State<Import12306Page> {
                   ),
                   const SizedBox(height: 20),
                   TicketImportStepHeader(
-                    step: 1,
                     icon: Icons.train_outlined,
                     title: '选择待导入车票',
                     trailing: IconButton.filledTonal(
@@ -352,7 +388,8 @@ class _Import12306PageState extends State<Import12306Page> {
                   const SizedBox(height: 8),
                   Text(
                     '读取近 1 个月的 12306 订单；完成人证核验后可加载电子发票和本人车票。'
-                    '勾选后逐条确认导入，不会自动写入。',
+                    '勾选后逐条确认导入，不会自动写入。'
+                    '与已有行程重复的车票会被标记，全选时不会勾选。',
                     style: TextStyle(color: colors.onSurfaceVariant),
                   ),
                   const SizedBox(height: 12),
@@ -377,6 +414,7 @@ class _Import12306PageState extends State<Import12306Page> {
                       selectedCount: _selectedKeys.length,
                       selectableCount: selectable.length,
                       allSelected: allSelected,
+                      existingCount: _existingCount,
                       enabled: !_importing && !_querying,
                       onToggleAll: _toggleAll,
                     ),
@@ -386,6 +424,7 @@ class _Import12306PageState extends State<Import12306Page> {
                       order: order,
                       selected: _selectedKeys.contains(order.dedupKey),
                       imported: _importedKeys.contains(order.dedupKey),
+                      alreadyExists: _existingKeys.contains(order.dedupKey),
                       enabled: !_importing && !_querying,
                       onChanged: order.canImport
                           ? (value) => _toggleOrder(order, value)

@@ -4,19 +4,27 @@ import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/ticket_12306_order.dart';
 import 'package:raillog/src/services/ticket_invoice_import_service.dart';
 import 'package:raillog/src/services/ticket_order_confirmation.dart';
+import 'package:raillog/src/services/trip_import_dedup_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/ticket_order_selection.dart';
 
 class ImportInvoicePage extends StatefulWidget {
-  const ImportInvoicePage({super.key});
+  const ImportInvoicePage({super.key, this.existingOrderLookup});
+
+  /// 去重用的已有行程读取器；测试里注入假实现，避免碰本地数据库。
+  final ExistingOrderLookup? existingOrderLookup;
 
   @override
   State<ImportInvoicePage> createState() => _ImportInvoicePageState();
 }
 
 class _ImportInvoicePageState extends State<ImportInvoicePage> {
+  late final ExistingOrderLookup _existingOrderLookup =
+      widget.existingOrderLookup ??
+      TripImportDedupService.findExistingOrderKeys;
   final Set<String> _selectedKeys = {};
   final Set<String> _importedKeys = {};
+  Set<String> _existingKeys = const {};
   List<Ticket12306Order> _orders = const [];
   List<String> _failures = const [];
   bool _isReading = false;
@@ -41,6 +49,24 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
         (order) => order.canImport && !_importedKeys.contains(order.dedupKey),
       )
       .toList(growable: false);
+
+  /// 「全选」只勾这些；已有行程留给用户自己决定要不要再导入。
+  List<Ticket12306Order> get _autoSelectableOrders => _selectableOrders
+      .where((order) => !_existingKeys.contains(order.dedupKey))
+      .toList(growable: false);
+
+  int get _existingCount => _selectableOrders
+      .where((order) => _existingKeys.contains(order.dedupKey))
+      .length;
+
+  Future<Set<String>> _lookupExisting(List<Ticket12306Order> orders) async {
+    try {
+      return await _existingOrderLookup(orders);
+    } catch (_) {
+      // 本地库读取失败只影响标记，不该阻断导入。
+      return const {};
+    }
+  }
 
   Future<void> _pickFiles() async {
     if (_isBusy) return;
@@ -144,8 +170,11 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
   }) async {
     final batch = TicketInvoiceImportService.importFiles(files);
     if (!mounted) return;
+    final existingKeys = await _lookupExisting(batch.orders);
+    if (!mounted) return;
     setState(() {
       _orders = batch.orders;
+      _existingKeys = existingKeys;
       _failures = batch.failures;
       _selectedKeys.clear();
       _importedKeys.clear();
@@ -153,9 +182,10 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
       _message = _describeBatch(batch, truncated);
     });
 
-    // 只有一条可导入行程时跳过列表，直接进入逐条确认。
+    // 只有一条可导入行程、且本地还没有它时，跳过列表直接进入逐条确认。
     final importable = batch.orders.where((order) => order.canImport).toList();
-    if (importable.length == 1) {
+    if (importable.length == 1 &&
+        !existingKeys.contains(importable.single.dedupKey)) {
       _selectedKeys.add(importable.single.dedupKey);
       await _startImport(importable);
     }
@@ -240,9 +270,13 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
   void _toggleAll(bool? selected) {
     if (_isBusy) return;
     setState(() {
-      _selectedKeys.clear();
       if (selected == true) {
-        _selectedKeys.addAll(_selectableOrders.map((order) => order.dedupKey));
+        // 已有行程不默认勾选，用户手动勾过的保留。
+        _selectedKeys.addAll(
+          _autoSelectableOrders.map((order) => order.dedupKey),
+        );
+      } else {
+        _selectedKeys.clear();
       }
     });
   }
@@ -303,9 +337,10 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
         : AppSpacing.lg;
     final colors = Theme.of(context).colorScheme;
     final selectable = _selectableOrders;
+    final autoSelectable = _autoSelectableOrders;
     final allSelected =
-        selectable.isNotEmpty &&
-        selectable.every((order) => _selectedKeys.contains(order.dedupKey));
+        autoSelectable.isNotEmpty &&
+        autoSelectable.every((order) => _selectedKeys.contains(order.dedupKey));
     final selectedOrders = _orders
         .where((order) => _selectedKeys.contains(order.dedupKey))
         .toList(growable: false);
@@ -328,7 +363,6 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
           ),
           const SizedBox(height: 20),
           TicketImportStepHeader(
-            step: 1,
             icon: Icons.train_outlined,
             title: '选择待导入车票',
             trailing: IconButton.filledTonal(
@@ -344,7 +378,8 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
           ),
           const SizedBox(height: 8),
           Text(
-            '解析所选电子发票后勾选车票，逐条确认导入，不会自动写入。',
+            '解析所选电子发票后勾选车票，逐条确认导入，不会自动写入。'
+            '与已有行程重复的车票会被标记，全选时不会勾选。',
             style: TextStyle(color: colors.onSurfaceVariant),
           ),
           const SizedBox(height: 12),
@@ -375,6 +410,7 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
               selectedCount: _selectedKeys.length,
               selectableCount: selectable.length,
               allSelected: allSelected,
+              existingCount: _existingCount,
               enabled: !_isBusy,
               onToggleAll: _toggleAll,
             ),
@@ -384,8 +420,9 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
               order: order,
               selected: _selectedKeys.contains(order.dedupKey),
               imported: _importedKeys.contains(order.dedupKey),
+              alreadyExists: _existingKeys.contains(order.dedupKey),
               enabled: !_isBusy,
-              hideStatusWhenImportable: true,
+              hideSourceStatus: true,
               onChanged: order.canImport
                   ? (value) => _toggleOrder(order, value)
                   : null,
