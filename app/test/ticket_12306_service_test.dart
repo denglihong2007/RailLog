@@ -199,36 +199,36 @@ void main() {
   group('Ticket12306Service.parsePersonalTicket', () {
     test('maps 本人车票 payload fields into a trip order', () {
       final parsed = Ticket12306Service.parsePersonalTicket(const {
-        'local_start_time': '202611081633',
-        'local_arrive_time': '202611081723',
-        'start_date': '2026-11-08',
-        'start_time': '16:33',
-        'arrive_date': '20261108',
-        'arrive_time': '17:23',
-        'train_code': 'D1937',
-        'board_train_code': 'D1937',
-        'from_station_name': '广元',
-        'to_station_name': '绵阳',
+        'local_start_time': '202609011200',
+        'local_arrive_time': '202609011230',
+        'start_date': '2026-09-01',
+        'start_time': '12:00',
+        'arrive_date': '20260901',
+        'arrive_time': '12:30',
+        'train_code': 'D2286',
+        'board_train_code': 'D2286',
+        'from_station_name': '天津',
+        'to_station_name': '北京南',
         'distance': '165',
-        'passenger_name': '邓力洪',
+        'passenger_name': '张三',
         'seat_type_name': '二等座',
         'coach_name': '99',
         'seat_name': '无座',
         'ticket_price': '750',
         'status_name': '已出站',
-        'sequence_no': 'YD18073845',
-        'ext_ticket_no': '4541370001110900001562026',
+        'sequence_no': 'YD00000001',
+        'ext_ticket_no': '4541370001110900000000001',
       });
 
       expect(parsed, isNotNull);
-      expect(parsed!.trainCode, 'D1937');
-      expect(parsed.fromStation, '广元');
-      expect(parsed.toStation, '绵阳');
-      expect(parsed.startTime, DateTime(2026, 11, 8, 16, 33));
-      expect(parsed.arriveTime, DateTime(2026, 11, 8, 17, 23));
+      expect(parsed!.trainCode, 'D2286');
+      expect(parsed.fromStation, '天津');
+      expect(parsed.toStation, '北京南');
+      expect(parsed.startTime, DateTime(2026, 9, 1, 12));
+      expect(parsed.arriveTime, DateTime(2026, 9, 1, 12, 30));
       expect(parsed.distance, 165);
       expect(parsed.price, 75);
-      expect(parsed.passengerName, '邓力洪');
+      expect(parsed.passengerName, '张三');
       expect(parsed.statusText, '已出站');
       expect(parsed.canImport, isTrue);
     });
