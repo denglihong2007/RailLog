@@ -35,7 +35,18 @@ public sealed record AchievementRequirement(string Key, string Label, PublicTrip
 {
     public bool Completed => Trip is not null;
 }
-public sealed record AchievementReview(string EntityType, string EntityKey);
+/// <summary>用户发表的一条评价。TripId 是该评价绑定的行程（换乘评价取第一程），
+/// 评价类成就用它定位「达成要求的那条评价」对应的解锁行程。</summary>
+public sealed record AchievementReview(
+    long Id,
+    string EntityType,
+    string EntityKey,
+    DateTime CreatedAt,
+    long? TripId);
+
+/// <summary>用户评价收到的一条回复。TripId 是所属评价绑定的行程，
+/// 用于「交口称赞」「有口皆碑」定位跨过门槛的那条回复。</summary>
+public sealed record AchievementReaction(long ReviewId, DateTime CreatedAt, long? TripId);
 /// <summary>成就计算上下文。</summary>
 public sealed record AchievementContext(
     int TotalExperience,
@@ -795,11 +806,15 @@ public static partial class AchievementEngine
         ExperienceTierSpec? Tier = null,
         ExperienceChangeNote? ChangeNote = null,
         Func<List<PublicTrip>, int>? Bonus = null,
-        Func<AchievementTriggerInput, PublicTrip?>? Trigger = null);
+        Func<AchievementTriggerInput, PublicTrip?>? Trigger = null,
+        // 评价类成就的解锁行程可能不在铁路行程列表里（非铁路或被删除），
+        // 因此单独允许直接返回行程 ID。
+        Func<AchievementTriggerInput, long?>? TripIdTrigger = null);
 
     private sealed record AchievementTriggerInput(
         List<PublicTrip> Trips,
         List<AchievementReview> Reviews,
+        List<AchievementReaction> Reactions,
         AchievementContext? Context,
         PublicTrip? LatestTrip);
 
@@ -1704,11 +1719,11 @@ public static partial class AchievementEngine
         new("reviewedTrainNumbers", Milestones, "rate_review_outlined", "激扬文字", "累计发布 50 次评论", 20,
             NarrativeNote: "你的点评就是为后人规划出行的参考",
             Progress: (trips, reviews, today, context) => P(reviews.Count, 50),
-            Trigger: i => i.Reviews.Count >= 50 ? i.Trips.LastOrDefault() : null),
+            TripIdTrigger: i => ReviewCompletionTripId(i.Reviews, 50)),
         new("reviewReplies500", Milestones, "forum_outlined", "交口称赞", "全部评论累计获得 500 次回复", 25,
             NarrativeNote: "先生所言极是",
             Progress: (trips, reviews, today, context) => P(context?.TotalReviewReactions ?? 0, 500),
-            Trigger: i => ContextTrigger(i, (i.Context?.TotalReviewReactions ?? 0) >= 500)),
+            TripIdTrigger: i => ReactionCompletionTripId(i.Reactions, 500)),
         new("fourThousandKmInDay", ExtremeChallenges, "calendar_view_day_outlined", "日行万里",
             "24 小时内的总移动里程超过 4,000 公里", 30,
             NarrativeNote: "早上坐最快的高铁出发，晚上再坐动卧回来……",
@@ -1884,7 +1899,7 @@ public static partial class AchievementEngine
             NarrativeNote: "新时代的国铁嘴替就是你了",
             Hidden: true,
             Progress: (trips, reviews, today, context) => P(context?.TotalReviewReactions ?? 0, 10000),
-            Trigger: i => ContextTrigger(i, (i.Context?.TotalReviewReactions ?? 0) >= 10000)),
+            TripIdTrigger: i => ReactionCompletionTripId(i.Reactions, 10000)),
         new("nineHeavens", Milestones, "stars_outlined", "九重天外", "除本项外的隐藏成就累计取得 9 项", 80,
             Note: "本项不参与计数",
             NarrativeNote: "这波你在大气层",
@@ -2225,8 +2240,14 @@ public static partial class AchievementEngine
         DefinitionById.TryGetValue(id, out var definition) &&
         (definition.Tier is not null || definition.Bonus is not null);
 
-    private static PublicTrip? ContextTrigger(AchievementTriggerInput input, bool condition) =>
-        condition ? input.LatestTrip : null;
+    /// <summary>第 target 条评价绑定的行程 ID：达成要求的那条评价；换乘评价取第一程。</summary>
+    private static long? ReviewCompletionTripId(List<AchievementReview> reviews, int target) =>
+        reviews.Count >= target ? reviews[target - 1].TripId : null;
+
+    /// <summary>第 target 条回复所属评价绑定的行程 ID：跨过门槛的那条回复。</summary>
+    private static long? ReactionCompletionTripId(
+        List<AchievementReaction> reactions, int target) =>
+        reactions.Count >= target ? reactions[target - 1].TripId : null;
 
     public static IReadOnlyList<AchievementEvaluation> Evaluate(
         IEnumerable<PublicTrip> sourceTrips,
@@ -2234,17 +2255,27 @@ public static partial class AchievementEngine
         AchievementContext? context = null,
         DateTime? now = null,
         // 最高分行程要按前缀二分，个人成就页等高频调用默认不算；只有落库重算时开启。
-        bool computePeakTrip = false)
+        bool computePeakTrip = false,
+        IEnumerable<AchievementReaction>? sourceReactions = null)
     {
         var trips = sourceTrips
             .Where(trip => trip.IsRailTrip)
             .OrderBy(trip => trip.DepartureTime ?? trip.CreatedAt)
             .ThenBy(trip => trip.TicketId)
             .ToList();
-        var reviews = sourceReviews?.ToList() ?? [];
+        // 评价类成就取「跨过门槛的那条评价/回复」绑定的行程，因此输入必须是时间序；
+        // 调用方没排好时在这里兜底。
+        var reviews = (sourceReviews ?? [])
+            .OrderBy(review => review.CreatedAt)
+            .ThenBy(review => review.Id)
+            .ToList();
+        var reactions = (sourceReactions ?? [])
+            .OrderBy(reaction => reaction.CreatedAt)
+            .ThenBy(reaction => reaction.ReviewId)
+            .ToList();
         var latestTrip = trips.Count > 0 ? trips[^1] : null;
         var today = (now ?? DateTime.Now).Date;
-        var input = new AchievementTriggerInput(trips, reviews, context, latestTrip);
+        var input = new AchievementTriggerInput(trips, reviews, reactions, context, latestTrip);
         var values = Definitions
             .Select(definition => new AchievementEvaluation(
                 definition.Id,
@@ -2252,7 +2283,8 @@ public static partial class AchievementEngine
                 definition.Icon,
                 definition.Title,
                 definition.Description,
-                definition.Trigger?.Invoke(input)?.TicketId))
+                definition.Trigger?.Invoke(input)?.TicketId
+                    ?? definition.TripIdTrigger?.Invoke(input)))
             .ToList();
 
         var aggregateIds = new HashSet<string>(

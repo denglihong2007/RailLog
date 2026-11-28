@@ -3326,6 +3326,7 @@ public sealed partial class RailLogDatabase
         await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync();
         var trips = await GetAchievementTripsAsync(connection, userId, transaction);
         var reviews = await GetAchievementReviewsAsync(connection, userId, transaction);
+        var reactions = await GetAchievementReactionsAsync(connection, userId, transaction);
         var totalReviewReactions = await GetAchievementReviewReactionCountAsync(
             connection,
             userId,
@@ -3339,7 +3340,9 @@ public sealed partial class RailLogDatabase
             var context = new AchievementContext(totalExperience, totalReviewReactions);
             // 最高分行程要做前缀二分，代价比普通求值高，只在最后一轮算。
             unlocked = AchievementEngine.Evaluate(
-                    trips, reviews, context, computePeakTrip: pass == 7)
+                    trips, reviews, context,
+                    computePeakTrip: pass == 7,
+                    sourceReactions: reactions)
                 .Where(item => item.TriggerTripId.HasValue)
                 .ToList();
             totalExperience = unlocked.Sum(item => item.Experience);
@@ -3503,6 +3506,7 @@ public sealed partial class RailLogDatabase
                 .ThenBy(trip => trip.TicketId)
                 .ToList();
         var reviews = await GetAchievementReviewsAsync(connection, userId);
+        var reactions = await GetAchievementReactionsAsync(connection, userId);
         var totalExperience = await GetAchievementExperienceAsync(connection, userId);
         var totalReviewReactions = await GetAchievementReviewReactionCountAsync(
             connection,
@@ -3510,7 +3514,8 @@ public sealed partial class RailLogDatabase
         var definitions = AchievementEngine.Evaluate(
             trips,
             reviews,
-            new AchievementContext(totalExperience, totalReviewReactions));
+            new AchievementContext(totalExperience, totalReviewReactions),
+            sourceReactions: reactions);
         var items = definitions
             .Select((definition, index) => new
             {
@@ -3600,16 +3605,49 @@ public sealed partial class RailLogDatabase
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            SELECT EntityType, EntityKey
+            SELECT Id, EntityType, EntityKey, CreatedAt, COALESCE(TripId, SecondTripId)
             FROM EntityReviews
-            WHERE UserId = $userId;
+            WHERE UserId = $userId
+            ORDER BY CreatedAt, Id;
             """;
         command.Parameters.AddWithValue("$userId", userId);
         var reviews = new List<AchievementReview>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
-            reviews.Add(new AchievementReview(reader.GetString(0), reader.GetString(1)));
+            reviews.Add(new AchievementReview(
+                reader.GetInt64(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                FromDb(reader.GetString(3)),
+                reader.IsDBNull(4) ? null : reader.GetInt64(4)));
         return reviews;
+    }
+
+    /// <summary>用户评价收到的全部回复，按时间排序；TripId 取所属评价的第一程。</summary>
+    private static async Task<IReadOnlyList<AchievementReaction>> GetAchievementReactionsAsync(
+        SqliteConnection connection,
+        string userId,
+        SqliteTransaction? transaction = null)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT reaction.ReviewId, reaction.CreatedAt,
+                   COALESCE(review.TripId, review.SecondTripId)
+            FROM EntityReviewReactions reaction
+            JOIN EntityReviews review ON review.Id = reaction.ReviewId
+            WHERE review.UserId = $userId
+            ORDER BY reaction.CreatedAt, reaction.ReviewId, reaction.UserId;
+            """;
+        command.Parameters.AddWithValue("$userId", userId);
+        var reactions = new List<AchievementReaction>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            reactions.Add(new AchievementReaction(
+                reader.GetInt64(0),
+                FromDb(reader.GetString(1)),
+                reader.IsDBNull(2) ? null : reader.GetInt64(2)));
+        return reactions;
     }
 
     /// <summary>
