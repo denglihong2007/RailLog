@@ -3575,10 +3575,13 @@ public sealed partial class RailLogDatabase
             connection,
             userId);
         var definitions = AchievementEngine.Evaluate(
-            trips,
-            reviews,
-            new AchievementContext(totalExperience, totalReviewReactions),
-            sourceReactions: reactions);
+                trips,
+                reviews,
+                new AchievementContext(totalExperience, totalReviewReactions),
+                sourceReactions: reactions)
+            .Where(item => !(AchievementEngine.IsHiddenWhenLocked(item.Id) &&
+                triggers.GetValueOrDefault(item.Id) == 0))
+            .ToList();
         var items = definitions
             .Select((definition, index) => new
             {
