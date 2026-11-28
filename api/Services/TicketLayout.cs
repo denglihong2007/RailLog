@@ -2,11 +2,13 @@ using System.Text.RegularExpressions;
 
 namespace RailLog.API.Services;
 
-internal enum TicketFontFamily { Song, Hei, Arial, TrainCode, IdCode }
+internal enum TicketFontFamily { Song, Hei, Arial, TrainCode, IdCode, NewWei, YouYuan, Times, LiSu }
 
 internal readonly record struct TicketFont(float Size, TicketFontFamily Family = TicketFontFamily.Song,
     bool Bold = false);
 internal readonly record struct TicketTextMetrics(float Width, float Height, float InkBottom);
+// 墨迹上下沿（相对绘制 y），只给 06 版做混排对齐用。
+internal readonly record struct TicketTextInk(float Top, float Bottom, float Left, float Right);
 internal readonly record struct TicketColor(byte A, byte R, byte G, byte B)
 {
     public static TicketColor Rgb(byte r, byte g, byte b) => new(255, r, g, b);
@@ -22,16 +24,17 @@ internal readonly record struct TicketTextRun(string Text, TicketFont Font, floa
 internal interface ITicketDrawingBackend
 {
     TicketTextMetrics Measure(string text, TicketFont font);
+    TicketTextInk Ink(string text, TicketFont font);
     void DrawText(string text, float x, float y, TicketFont font, TicketColor color,
         float scaleX = 1, float scaleY = 1);
     void DrawLine(float x1, float y1, float x2, float y2, TicketColor color, float width);
     void DrawDashedRectangle(TicketRect bounds, TicketColor color, float width, float dash, float gap);
-    void DrawQr(TicketRect bounds, TicketColor color);
+    void DrawCode(TicketRect bounds, TicketColor color);
     void DrawWatermark(string text, float centerX, float centerY, float angle, TicketFont font,
         TicketColor color);
 }
 
-internal static class TicketLayout
+internal static partial class TicketLayout
 {
     public const int CanvasWidth = 1800;
     public const int CanvasHeight = 1120;
@@ -41,6 +44,18 @@ internal static class TicketLayout
 
     public static void Draw(ITicketDrawingBackend canvas, TicketRenderData ticket, string ticketType)
     {
+        if (ticket.Style == TicketStyle.Red06)
+        {
+            DrawRed06(canvas, ticket, ticketType);
+            return;
+        }
+
+        if (ticket.Style == TicketStyle.Blue10)
+        {
+            DrawBlue10(canvas, ticket, ticketType);
+            return;
+        }
+
         var blue = ticket.Style == TicketStyle.Blue;
         var ticketNumberY = 35f;
         var stationY = 135f;
@@ -102,7 +117,7 @@ internal static class TicketLayout
         var qrBounds = blue
             ? new TicketRect(1443, identityY, 240, 240)
             : new TicketRect(1352, identityY, 346, 346);
-        canvas.DrawQr(qrBounds, Black);
+        canvas.DrawCode(qrBounds, Black);
         if (ticketType != "pdf")
         {
             canvas.DrawWatermark("纪念票 · 非乘车凭证", 900, blue ? 535 : 560, -19,
@@ -168,6 +183,23 @@ internal static class TicketLayout
         }
     }
 
+    // 06 版专用：按墨迹底对齐。汉字字形比数字低一截，按方框或基线对齐都会显得「没对齐」。
+    private static void DrawInlineInk(ITicketDrawingBackend canvas, float x, float y,
+        params TicketTextRun[] runs)
+    {
+        var metrics = runs.Select(run => canvas.Measure(run.Text, run.Font)).ToArray();
+        var inks = runs.Select(run => canvas.Ink(run.Text, run.Font)).ToArray();
+        var bottom = inks.Select(ink => ink.Bottom).DefaultIfEmpty().Max();
+        for (var i = 0; i < runs.Length; i++)
+        {
+            var run = runs[i];
+            x += run.Padding;
+            canvas.DrawText(run.Text, x, y + bottom - inks[i].Bottom + run.OffsetY,
+                run.Font, Black, run.ScaleX);
+            x += metrics[i].Width * run.ScaleX;
+        }
+    }
+
     private static void DrawIdAndName(ITicketDrawingBackend canvas, string id, string name,
         float x, float y)
     {
@@ -181,6 +213,38 @@ internal static class TicketLayout
             x += canvas.Measure(value, currentFont).Width - 2.2f;
         }
         canvas.DrawText(name, x + 22, y + 3, new TicketFont(66, Bold: true), Black);
+    }
+
+    // 新版式用：Padding 当作「墨迹之间的空隙」，数字和汉字的间距才均匀。
+    private static void DrawInlineGap(ITicketDrawingBackend canvas, float x, float y,
+        params TicketTextRun[] runs)
+    {
+        var inks = runs.Select(run => canvas.Ink(run.Text, run.Font)).ToArray();
+        var bottom = inks.Select(ink => ink.Bottom).DefaultIfEmpty().Max();
+        var cursor = x;
+        for (var i = 0; i < runs.Length; i++)
+        {
+            var run = runs[i];
+            var ink = inks[i];
+            var left = ink.Left * run.ScaleX;
+            var right = ink.Right * run.ScaleX;
+            cursor += run.Padding;
+            canvas.DrawText(run.Text, cursor - left, y + bottom - ink.Bottom + run.OffsetY,
+                run.Font, Black, run.ScaleX);
+            cursor += right - left;
+        }
+    }
+
+    private static float MeasureInlineGap(ITicketDrawingBackend canvas, IReadOnlyList<TicketTextRun> runs)
+    {
+        var total = 0f;
+        foreach (var run in runs)
+        {
+            var ink = canvas.Ink(run.Text, run.Font);
+            total += run.Padding + (ink.Right - ink.Left) * run.ScaleX;
+        }
+
+        return total;
     }
 
     private static void DrawCenteredLines(ITicketDrawingBackend canvas, IReadOnlyList<string> lines,
@@ -197,20 +261,26 @@ internal static class TicketLayout
         }
     }
 
-    private static IEnumerable<TicketTextRun> SeatRuns(string value)
+    private static IEnumerable<TicketTextRun> SeatRuns(string value, bool normalLabels = false,
+        TicketFontFamily? family = null, bool bold = true, bool condenseLetters = true,
+        float partGap = 0f, float labelGap = 7f, float firstGap = 9f)
     {
+        var body = family ?? TicketFontFamily.Song;
+        var digits = family ?? TicketFontFamily.IdCode;
         var normalized = value.Trim();
         var match = StandardSeat(normalized);
         if (!match.Success) match = StandardSeat(normalized + "号");
         var runs = new List<TicketTextRun>();
         if (match.Success)
         {
-            AddCarriage(runs, match.Groups["car"].Value);
+            AddCarriage(runs, match.Groups["car"].Value, normalLabels, body, digits, bold,
+                labelGap);
             var standardSeat = match.Groups["seat"].Value;
             if (!IsZero(standardSeat))
             {
-                AddStandardSeat(runs, standardSeat);
-                runs.Add(SmallLabel("号", 7));
+                AddStandardSeat(runs, standardSeat, body, digits, bold, condenseLetters, partGap,
+                    firstGap);
+                runs.Add(Label("号", labelGap, normalLabels, body, bold));
             }
             return runs;
         }
@@ -218,20 +288,21 @@ internal static class TicketLayout
         var seat = normalized;
         if (fallback.Success)
         {
-            AddCarriage(runs, fallback.Groups["car"].Value);
+            AddCarriage(runs, fallback.Groups["car"].Value, normalLabels, body, digits, bold,
+                labelGap);
             seat = fallback.Groups["seat"].Value;
         }
         var first = true;
         foreach (Match part in Regex.Matches(seat, @"[A-Z]+|\d+|[\u3400-\u9FFF]+|.", RegexOptions.IgnoreCase))
         {
             var text = part.Value;
-            var padding = first ? 9 : 0;
+            var padding = first ? firstGap : partGap;
             if (text.All(c => c is >= 'A' and <= 'Z' or >= 'a' and <= 'z'))
-                runs.Add(new(text, new(73, TicketFontFamily.Song, true), padding, .85f));
-            else if (text.All(char.IsDigit)) runs.Add(new(text, new(73, TicketFontFamily.IdCode), padding));
+                runs.Add(new(text, new(73, body, bold), padding, condenseLetters ? .85f : 1f));
+            else if (text.All(char.IsDigit)) runs.Add(new(text, new(73, digits), padding));
             else if (text.All(c => c is >= '\u3400' and <= '\u9FFF'))
-                runs.Add(new(text, new(63, TicketFontFamily.Song, true), padding));
-            else runs.Add(new(text, new(73, TicketFontFamily.IdCode), padding));
+                runs.Add(new(text, new(63, body, bold), padding));
+            else runs.Add(new(text, new(73, digits), padding));
             first = false;
         }
         return runs;
@@ -240,30 +311,43 @@ internal static class TicketLayout
     private static Match StandardSeat(string value) => Regex.Match(value,
         @"^(?<car>\d+)\s*车\s*(?<seat>[0-9A-Z]+)\s*号$", RegexOptions.IgnoreCase);
 
-    private static void AddCarriage(ICollection<TicketTextRun> runs, string car)
+    private static void AddCarriage(ICollection<TicketTextRun> runs, string car, bool normalLabels,
+        TicketFontFamily body, TicketFontFamily digits, bool bold, float labelGap)
     {
         if (int.TryParse(car, out var number) && number is 0 or 99) return;
-        runs.Add(new(car, new(73, TicketFontFamily.IdCode)));
-        runs.Add(SmallLabel("车", 7));
+        runs.Add(new(car, new(73, digits)));
+        runs.Add(Label("车", labelGap, normalLabels, body, bold));
     }
 
     private static bool IsZero(string value) =>
         int.TryParse(value, out var number) && number == 0;
 
-    private static void AddStandardSeat(ICollection<TicketTextRun> runs, string seat)
+    private static void AddStandardSeat(ICollection<TicketTextRun> runs, string seat,
+        TicketFontFamily body, TicketFontFamily digits, bool bold, bool condenseLetters,
+        float partGap, float firstGap)
     {
         var first = true;
         foreach (Match part in Regex.Matches(seat, "[A-Z]+|[^A-Z]+", RegexOptions.IgnoreCase))
         {
             var letter = part.Value.All(char.IsLetter);
-            runs.Add(new(part.Value, new(73, letter ? TicketFontFamily.Song : TicketFontFamily.IdCode,
-                letter), first ? 9 : 0, letter ? .85f : 1));
+            runs.Add(new(part.Value, new(73, letter ? body : digits, letter && bold),
+                first ? firstGap : partGap,
+                letter && condenseLetters ? .85f : 1f));
             first = false;
         }
     }
 
     private static TicketTextRun SmallLabel(string text, float padding) =>
         new(text, new TicketFont(43, TicketFontFamily.IdCode, true), padding, OffsetY: 5);
+
+    private static TicketTextRun Label(string text, float padding, bool normal,
+        TicketFontFamily family = TicketFontFamily.Song, bool bold = true) =>
+        normal ? NormalLabel(text, padding, family, bold) : SmallLabel(text, padding);
+
+    // 06 版的单位字不缩小，跟「仅供收藏纪念使用」一个样式。
+    private static TicketTextRun NormalLabel(string text, float padding,
+        TicketFontFamily family = TicketFontFamily.Song, bool bold = true) =>
+        new(text, new TicketFont(63, family, bold), padding);
 
     private static string Station(string value)
     {

@@ -9,11 +9,11 @@ public sealed class TicketRenderer(TicketAssetStore assets)
     public const int CanvasHeight = TicketLayoutRenderer.CanvasHeight;
     private const int RedPngPadding = 64;
 
-    public byte[] RenderPng(TicketRenderData ticket, byte[] qrBytes, bool includeBackground)
+    public byte[] RenderPng(TicketRenderData ticket, byte[] codeBytes, bool includeBackground)
     {
-        using var bitmap = RenderBitmap(ticket, qrBytes, includeBackground);
+        using var bitmap = RenderBitmap(ticket, codeBytes, includeBackground);
         using var stream = new MemoryStream();
-        if (ticket.Style == TicketStyle.Red && includeBackground)
+        if (includeBackground && ticket.Style is (TicketStyle.Red or TicketStyle.Red06))
         {
             using var expanded = AddRedPngBackground(bitmap);
             expanded.Save(stream, ImageFormat.Png);
@@ -25,19 +25,19 @@ public sealed class TicketRenderer(TicketAssetStore assets)
         return stream.ToArray();
     }
 
-    public byte[] RenderPdf(TicketRenderData ticket, byte[] qrBytes)
+    public byte[] RenderPdf(TicketRenderData ticket, byte[] codeBytes)
     {
         using var renderer = new TicketVectorPdfRenderer(assets);
-        return renderer.Render(ticket, qrBytes);
+        return renderer.Render(ticket, codeBytes);
     }
 
-    private Bitmap RenderBitmap(TicketRenderData ticket, byte[] qrBytes, bool includeBackground)
+    private Bitmap RenderBitmap(TicketRenderData ticket, byte[] codeBytes, bool includeBackground)
     {
         using var renderer = new TicketLayoutRenderer(assets);
         if (includeBackground && !renderer.TrySetBackground(ticket.Style, out var backgroundError))
             throw new TicketAssetException($"无法读取车票底纹：{backgroundError}");
-        if (!renderer.TrySetQrImage(qrBytes, out var qrError))
-            throw new TicketAssetException($"二维码图片格式无效：{qrError}");
+        if (!renderer.TrySetCodeImage(codeBytes, out var codeError))
+            throw new TicketAssetException($"条码图片格式无效：{codeError}");
         return renderer.Render(ticket);
     }
 
@@ -71,4 +71,6 @@ public sealed record TicketRenderData(
     string MemorialText,
     string NoticeLine1,
     string NoticeLine2,
-    string SerialNumber);
+    string SerialNumber,
+    string QrContent,
+    int ValidityDays);

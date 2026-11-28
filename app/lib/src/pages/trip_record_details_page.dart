@@ -290,7 +290,7 @@ class _TripDetailsContent extends StatelessWidget {
                     settings.displayStyle,
                   );
                   if (displayStyle == TicketDisplayStyle.md3) {
-                    return M3Reveal(child: _DetailsTicket(trip: trip));
+                    return M3Reveal(child: DetailsTicketCard(trip: trip));
                   }
                   if (!SessionService.instance.isSignedIn) {
                     return const M3Reveal(child: _TripLoginRequired());
@@ -1099,8 +1099,9 @@ class _TicketAction extends StatelessWidget {
   }
 }
 
-class _DetailsTicket extends StatelessWidget {
-  const _DetailsTicket({required this.trip});
+/// 卡片式（MD3）票面，设置页的样式示例也复用它。
+class DetailsTicketCard extends StatelessWidget {
+  const DetailsTicketCard({super.key, required this.trip});
 
   final TripRecord trip;
 

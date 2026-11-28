@@ -73,7 +73,7 @@ public sealed class TicketGeneratorController(
         }
         catch (HttpRequestException)
         {
-            return StatusCode(StatusCodes.Status502BadGateway, new MessageResponse("二维码服务暂时不可用"));
+            return StatusCode(StatusCodes.Status502BadGateway, new MessageResponse("票面编码服务暂时不可用"));
         }
     }
 
@@ -118,7 +118,7 @@ public sealed class TicketGeneratorController(
         }
         catch (HttpRequestException)
         {
-            return StatusCode(StatusCodes.Status502BadGateway, new MessageResponse("二维码服务暂时不可用"));
+            return StatusCode(StatusCodes.Status502BadGateway, new MessageResponse("票面编码服务暂时不可用"));
         }
     }
 }
