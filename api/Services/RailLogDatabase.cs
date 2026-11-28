@@ -20,26 +20,33 @@ public sealed partial class RailLogDatabase
     private const int HomeTravelGuideHotLimit = 4;
     private const int TravelGuideMaxPageSize = 50;
     private const int MaxReviewMentions = 10;
-    // 「全站热门」的综合排序 = 时间衰减 × (8 × 回应分 + 2 × 篇幅分) / 10。
-    // 回应分：反应人数取对数后对参考值归一，0 人得 0 分、参考值（10 人）为 1 分。
-    //   用对数是因为第一个回应比第十个珍贵得多，而线上回应本来就稀疏（约八成评价为 0）。
-    //   不设上限：10 人以上继续按对数增长，避免「10 人封顶」后多出来的反应完全不影响排序。
-    // 篇幅分：正文字数线性到参考字数为止，超出不再加分，避免长篇与灌水互相抬价。
-    // 权重 8:2：回应是主导信号——1 个回应（0.231）就已超过写满参考字数（0.2）；
-    // 篇幅只作为弱信号，给还没收到回应的长文一点曝光。
-    // 三项之外的评分不再参与，评价星级是个人口味而不是热度。
-    // 时间衰减用指数半衰：每过 HomeTravelGuideHotHalfLifeDays 天权重减半。
-    // 旧的双曲衰减（1/(1+age/45)）尾巴太长，几十天前的高回应评价会一直压住新内容；
-    // 而现有数据里反应大多在发布后两周内到齐（反应与发布的中位间隔约 13 天），
-    // 所以按 14 天半衰——发布满两周剩一半、满六周只剩八分之一，
-    // 回应数的优势会随时间让位给新发布、又有回应的评价。
-    private const int HomeTravelGuideHotHalfLifeDays = 14;
+    // 「全站热门」= 逐条回应的时间衰减和 × 质量感知的作者/实体多样性。
+    // 回应分：每条回应按自身时间做 14 天半衰后求和，再取对数归一——
+    //   0 人得 0 分、约 10 个近期回应为 1 分；不封顶，更多人继续按对数增长。
+    //   用逐条回应而不是「评价年龄」，是因为回应是陆续到达的：本地备份里首次回应
+    //   中位 7 天、P90 31 天、最长 76 天；按评价年龄衰减会在回应到齐前就把评价压下去，
+    //   出现「50 个回应的老评价排在 1 个回应的新评价后面」。
+    // 篇幅分：正文字数线性到参考字数为止；零回应再打五折，避免新发的长文只凭篇幅占位。
+    // 权重 8:2：回应是主导信号，篇幅只作为弱信号。
+    // 作者降权：按单条质量调节——质量越高，作者重复降权越轻；第 4 条起再加软上限。
+    //   高产作者真正优质的评价不会被作者身份压掉，只有低质量的重复才会被压。
+    // 实体降权：同一实体的第 2 条起打对折，避免同一实体刷屏。
+    // 评价星级不参与：星级是个人口味，不是热度。
+    private const int HomeTravelGuideHotReactionHalfLifeDays = 14;
+    private const int HomeTravelGuideHotContentHalfLifeDays = 14;
     private const int HomeTravelGuideHotReactionRef = 10;
     private const int HomeTravelGuideHotCharRef = 120;
     private const int HomeTravelGuideHotReactionWeight = 8;
     private const int HomeTravelGuideHotCharWeight = 2;
+    private const double HomeTravelGuideHotColdStartFactor = 0.5;
+    private const double HomeTravelGuideHotQualityRef = 0.6;
+    private const double HomeTravelGuideHotAuthorPenalty = 0.35;
+    private const int HomeTravelGuideHotAuthorSoftCap = 3;
+    private const double HomeTravelGuideHotAuthorSoftCapPenalty = 0.7;
+    private const double HomeTravelGuideHotEntityPenalty = 0.5;
     // 热门列表全站同序，缓存几十秒；反应标注是取回后按用户现查的，不受缓存影响。
     private const int HomeTravelGuideHotCacheSeconds = 60;
+    private const string HomeTravelGuideHotOrderCacheKey = "travel-guide-hot:order";
     private readonly string _connectionString;
     private readonly IMemoryCache _cache;
     private readonly SemaphoreSlim _statisticsLock = new(1, 1);
@@ -214,6 +221,7 @@ public sealed partial class RailLogDatabase
             CREATE INDEX IF NOT EXISTS IX_EntityReviews_TripId ON EntityReviews(TripId);
             CREATE INDEX IF NOT EXISTS IX_EntityReviews_SecondTripId ON EntityReviews(SecondTripId);
             CREATE INDEX IF NOT EXISTS IX_EntityReviewReactions_ReviewId ON EntityReviewReactions(ReviewId);
+            CREATE INDEX IF NOT EXISTS IX_EntityReviewReactions_ReviewId_CreatedAt ON EntityReviewReactions(ReviewId, CreatedAt);
             CREATE INDEX IF NOT EXISTS IX_EntityReviewMentions_ReviewId ON EntityReviewMentions(ReviewId);
             CREATE INDEX IF NOT EXISTS IX_EntityReviewMentions_UserId ON EntityReviewMentions(UserId);
             CREATE TABLE IF NOT EXISTS Notifications (
@@ -1358,7 +1366,7 @@ public sealed partial class RailLogDatabase
     /// <summary>
     /// 「全站热门」排序的取数。这里不排除当前用户自己的评价——首页也要能看到自己
     /// 被推到前面的条目；<paramref name="currentUserId"/> 只用于给反应数标注「我点过」。
-    /// 排序结果与当前用户无关，因此按 (limit, offset) 做短时缓存；反应标注每次现查。
+    /// 排序结果与当前用户无关，因此缓存整份 ID 顺序；反应标注每次现查。
     /// </summary>
     private async Task<IReadOnlyList<EntityReviewResponse>> GetPopularEntityReviewsAsync(
         SqliteConnection connection,
@@ -1366,17 +1374,22 @@ public sealed partial class RailLogDatabase
         int limit,
         int offset = 0)
     {
-        var cacheKey = $"travel-guide-hot:{limit}:{offset}";
-        if (!_cache.TryGetValue(cacheKey, out List<EntityReviewResponse>? result) || result is null)
-        {
-            result = await QueryPopularEntityReviewsAsync(connection, limit, offset);
-            _cache.Set(cacheKey, result, TimeSpan.FromSeconds(HomeTravelGuideHotCacheSeconds));
-        }
+        var order = await GetPopularReviewOrderAsync(connection);
+        if (offset >= order.Length) return [];
+
+        var pageIds = order.Skip(offset).Take(limit).ToList();
+        var fetched = await QueryEntityReviewsByIdsAsync(connection, pageIds);
+        var byId = fetched.ToDictionary(review => review.Id);
+        // 详情查询的结果集不保证顺序（且可能因并发删除少一两条），按缓存的 ID 顺序重排。
+        var result = pageIds
+            .Where(byId.ContainsKey)
+            .Select(id => byId[id])
+            .ToList();
+
         var reactions = await GetReviewReactionSummariesAsync(
             connection,
             result.Select(review => review.Id).ToList(),
             currentUserId);
-        // 缓存里的记录不能直接改，也不能把同一个 List 交给调用方；每次复制一份。
         return result
             .Select(review => review with
             {
@@ -1385,12 +1398,147 @@ public sealed partial class RailLogDatabase
             .ToList();
     }
 
-    private static async Task<List<EntityReviewResponse>> QueryPopularEntityReviewsAsync(
-        SqliteConnection connection,
-        int limit,
-        int offset)
+    private async Task<long[]> GetPopularReviewOrderAsync(SqliteConnection connection)
+    {
+        if (_cache.TryGetValue(HomeTravelGuideHotOrderCacheKey, out long[]? cached) && cached is not null)
+            return cached;
+
+        var order = await QueryPopularReviewOrderAsync(connection);
+        _cache.Set(
+            HomeTravelGuideHotOrderCacheKey,
+            order,
+            TimeSpan.FromSeconds(HomeTravelGuideHotCacheSeconds));
+        return order;
+    }
+
+    /// <summary>
+    /// 计算全站热门的完整 ID 顺序。分数由三部分组成：
+    /// 逐条回应的时间衰减和、零回应冷启动后的篇幅分，以及质量感知的作者/实体降权。
+    /// 返回整份顺序而不是分页结果，保证同一缓存窗口内翻页不会因为时间推进而错位。
+    /// </summary>
+    private static async Task<long[]> QueryPopularReviewOrderAsync(SqliteConnection connection)
     {
         await using var command = connection.CreateCommand();
+        command.CommandText = """
+            WITH params AS (
+                SELECT julianday($now) AS now
+            ),
+            reaction_agg AS (
+                SELECT reaction.ReviewId,
+                       COUNT(*) AS reaction_count,
+                       SUM(POW(
+                           0.5,
+                           MAX(0.0, params.now - julianday(reaction.CreatedAt))
+                               / $reactionHalfLifeDays
+                       )) AS reaction_decay
+                FROM EntityReviewReactions reaction
+                CROSS JOIN params
+                GROUP BY reaction.ReviewId
+            ),
+            scored AS (
+                SELECT r.Id,
+                       r.UserId,
+                       r.EntityType,
+                       r.EntityKey,
+                       r.CreatedAt,
+                       LENGTH(TRIM(r.Comment)) AS comment_length,
+                       COALESCE(agg.reaction_count, 0) AS reaction_count,
+                       COALESCE(agg.reaction_decay, 0.0) AS reaction_decay,
+                       POW(
+                           0.5,
+                           MAX(0.0, params.now - julianday(r.CreatedAt))
+                               / $contentHalfLifeDays
+                       ) AS fresh_decay
+                FROM EntityReviews r
+                CROSS JOIN params
+                LEFT JOIN reaction_agg agg ON agg.ReviewId = r.Id
+            ),
+            base AS (
+                SELECT *,
+                       (
+                           $reactionWeight * LN(1.0 + reaction_decay)
+                               / LN(1.0 + $reactionRef)
+                           + $charWeight * MIN(1.0, comment_length * 1.0 / $charRef)
+                               * (CASE WHEN reaction_count = 0
+                                       THEN $coldStartFactor ELSE 1.0 END)
+                               * fresh_decay
+                       ) / ($reactionWeight + $charWeight) AS base_score
+                FROM scored
+            ),
+            ranked AS (
+                SELECT *,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY UserId
+                           ORDER BY base_score DESC, Id DESC
+                       ) AS author_rank,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY EntityType, EntityKey
+                           ORDER BY base_score DESC, Id DESC
+                       ) AS entity_rank
+                FROM base
+            )
+            SELECT Id
+            FROM ranked
+            ORDER BY base_score * (
+                    (CASE
+                        WHEN base_score >= $qualityRef THEN 1.0
+                        ELSE base_score / $qualityRef
+                             + (1.0 - base_score / $qualityRef)
+                                 * POW($authorPenalty, author_rank - 1)
+                    END)
+                    * POW(
+                        $authorCapPenalty,
+                        CASE WHEN author_rank > $authorCap
+                             THEN author_rank - $authorCap ELSE 0 END
+                    )
+                    * POW($entityPenalty, entity_rank - 1)
+                ) DESC,
+                CreatedAt DESC,
+                Id DESC;
+            """;
+        command.Parameters.AddWithValue("$now", DateTime.UtcNow.ToString("O"));
+        command.Parameters.AddWithValue(
+            "$reactionHalfLifeDays",
+            (double)HomeTravelGuideHotReactionHalfLifeDays);
+        command.Parameters.AddWithValue(
+            "$contentHalfLifeDays",
+            (double)HomeTravelGuideHotContentHalfLifeDays);
+        command.Parameters.AddWithValue("$reactionRef", (double)HomeTravelGuideHotReactionRef);
+        command.Parameters.AddWithValue("$charRef", (double)HomeTravelGuideHotCharRef);
+        command.Parameters.AddWithValue(
+            "$reactionWeight",
+            (double)HomeTravelGuideHotReactionWeight);
+        command.Parameters.AddWithValue("$charWeight", (double)HomeTravelGuideHotCharWeight);
+        command.Parameters.AddWithValue(
+            "$coldStartFactor",
+            HomeTravelGuideHotColdStartFactor);
+        command.Parameters.AddWithValue("$qualityRef", HomeTravelGuideHotQualityRef);
+        command.Parameters.AddWithValue("$authorPenalty", HomeTravelGuideHotAuthorPenalty);
+        command.Parameters.AddWithValue(
+            "$authorCap",
+            (double)HomeTravelGuideHotAuthorSoftCap);
+        command.Parameters.AddWithValue(
+            "$authorCapPenalty",
+            HomeTravelGuideHotAuthorSoftCapPenalty);
+        command.Parameters.AddWithValue("$entityPenalty", HomeTravelGuideHotEntityPenalty);
+
+        var order = new List<long>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            order.Add(reader.GetInt64(0));
+        return order.ToArray();
+    }
+
+    private static async Task<List<EntityReviewResponse>> QueryEntityReviewsByIdsAsync(
+        SqliteConnection connection,
+        IReadOnlyList<long> reviewIds)
+    {
+        if (reviewIds.Count == 0) return [];
+
+        await using var command = connection.CreateCommand();
+        var parameters = reviewIds
+            .Select((_, index) => $"$review{index}")
+            .ToList();
         command.CommandText = $"""
             SELECT r.Id,r.EntityType,r.EntityKey,r.ReviewType,r.UserId,
                    u.DisplayName,u.AvatarUrl,r.Rating,r.Comment,r.TripId,
@@ -1428,25 +1576,11 @@ public sealed partial class RailLogDatabase
                 AND trip.UserId=r.UserId AND trip.DeletedAt IS NULL
             LEFT JOIN TripRecords secondTrip ON secondTrip.Id=r.SecondTripId
                 AND secondTrip.UserId=r.UserId AND secondTrip.DeletedAt IS NULL
-            ORDER BY POW(0.5,
-                (julianday('now') - julianday(r.CreatedAt)) / {HomeTravelGuideHotHalfLifeDays}.0
-            ) * (
-                {HomeTravelGuideHotReactionWeight} * (
-                    LN(1 + (
-                        SELECT COUNT(*)
-                        FROM EntityReviewReactions reaction
-                        WHERE reaction.ReviewId=r.Id
-                    )) / LN(1 + {HomeTravelGuideHotReactionRef})
-                )
-                + {HomeTravelGuideHotCharWeight} * MIN(1.0,
-                    LENGTH(TRIM(r.Comment)) * 1.0 / {HomeTravelGuideHotCharRef}
-                )
-            ) / {HomeTravelGuideHotReactionWeight + HomeTravelGuideHotCharWeight}.0
-            DESC, r.CreatedAt DESC, r.Id DESC
-            LIMIT $limit OFFSET $offset;
+            WHERE r.Id IN ({string.Join(",", parameters)});
             """;
-        command.Parameters.AddWithValue("$limit", limit);
-        command.Parameters.AddWithValue("$offset", offset);
+        for (var index = 0; index < reviewIds.Count; index++)
+            command.Parameters.AddWithValue(parameters[index], reviewIds[index]);
+
         var result = new List<EntityReviewResponse>();
         await using (var reader = await command.ExecuteReaderAsync())
         {
@@ -1943,6 +2077,7 @@ public sealed partial class RailLogDatabase
         EnqueueAchievementRecompute(userId);
         // 评分会显示在要素排行榜上，不能让缓存继续发旧的平均分。
         InvalidateStatisticsCache(userId);
+        InvalidateTravelGuideHotCache();
         return (await GetEntityReviewsAsync(request.EntityType, request.EntityKey)).First(r => r.Id == id);
     }
 
@@ -2033,6 +2168,7 @@ public sealed partial class RailLogDatabase
         {
             EnqueueAchievementRecompute(userId);
             InvalidateStatisticsCache(userId);
+            InvalidateTravelGuideHotCache();
         }
         return affected > 0;
     }
@@ -2083,13 +2219,14 @@ public sealed partial class RailLogDatabase
         // ownerId 是上一步查出来的；若评价在那两步之间被删，裸 INSERT 会撞上
         // ReviewId 的外键（Microsoft.Data.Sqlite 默认开启外键，实测 PRAGMA foreign_keys = 1）
         // 直接抛 SqliteException，用户看到 500。WHERE EXISTS 把这条竞态变成干净的「未写入」。
+        // 换表情不刷新 CreatedAt：热门排序按每条回应的时间衰减，刷新时间会让同一条
+        // 回应反复获得新鲜度。删除后重新添加仍会生成新时间，但那比一次点击代价高得多。
         command.CommandText = """
             INSERT INTO EntityReviewReactions (ReviewId, UserId, Emoji, CreatedAt)
             SELECT $reviewId, $userId, $emoji, $createdAt
             WHERE EXISTS (SELECT 1 FROM EntityReviews WHERE Id = $reviewId)
             ON CONFLICT (ReviewId, UserId) DO UPDATE SET
-                Emoji=excluded.Emoji,
-                CreatedAt=excluded.CreatedAt;
+                Emoji=excluded.Emoji;
             """;
         command.Parameters.AddWithValue("$reviewId", reviewId);
         command.Parameters.AddWithValue("$userId", userId);
@@ -2119,7 +2256,12 @@ public sealed partial class RailLogDatabase
         }
         await transaction.CommitAsync();
         // 「收到的 reaction 数」算在评价作者头上，不是回应者头上。
-        if (affected) EnqueueAchievementRecompute(ownerId);
+        if (affected)
+        {
+            EnqueueAchievementRecompute(ownerId);
+            // 重复点同一个表情不会改变热度；换表情或首次回应才需要重算。
+            if (previousEmoji != emoji) InvalidateTravelGuideHotCache();
+        }
         return affected;
     }
 
@@ -2144,6 +2286,7 @@ public sealed partial class RailLogDatabase
         var affected = await command.ExecuteNonQueryAsync() > 0;
         // 同 SetEntityReviewReactionAsync：受影响的是评价作者的成就。
         if (affected && ownerId is not null) EnqueueAchievementRecompute(ownerId);
+        if (affected) InvalidateTravelGuideHotCache();
         return affected;
     }
 
@@ -2225,6 +2368,8 @@ public sealed partial class RailLogDatabase
             EnqueueAchievementRecompute(userId);
             // 评分是要素排行榜的展示字段，修改后要立即失效缓存。
             InvalidateStatisticsCache(userId);
+            // 正文长度与回应都参与热门排序，改完立即失效。
+            InvalidateTravelGuideHotCache();
         }
         return affected;
     }
@@ -2698,6 +2843,9 @@ public sealed partial class RailLogDatabase
         if (!string.IsNullOrEmpty(userId)) _cache.Remove(StatisticsCacheKey(userId));
         _cache.Remove(StatisticsCacheKey(string.Empty));
     }
+
+    private void InvalidateTravelGuideHotCache() =>
+        _cache.Remove(HomeTravelGuideHotOrderCacheKey);
 
     private async Task<IReadOnlyList<SyncTrip>> GetTripsAsync(
         SqliteConnection connection,
