@@ -206,11 +206,12 @@ class TripDashboardStats {
 
 const _unknownBureau = '其它';
 
-/// 车号项的显示名沿用录入时的写法：动车组「CR400AF-2011」，其他
-/// 「YZ25T 345678」。客车带上席别前缀，避免不同席别的同号车被合并。
+/// 车号项的显示名：动车组「CR400AF-2011」，其他「YZ25T 345678」。
+/// 车型统一大写，车号沿用录入时的写法；客车带上席别前缀，
+/// 避免不同席别的同号车被合并。
 String _rollingStockNumberName(TrainModelParseResult parsed, String number) {
   final separator = parsed.category == TrainCategory.emu ? '-' : ' ';
-  return '${parsed.modelCode}$separator$number';
+  return '${parsed.modelCode.toUpperCase()}$separator$number';
 }
 
 String? _cityForStation(Map<String, String> cities, String station) {

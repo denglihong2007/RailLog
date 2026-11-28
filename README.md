@@ -133,7 +133,7 @@ RailLog（轨记）是一款面向铁路爱好者的行程记录应用。它要�
 
 ### 🎫 车票、手账与导出
 
-行程可以渲染成红票、蓝票或 MD3 风格的票面卡片，方便收藏与展示；选中的行程既能排成一本 PDF 行程手账、打印后装进活页本，也能导出为 Excel，便于留档和进一步分析。票面仅用于个人记录与展示，不能作为乘车凭证。
+行程可以渲染成红票（含 06 版）、蓝票（含 10 版动车组）或 MD3 风格的票面卡片，方便收藏与展示；选中的行程既能排成一本 PDF 行程手账、打印后装进活页本，也能导出为 Excel，便于留档和进一步分析。票面仅用于个人记录与展示，不能作为乘车凭证。
 
 ### 📥 多种补录方式
 
@@ -338,7 +338,7 @@ dotnet user-secrets set "TicketPdf:DownloadPassword" "<download-password>"
 
 部署环境用 <code>TicketPdf__DownloadPassword</code> 设置 PDF 下载密码，**不要**把密码放进 Web 或 Flutter 客户端。
 
-目录中必须包含 <code>CODE1.OTF</code>、<code>PAPERTICKETS.OTF</code>、<code>red.png</code>、<code>blue.png</code> 与 <code>District.json</code>。这些文件被 Git 排除，也绝不能随 Web 或 Flutter 客户端一起部署。
+目录中必须包含 <code>CODE1.OTF</code>、<code>PAPERTICKETS.OTF</code>、<code>SimSun.ttc</code>、<code>STXINWEI.TTF</code>、<code>SIMYOU.TTF</code>、<code>SIMLI.TTF</code>、<code>red.png</code>、<code>blue.png</code> 与 <code>District.json</code>，也可以放在子目录 <code>Fonts</code> 下。<code>SimSun.ttc</code>、<code>STXINWEI.TTF</code>（华文新魏，06 版红票的站名字体）与 <code>SIMYOU.TTF</code>（幼圆，10 版蓝票的「次」）与 <code>SIMLI.TTF</code>（隶书，10 版蓝票的「和谐号」）分别从 <code>C:/Windows/Fonts/simsun.ttc</code>、<code>C:/Windows/Fonts/STXINWEI.TTF</code>、<code>C:/Windows/Fonts/SIMYOU.TTF</code> 和 <code>C:/Windows/Fonts/SIMLI.TTF</code> 原样复制即可；宋体必须从这个目录加载，不能回落到系统字体，否则没装宋体（或被替换）的服务器会静默换用别的字体，票面字形——比如 ￥ 的两横——会跟着变。这些文件被 Git 排除，也绝不能随 Web 或 Flutter 客户端一起部署。
 
 </details>
 

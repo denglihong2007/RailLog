@@ -1,5 +1,6 @@
 import 'package:raillog/src/models/timetable_version.dart';
 import 'package:raillog/src/models/train_schedule_stop.dart';
+import 'package:raillog/src/models/trip_duplicate.dart';
 import 'package:raillog/src/models/train_search_result.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
@@ -401,15 +402,12 @@ class TimetableRebuildService {
     ];
   }
 
-  static String? _duplicateKey(TripRecord trip) {
-    final codes = _trainCodes(trip.trainNumber).toList()..sort();
-    final from = normalizeStationName(trip.fromStation);
-    final to = normalizeStationName(trip.toStation);
-    if (codes.isEmpty || from.isEmpty || to.isEmpty) return null;
-    final departure = trip.departureTime;
-    final date = '${departure.year}-${departure.month}-${departure.day}';
-    return '${codes.join('/')}|$date|$from|$to';
-  }
+  static String? _duplicateKey(TripRecord trip) => tripDuplicateKey(
+    trainNumber: trip.trainNumber,
+    fromStation: trip.fromStation,
+    toStation: trip.toStation,
+    departureTime: trip.departureTime,
+  );
 
   /// 组内保留顺序：数据更全的优先，其次与网页管理端一致——录入时间更早、ID 更小。
   ///
@@ -417,9 +415,8 @@ class TimetableRebuildService {
   /// 才不会为了「录入时间早」留下一张信息残缺的票。两边都不再额外看是否已同步，
   /// 同一组在 App 与后台选出的保留项完全相同。
   static int _compareKeepPriority(TripRecord first, TripRecord second) {
-    final byCompleteness = _completenessScore(
-      second,
-    ).compareTo(_completenessScore(first));
+    final byCompleteness = _completenessScore(second)
+        .compareTo(_completenessScore(first));
     if (byCompleteness != 0) return byCompleteness;
     final byCreated = first.createdAt.compareTo(second.createdAt);
     if (byCreated != 0) return byCreated;
@@ -577,15 +574,7 @@ class TimetableRebuildService {
     return codes.join('/');
   }
 
-  static Set<String> _trainCodes(String value) {
-    return value
-        .toUpperCase()
-        .replaceAll('次', '')
-        .split('/')
-        .map((code) => code.replaceAll(RegExp(r'\s+'), '').trim())
-        .where((code) => code.isNotEmpty)
-        .toSet();
-  }
+  static Set<String> _trainCodes(String value) => normalizeTrainCodes(value);
 
   /// 号对越贴近车票记的车次越优先：完全一致 > 车票只记了其中一个号 > 其余。
   static int _candidateRank(Set<String> candidate, Set<String> tripCodes) {

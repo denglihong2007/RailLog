@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:raillog/src/services/db_helper.dart';
 
-enum TicketDisplayStyle { red, blue, md3 }
+enum TicketDisplayStyle { red, blue, red06, blue10, md3 }
 
 class TicketGeneratorSettings extends ChangeNotifier {
   TicketGeneratorSettings._();
@@ -28,6 +28,8 @@ class TicketGeneratorSettings extends ChangeNotifier {
   String get requestStyle => switch (_displayStyle) {
     TicketDisplayStyle.red => 'red',
     TicketDisplayStyle.blue => 'blue',
+    TicketDisplayStyle.red06 => 'red06',
+    TicketDisplayStyle.blue10 => 'blue10',
     TicketDisplayStyle.md3 => 'md3',
   };
 

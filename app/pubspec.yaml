@@ -25,7 +25,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 #
 # 2.8.0 实际发出去的是 +3：当时 +1 比 2.7.3+2 小，装不上，用
 # --build-number=3 重编后覆盖了产物，没有回写本文件。所以下一个版本至少 +4。
-version: 2.10.0+5
+version: 2.11.0+6
 
 environment:
   sdk: ^3.14.0
@@ -104,6 +104,8 @@ flutter:
     - assets/db/station_name.js
     - assets/icon/icon.png
     - assets/level/
+    # 设置页「展示样式」的示例票面，由 api 端渲染后压成 webp。
+    - assets/images/ticket_samples/
     # 手账字体只声明这两个子集文件，不要写 assets/fonts/ 目录：
     # HVCB.TTF 已由下方 fonts: 段声明，目录写法会让它被打包两次。
     # 重新生成用 tools/build_journal_fonts.py。

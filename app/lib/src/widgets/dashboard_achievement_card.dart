@@ -658,6 +658,17 @@ IconData dashboardAchievementIconKey(String key) => switch (key) {
   'hiking' => Icons.hiking,
   'shield_outlined' => Icons.shield_outlined,
   'emoji_objects_outlined' => Icons.emoji_objects_outlined,
+  'tram' => Icons.tram,
+  'directions_railway' => Icons.directions_railway,
+  'route' => Icons.route,
+  'nights_stay' => Icons.nights_stay,
+  'videogame_asset' => Icons.videogame_asset,
+  'casino' => Icons.casino,
+  'chair_alt' => Icons.chair_alt,
+  'grid_view' => Icons.grid_view,
+  'autorenew' => Icons.autorenew,
+  'history_toggle_off' => Icons.history_toggle_off,
+  'sensor_occupied' => Icons.sensor_occupied,
   _ => Icons.emoji_events_outlined,
 };
 

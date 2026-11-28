@@ -4,14 +4,18 @@ import 'package:raillog/src/pages/settings/email_connection_settings_page.dart';
 import 'package:raillog/src/services/mail_account_settings.dart';
 import 'package:raillog/src/services/mail_import_service.dart';
 import 'package:raillog/src/services/ticket_order_confirmation.dart';
+import 'package:raillog/src/services/trip_import_dedup_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/ticket_order_selection.dart';
 
 class ImportEmailPage extends StatefulWidget {
-  const ImportEmailPage({super.key, this.service});
+  const ImportEmailPage({super.key, this.service, this.existingOrderLookup});
 
   final MailImportService? service;
+
+  /// 去重用的已有行程读取器；测试里注入假实现，避免碰本地数据库。
+  final ExistingOrderLookup? existingOrderLookup;
 
   @override
   State<ImportEmailPage> createState() => _ImportEmailPageState();
@@ -20,10 +24,14 @@ class ImportEmailPage extends StatefulWidget {
 class _ImportEmailPageState extends State<ImportEmailPage> {
   late final MailImportService _service =
       widget.service ?? const MailImportService();
+  late final ExistingOrderLookup _existingOrderLookup =
+      widget.existingOrderLookup ??
+      TripImportDedupService.findExistingOrderKeys;
   MailAccountConfig? _config;
   List<Ticket12306Order> _orders = const [];
   final Set<String> _selectedKeys = {};
   final Set<String> _importedKeys = {};
+  Set<String> _existingKeys = const {};
   bool _loadingConfig = true;
   bool _loadingTickets = false;
   bool _importing = false;
@@ -38,6 +46,24 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
         (order) => order.canImport && !_importedKeys.contains(order.dedupKey),
       )
       .toList(growable: false);
+
+  /// 「全选」只勾这些；已有行程留给用户自己决定要不要再导入。
+  List<Ticket12306Order> get _autoSelectableOrders => _selectableOrders
+      .where((order) => !_existingKeys.contains(order.dedupKey))
+      .toList(growable: false);
+
+  int get _existingCount => _selectableOrders
+      .where((order) => _existingKeys.contains(order.dedupKey))
+      .length;
+
+  Future<Set<String>> _lookupExisting(List<Ticket12306Order> orders) async {
+    try {
+      return await _existingOrderLookup(orders);
+    } catch (_) {
+      // 本地库读取失败只影响标记，不该阻断导入。
+      return const {};
+    }
+  }
 
   @override
   void initState() {
@@ -62,6 +88,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
     setState(() {
       _loadingTickets = true;
       _selectedKeys.clear();
+      _existingKeys = const {};
       _message = null;
       _messageIsError = false;
     });
@@ -90,9 +117,12 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
       }
       final orders = ordersByKey.values.toList()
         ..sort((a, b) => b.startTime.compareTo(a.startTime));
+      final existingKeys = await _lookupExisting(orders);
+      if (!mounted) return;
 
       setState(() {
         _orders = orders;
+        _existingKeys = existingKeys;
         _messageIsError = false;
         _message = orders.isEmpty
             ? '已读取 ${messages.length} 封 12306 邮件，但没有解析出车票'
@@ -124,6 +154,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
       _orders = const [];
       _selectedKeys.clear();
       _importedKeys.clear();
+      _existingKeys = const {};
       _message = null;
     });
     if (_isConfigured) await _loadTickets();
@@ -157,9 +188,13 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
   void _toggleAll(bool? selected) {
     if (_loadingTickets) return;
     setState(() {
-      _selectedKeys.clear();
       if (selected == true) {
-        _selectedKeys.addAll(_selectableOrders.map((order) => order.dedupKey));
+        // 已有行程不默认勾选，用户手动勾过的保留。
+        _selectedKeys.addAll(
+          _autoSelectableOrders.map((order) => order.dedupKey),
+        );
+      } else {
+        _selectedKeys.clear();
       }
     });
   }
@@ -230,9 +265,10 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
         ? (width - AppLayout.detailMaxWidth) / 2
         : AppSpacing.lg;
     final selectable = _selectableOrders;
+    final autoSelectable = _autoSelectableOrders;
     final allSelected =
-        selectable.isNotEmpty &&
-        selectable.every((order) => _selectedKeys.contains(order.dedupKey));
+        autoSelectable.isNotEmpty &&
+        autoSelectable.every((order) => _selectedKeys.contains(order.dedupKey));
 
     return Scaffold(
       appBar: AppBar(title: const Text('从邮箱导入'), scrolledUnderElevation: 0),
@@ -253,7 +289,6 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                   _AccountCard(config: _config!, onOpenSettings: _openSettings),
                   const SizedBox(height: 20),
                   TicketImportStepHeader(
-                    step: 1,
                     icon: Icons.train_outlined,
                     title: '选择待导入车票',
                     trailing: IconButton.filledTonal(
@@ -272,7 +307,8 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                   const SizedBox(height: 8),
                   Text(
                     '读取近两年的 12306 通知邮件并自动解析车票。'
-                    '勾选后逐条确认导入，不会自动写入。',
+                    '勾选后逐条确认导入，不会自动写入。'
+                    '与已有行程重复的车票会被标记，全选时不会勾选。',
                     style: TextStyle(color: colors.onSurfaceVariant),
                   ),
                   const SizedBox(height: 12),
@@ -288,6 +324,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                       selectedCount: _selectedKeys.length,
                       selectableCount: selectable.length,
                       allSelected: allSelected,
+                      existingCount: _existingCount,
                       enabled: !_importing && !_loadingTickets,
                       onToggleAll: _toggleAll,
                     ),
@@ -297,8 +334,9 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                       order: order,
                       selected: _selectedKeys.contains(order.dedupKey),
                       imported: _importedKeys.contains(order.dedupKey),
+                      alreadyExists: _existingKeys.contains(order.dedupKey),
                       enabled: !_importing && !_loadingTickets,
-                      hideStatusWhenImportable: true,
+                      hideSourceStatus: true,
                       onChanged: order.canImport
                           ? (value) => _toggleOrder(order, value)
                           : null,
@@ -379,9 +417,8 @@ class _NotConfigured extends StatelessWidget {
             const SizedBox(height: 12),
             Text(
               '尚未配置邮箱连接',
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(color: colors.onSurfaceVariant),
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(color: colors.onSurfaceVariant),
             ),
             const SizedBox(height: 6),
             Text(

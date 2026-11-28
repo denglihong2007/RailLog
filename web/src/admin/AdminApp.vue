@@ -13,6 +13,7 @@ import {
   LogOut,
   Megaphone,
   MessageSquareText,
+  Replace,
   ShieldCheck,
   TrainFront,
   Trophy,
@@ -27,6 +28,7 @@ import LeaderboardsView from './components/LeaderboardsView.vue'
 import ReviewsView from './components/ReviewsView.vue'
 import AchievementsView from './components/AchievementsView.vue'
 import DuplicatesView from './components/DuplicatesView.vue'
+import RollingStocksView from './components/RollingStocksView.vue'
 import UsersView from './components/UsersView.vue'
 import UserTripsView from './components/UserTripsView.vue'
 import PdfDownloadView from './components/PdfDownloadView.vue'
@@ -45,6 +47,7 @@ type ViewName =
   | 'reviews'
   | 'achievements'
   | 'duplicates'
+  | 'rolling-stocks'
   | 'users'
   | 'user-trips'
   | 'pdf-downloads'
@@ -100,6 +103,7 @@ const navGroups: NavGroup[] = [
     items: [
       { view: 'achievements', label: '等级与成就', path: '/achievements', icon: Award },
       { view: 'duplicates', label: '重复行程', path: '/duplicates', icon: Copy },
+      { view: 'rolling-stocks', label: '车型批量替换', path: '/rolling-stocks', icon: Replace },
       { view: 'users', label: '用户与行程', path: '/users', icon: Users },
     ],
   },
@@ -123,6 +127,7 @@ const titles: Record<ViewName, { title: string; subtitle: string }> = {
   reviews: { title: '评价管理', subtitle: '检索、查看与删除用户评价及其回应，并查看评价用户排行' },
   achievements: { title: '等级与成就', subtitle: '用户等级分布与经验分界线、全站成就达成情况（成就只读）' },
   duplicates: { title: '重复行程', subtitle: '核对并清理同车次、同日期、同区间的重复记录' },
+  'rolling-stocks': { title: '车型批量替换', subtitle: '在全站行程的车型/编组原始串中查找替换，修复不规范命名' },
   users: { title: '用户与行程', subtitle: '检索用户并管理其行程记录' },
   'user-trips': { title: '行程管理', subtitle: '编辑、新增或删除该用户的行程' },
   'pdf-downloads': { title: 'PDF 下载管理', subtitle: '管理网页端 PDF 下载密码与请求 Key' },
@@ -143,6 +148,7 @@ function parseRoute(): Route {
   if (first === 'leaderboards') return { view: 'leaderboards' }
   if (first === 'achievements') return { view: 'achievements' }
   if (first === 'duplicates') return { view: 'duplicates' }
+  if (first === 'rolling-stocks') return { view: 'rolling-stocks' }
   // 等级设置已并入「等级与成就」，旧书签直接改写为新的 hash。
   if (first === 'user-levels') {
     window.history.replaceState(null, '', '#/achievements')
@@ -336,6 +342,7 @@ onBeforeUnmount(() => {
           @open-user="(id) => navigate(`/users/${id}/trips`)"
           @open-trip="(userId, tripId) => navigate(`/users/${userId}/trips?trip=${tripId}`)"
         />
+        <RollingStocksView v-else-if="route.view === 'rolling-stocks'" />
         <UsersView
           v-else-if="route.view === 'users'"
           :key="`level:${route.level ?? ''}`"

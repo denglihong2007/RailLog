@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/global_statistics.dart';
 import 'package:raillog/src/models/public_user_dashboard.dart';
+import 'package:raillog/src/models/trip_metrics_statistics.dart';
 import 'package:raillog/src/pages/home_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
@@ -12,6 +13,7 @@ import 'package:raillog/src/widgets/cached_avatar.dart';
 import 'package:raillog/src/widgets/leaderboard_row.dart';
 import 'package:raillog/src/widgets/login_required_view.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
+import 'package:raillog/src/widgets/trip_metrics_section.dart';
 
 enum _UserMetric { trips, mileage, duration, spending, achievements }
 
@@ -256,30 +258,44 @@ class _SiteStatisticsView extends StatelessWidget {
                   constraints: const BoxConstraints(
                     maxWidth: AppLayout.wideContentMaxWidth,
                   ),
-                  child: GridView.builder(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: columns,
-                      crossAxisSpacing: 12,
-                      mainAxisSpacing: 12,
-                      mainAxisExtent: 190,
-                    ),
-                    itemCount: items.length,
-                    itemBuilder: (context, index) {
-                      final item = items[index];
-                      return M3Reveal(
-                        delay: m3RevealDelay(index),
-                        distance: 8,
-                        child: _SiteMetricCard(
-                          label: item.$1,
-                          value: item.$2,
-                          icon: item.$3,
-                          backgroundColor: item.$4,
-                          foregroundColor: item.$5,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: columns,
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                          mainAxisExtent: 190,
                         ),
-                      );
-                    },
+                        itemCount: items.length,
+                        itemBuilder: (context, index) {
+                          final item = items[index];
+                          return M3Reveal(
+                            delay: m3RevealDelay(index),
+                            distance: 8,
+                            child: _SiteMetricCard(
+                              label: item.$1,
+                              value: item.$2,
+                              icon: item.$3,
+                              backgroundColor: item.$4,
+                              foregroundColor: item.$5,
+                            ),
+                          );
+                        },
+                      ),
+                      if (statistics.metrics.hasSamples) ...[
+                        // 与上方周期卡片网格的 mainAxisSpacing 保持一致。
+                        const SizedBox(height: AppSpacing.md),
+                        // 全站视角拿不到全站行程明细，出行指标只展示分布、不提供跳转。
+                        TripMetricsSection(
+                          metrics: _siteTripMetrics(statistics.metrics),
+                          showHeader: false,
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               ),
@@ -824,6 +840,38 @@ String _formatSeconds(double value) {
   final minutes = duration.inMinutes.remainder(60);
   if (hours == 0) return '$minutes 分';
   return minutes == 0 ? '$hours 时' : '$hours 时 $minutes 分';
+}
+
+/// 把服务端算好的全站分布适配成行程趋势页同款指标模型。
+/// 全站视角没有行程明细，各分箱里不挂行程。
+TripMetricsStatistics _siteTripMetrics(SiteTripMetrics metrics) {
+  TripMetricDistribution distribution(SiteMetricDistribution source) =>
+      TripMetricDistribution(
+        average: source.average,
+        sampleCount: source.sampleCount,
+        binWidth: source.binWidth,
+        bins: source.bins
+            .map(
+              (bin) => TripMetricBin(
+                lower: bin.lower,
+                upper: bin.upper ?? bin.lower,
+                count: bin.count,
+                trips: const [],
+                openEnded: bin.upper == null,
+              ),
+            )
+            .toList(growable: false),
+        trips: const [],
+      );
+
+  return TripMetricsStatistics(
+    tripCount: metrics.tripCount,
+    speed: distribution(metrics.speedKmh),
+    mileage: distribution(metrics.mileageKm),
+    unitPrice: distribution(metrics.unitPriceYuanPerKm),
+    ticketPrice: distribution(metrics.ticketPrice),
+    durationMinutes: distribution(metrics.durationMinutes),
+  );
 }
 
 String _trainLabel(String value) {

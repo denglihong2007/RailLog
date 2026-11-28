@@ -17,8 +17,9 @@ class TrainModelParseResult {
 
   String get modelCode => '$prefix$model';
 
+  /// 统计口径的车型代码：统一大写，避免同一车型因大小写写法不同被拆成两种。
   String get statisticsCode =>
-      category == TrainCategory.coach ? model : modelCode;
+      (category == TrainCategory.coach ? model : modelCode).toUpperCase();
 }
 
 /// 一次行程中一段完整的列车编组。列车中途改变编组时，各编组之间以“/”

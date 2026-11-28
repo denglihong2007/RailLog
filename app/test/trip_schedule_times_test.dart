@@ -299,4 +299,30 @@ void main() {
       expect(findJourneyStopIndexes(stops, '上海虹桥', '北京南'), isNull);
     });
   });
+
+  group('rollForward', () {
+    test('跨午夜的时刻顺延到次日', () {
+      final floor = DateTime(2026, 1, 1, 23, 50);
+
+      expect(
+        rollForward(DateTime(2026, 1, 1, 0, 15), floor),
+        DateTime(2026, 1, 2, 0, 15),
+      );
+    });
+
+    test('空值或不早于上限时原样返回', () {
+      final floor = DateTime(2026, 1, 1, 8, 0);
+
+      expect(rollForward(null, floor), isNull);
+      expect(rollForward(null, null), isNull);
+      expect(
+        rollForward(DateTime(2026, 1, 1, 8, 30), floor),
+        DateTime(2026, 1, 1, 8, 30),
+      );
+      expect(
+        rollForward(DateTime(2026, 1, 1, 8, 30), null),
+        DateTime(2026, 1, 1, 8, 30),
+      );
+    });
+  });
 }

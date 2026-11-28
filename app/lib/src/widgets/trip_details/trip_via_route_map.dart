@@ -43,6 +43,18 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
   void initState() {
     super.initState();
     _dataFuture = _load();
+    // 显示模式、跟随、缩放都改在设置页里，回到这里要立刻生效，不用重新进页面。
+    MapSettings.instance.addListener(_onSettingsChanged);
+  }
+
+  @override
+  void dispose() {
+    MapSettings.instance.removeListener(_onSettingsChanged);
+    super.dispose();
+  }
+
+  void _onSettingsChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
@@ -84,7 +96,8 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
       tracks: railData.tracks,
       stationNames:
           journey?.stations ?? TripMapService.fallbackStationNames(widget.trip),
-      legRouteNames: journey?.legRouteNames ??
+      legRouteNames:
+          journey?.legRouteNames ??
           TripMapService.fallbackLegRouteNames(widget.trip),
     );
   }
@@ -164,6 +177,10 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
                 },
                 fallbackColor: fallbackCss,
               );
+              final settings = MapSettings.instance;
+              // 静态地图只画站点与线路，不带播放器和列车图标；站点数据仍然用
+              // 同一份时间轴，所以切换模式不会丢行程、也不会重新读库。
+              final animated = settings.displayMode == MapDisplayMode.animated;
               return TripMapWebView(
                 backgroundColor: theme.colorScheme.surface,
                 // 地图嵌在可滚动的详情页里，交给 WebView 自己处理拖动与点击。
@@ -172,15 +189,26 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
                   routes,
                   darkMode: theme.brightness == Brightness.dark,
                   backgroundColor: _cssColor(theme.colorScheme.surface),
-                  // 有播放时间轴时站点圆点由动画脚本统一画（含起终点标签），
-                  // 再用底图的红色图钉就会叠出两套标记。
+                  // 站点圆点统一由动画脚本画（含起终点标签），再用底图图钉
+                  // 就会叠出两套标记。
                   showStationMarkers: animation == null,
                   endpoints: data.endpoints,
-                  detailLevel: MapSettings.instance.detailLevel,
+                  detailLevel: settings.detailLevel,
                   colorByRoute: true,
                   // 已经在这趟行程的详情里，弹窗里的车次再点一次没有去处。
                   tripLinks: false,
                   animation: animation,
+                  playback: animated,
+                  nonStopDisplay: settings.nonStopDisplay,
+                  followMode: settings.followMode,
+                  autoZoom: settings.autoZoom,
+                  initialZoom: settings.initialZoom,
+                  originZoom: settings.originZoom,
+                  terminalZoom: settings.terminalZoom,
+                  junctionZoom: settings.junctionZoom,
+                  stopZoom: settings.stopZoom,
+                  zoomTransitionMs: settings.zoomTransitionMs,
+                  zoomCooldownMs: settings.zoomCooldownMs,
                 ),
               );
             },

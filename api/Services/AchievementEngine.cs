@@ -35,7 +35,18 @@ public sealed record AchievementRequirement(string Key, string Label, PublicTrip
 {
     public bool Completed => Trip is not null;
 }
-public sealed record AchievementReview(string EntityType, string EntityKey);
+/// <summary>用户发表的一条评价。TripId 是该评价绑定的行程（换乘评价取第一程），
+/// 评价类成就用它定位「达成要求的那条评价」对应的解锁行程。</summary>
+public sealed record AchievementReview(
+    long Id,
+    string EntityType,
+    string EntityKey,
+    DateTime CreatedAt,
+    long? TripId);
+
+/// <summary>用户评价收到的一条回复。TripId 是所属评价绑定的行程，
+/// 用于「交口称赞」「有口皆碑」定位跨过门槛的那条回复。</summary>
+public sealed record AchievementReaction(long ReviewId, DateTime CreatedAt, long? TripId);
 /// <summary>成就计算上下文。</summary>
 public sealed record AchievementContext(
     int TotalExperience,
@@ -127,7 +138,7 @@ public static partial class AchievementEngine
             ["CRH1A-A"] = [(1169, 1228), (1234, 1260)],
             ["CRH1B"] = [(1041, 1045), (1047, 1060), (1076, 1080)],
             ["CRH1E"] = [(1061, 1075), (1229, 1233)],
-            ["CRH2A"] = [(2001, 2060), (2151, 2416), (2427, 2460), (2473, 2499), (2828, 2828), (4001, 4019),
+            ["CRH2A"] = [(2001, 2009), (2011, 2060), (2151, 2416), (2427, 2460), (2473, 2499), (2828, 2828), (4001, 4019),
                 (4021, 4071), (4082, 4088), (4091, 4095), (4114, 4131)],
             ["CRH2B"] = [(2111, 2120), (2466, 2472), (4096, 4105)],
             ["CRH2C"] = [(2062, 2067), (2069, 2110), (2141, 2149)],
@@ -159,7 +170,7 @@ public static partial class AchievementEngine
             ["CR200J-B"] = [(1049, 1086), (1093, 1110), (2048, 2084), (3005, 3007), (4004, 4008)],
             ["CR200JS-G"] = [(2901, 2903)],
             ["LCR200J"] = [(401, 405)],
-            ["CR200J-C"] = [(1087, 1093), (1111, 1144), (2085, 2127), (5019, 5079), (6019, 6075), (7001, 7001),
+            ["CR200J-C"] = [(1087, 1092), (1111, 1144), (2085, 2127), (5019, 5079), (6019, 6075), (7001, 7001),
                 (7002, 7002), (8001, 8001), (8002, 8002)],
             ["CR200J-D"] = [(2801, 2838)],
             ["CR300AF"] = [(1, 1), (3, 3), (4, 4), (1001, 1013), (2001, 2047), (6001, 6004)],
@@ -361,6 +372,96 @@ public static partial class AchievementEngine
         new("HXD1"), new("HXD1B"), new("HXD1C"), new("HXD2"), new("HXD2B"),
         new("HXD2C"), new("HXD3B"), new("HXD3CA"), new("FXD1BA"), new("FXD2BA")
     ];
+    private static readonly IReadOnlyList<RollingStockTarget> QuasiHighSpeedLocomotives =
+    [
+        new("SS7D"), new("SS7E"), new("SS8"), new("SS9"),
+        new("DF4D"), new("DF11"), new("DF11G")
+    ];
+
+    private static readonly IReadOnlyList<RollingStockTarget> RoyalJourneyTargets =
+    [
+        new("RW19T", "554154"), new("CRH1A", "1145")
+    ];
+
+    // 附表5：1925 年及以前通车、今区间仍可乘坐的百年线路。
+    private static readonly IReadOnlyList<HistoricalLine> HistoricalLines =
+    [
+        new("中东线", [("滨洲线", "哈尔滨", "满洲里"), ("滨绥线", "哈尔滨", "绥芬河")]),
+        new("穆棱线", [("城鸡线", "下城子", "梨树镇")]),
+        new("南满线", [("京哈线", "沈阳北", "哈尔滨"), ("沈大线", "沈阳北", "大连")]),
+        new("郑通支线", [("大郑线", "通辽", "双辽")]),
+        new("吉长线", [("长图线", "长春", "吉林")]),
+        new("四洮线", [("平齐线", "四平", "洮南")]),
+        new("安奉线", [("沈丹线", "沈阳", "丹东")]),
+        new("京奉线", [("京沪线", "北京", "南仓"), ("津山线", "天津", "七道桥"), ("七滦线", "七道桥", "滦县"), ("京哈线", "滦县", "山海关"), ("沈山线", "沈阳", "山海关")]),
+        new("营口支线", [("沟海线", "沟帮子", "海城")]),
+        new("京绥线", [("柳村联络线", "柳村所", "广安门"), ("京包线", "昌平", "葫芦"), ("唐包线", "葫芦", "陶卜齐"), ("京包线", "陶卜齐", "台阁牧"), ("瓜房子联络线", "瓜房子", "台阁牧"), ("唐包线", "瓜房子", "包头")]),
+        new("京通支线", [("京哈线", "北京", "中仓")]),
+        new("津浦线", [("京沪线", "南仓", "桥南"), ("济南线", "桥南", "党家庄"), ("京沪线", "党家庄", "林场")]),
+        new("临枣支线", [("枣临线", "枣庄西", "枣庄东")]),
+        new("济宁支线", [("新石线", "济宁", "兖州")]),
+        new("胶济线", [("胶济线", "济南", "青岛")]),
+        new("博山支线", [("博山线", "淄博", "博山")]),
+        new("沪宁线", [("京沪线", "南京", "上海")]),
+        new("沪杭甬线", [("上海南线", "上海南", "春申"), ("沪昆线", "春申", "笕桥"), ("杭州线", "笕桥", "杭州"), ("杭甬线", "上虞", "宁波")]),
+        new("京汉线", [("京广线", "北京丰台", "汉口")]),
+        new("焦作支线", [("太新线", "新乡", "焦作")]),
+        new("石太线", [("石太线", "石家庄", "鸣李"), ("郑太客专", "鸣李", "长风街所"), ("石太客专线", "太原", "长风街所")]),
+        new("陇海线", [("陇海线", "徐州", "渑池")]),
+        new("粤汉线", [("京广线", "武昌", "株洲"), ("京广线", "韶关东", "广州白云"), ("江荔联络线", "广州白云", "荔湾所")]),
+        new("株萍支线", [("沪昆线", "萍乡", "株洲")]),
+        new("广三线", [("广湛高铁", "荔湾所", "佛山"), ("广茂线", "狮山西所", "三水")]),
+        new("广九线", [("广九线", "广州东", "深圳"), ("京九线", "常平", "深圳")]),
+        new("南浔线", [("京九线", "九江", "南昌")]),
+    ];
+
+    // 附表8：车次字母与常见运用车底。Families 为细体（整个系列都匹配），
+    // Models 为粗体（仅列出的子型号匹配），OptionalModels 为括号里的等效型号。
+    private static readonly IReadOnlyDictionary<string, TrainLetterRule> BeforeCutoverLetterRules =
+        new Dictionary<string, TrainLetterRule>(StringComparer.Ordinal)
+        {
+            ["G"] = new(Families: ["CR400AF", "CR400BF", "CRH380A", "CRH380B", "CRH380CL", "CRH380D"],
+                Models: ["CRH2C", "CRH3C", "X2000"]),
+            ["D"] = new(Families: ["CRH380A", "CRH380B", "CRH380CL", "CRH380D", "CRH1", "CRH2", "CRH5",
+                    "CR300AF", "CR300BF", "CR200J", "CR200J-C"],
+                Models: ["CRH3A", "CRH3C"]),
+            ["C"] = new(AnyEmu: true),
+            ["S"] = new(Families: ["CRH380A", "CRH2", "CRH3", "CRH6"], Models: ["CJ6", "NDJ3"]),
+            ["Z"] = new(Families: ["25T", "25DT"], OptionalModels: ["19T"]),
+            ["T"] = new(Families: ["25C", "25Z", "25K", "25DT"], OptionalModels: ["19K"], AnyEarlyEmu: true),
+            ["N"] = new(Families: ["25A", "25B", "25G"], YearFrom: 2004, YearTo: 2009),
+            ["K"] = new(Families: ["25A", "25B", "25G", "18", "18A", "19", "19A"]),
+            ["V"] = new(Families: ["25A", "25B", "25G", "18", "18A", "19", "19A"]),
+            ["Y"] = new(AnyCoach: true),
+            ["L"] = new(AnyCoach: true,
+                ExcludedCoaches: ["25C", "25Z", "25K", "25T", "19K", "19T", "25DT"]),
+            ["A"] = new(AnyCoach: true,
+                ExcludedCoaches: ["25C", "25Z", "25K", "25T", "19K", "19T", "25DT"]),
+            ["numeric"] = new(AnyCoach: true,
+                ExcludedCoaches: ["25C", "25Z", "25K", "25T", "19K", "19T", "25DT"])
+        };
+
+    private static readonly IReadOnlyDictionary<string, TrainLetterRule> FromCutoverLetterRules =
+        new Dictionary<string, TrainLetterRule>(StringComparer.Ordinal)
+        {
+            ["X"] = new(Families: ["CR450AF", "CR450BF"]),
+            ["G"] = new(Families: ["CR400AF", "CR400BF"]),
+            ["T"] = new(Families: ["CR400AF", "CR400BF", "CRH380A", "CRH380B", "CRH380CL",
+                "CRH380D", "CRH2C", "CRH3C"]),
+            ["K"] = new(Families: ["CRH380A", "CRH380B", "CRH380CL", "CRH380D", "CRH1", "CRH2", "CRH5",
+                "CR300AF", "CR300BF", "CRH3A", "CRH3C"]),
+            ["D"] = new(Families: ["CR200J", "CR200J-C"]),
+            ["C"] = new(Families: ["CRH1", "CRH2", "CRH3", "CRH5", "CRH6", "CJ6"]),
+            ["S"] = new(Families: ["CRH6", "CRH3A-A", "CJ6", "NDJ3"]),
+            ["Z"] = new(Families: ["25T", "25DT"], OptionalModels: ["19T"]),
+            ["N"] = new(Families: ["25Z", "25K", "25DT"], OptionalModels: ["19K"]),
+            ["V"] = new(Families: ["25A", "25B", "25G", "18", "18A", "19", "19A"]),
+            ["Y"] = new(Families: ["25", "25B", "25G", "25Z", "25K", "25T",
+                "19K", "19T", "18", "18A", "19", "19A"]),
+            ["numeric"] = new(AnyCoach: true,
+                ExcludedCoaches: ["25C", "25Z", "25K", "25T", "25DT"])
+        };
+
     // 「熊熊烈火」：发生过起火事故的动车组车组。
     private static readonly IReadOnlyList<RollingStockTarget> FireIncidentEmus =
     [
@@ -393,9 +494,11 @@ public static partial class AchievementEngine
         new("苏州南", ["沪苏湖高铁"], ["通甬高速线"]),
         new("嵊州新昌", ["甬金铁路"], ["杭台高铁绍台段"]),
         new("绍兴北", ["杭深线", "镜湖联络线"], ["杭台高铁绍台段"]),
-        // 上饶：全程车次在沪昆高速线与合福高速线之间跨线时停靠上层站场。
-        new("上饶", ["沪昆线", "上铅线"], ["沪昆高速线", "合福高速线"]),
-        new("东莞西", ["穗深城际线"], ["广惠城际"])
+        // 上饶：沪昆高速线在下层站场，合福高速线在上层站场。
+        new("上饶", ["沪昆线", "上铅线", "沪昆高速线"], ["合福高速线"]),
+        new("东莞西", ["穗深城际线"], ["广惠城际"]),
+        new("峨眉", ["成昆线成攀段"], ["峨眉山线"]),
+        new("新津南", ["成贵客专线"], ["天蒲线"])
     ];
 
     private static readonly int MultiLevelLevelCount = MultiLevelStations.Count * 2;
@@ -473,11 +576,11 @@ public static partial class AchievementEngine
         new("长寿长江大桥", "渝怀线", "长寿", "王家坝"),
         new("韩家沱长江大桥", "宁蓉线宁渝段", "丰都", "涪陵北"),
         new("万州长江大桥", "万凉线", "万州", "五桥"),
-        new("宜昌长江大桥", "宁蓉线宁渝段", "宜昌东", "长阳"),
-        new("枝城长江大桥", "焦柳线焦怀段", "鸦雀岭", "枝城"),
+        new("宜昌长江大桥", "宁蓉线宁渝段", "宜昌东", "宜昌南"),
+        new("枝城长江大桥", "焦柳线焦怀段", "枝江", "枝城"),
         new("武汉长江大桥", "京广线", "汉西", "武昌"),
         new("天兴洲长江大桥", "京广高铁", "横店东", "武汉"),
-        new("天兴洲长江大桥", "滠武线", "滠口", "楠姆庙所"),
+        new("天兴洲长江大桥", "滠武线", "滠口", "武汉"),
         new("黄冈长江大桥", "武冈城际线", "华容东", "黄冈西"),
         new("鳊鱼洲长江大桥", "京港高铁安九段", "黄梅南", "庐山"),
         new("九江长江大桥", "京九线", "小池口", "九江"),
@@ -487,7 +590,7 @@ public static partial class AchievementEngine
         new("芜湖长江三桥", "合杭高铁", "芜湖北", "芜湖"),
         new("芜湖长江大桥", "淮南线", "裕溪口", "芜湖"),
         new("大胜关长江大桥", "京沪高速线", "滁州", "南京南"),
-        new("大胜关长江大桥", "宁蓉线宁渝段", "南京南", "浦口南"),
+        new("大胜关长江大桥", "宁蓉线宁渝段", "南京南", "浦口"),
         new("南京长江大桥", "京沪线", "林场", "南京"),
         new("五峰山长江大桥", "连镇铁路", "扬州东", "大港南"),
         new("沪苏通长江大桥", "沪苏通线", "南通西", "张家港")
@@ -567,7 +670,7 @@ public static partial class AchievementEngine
     // 「蜀道不难」要求的 7 个横穿秦岭的客运区间。
     private static readonly IReadOnlyList<RailwaySection> QinlingPassages =
     [
-        new("兰渝线", "兰渝线兰渭段", "夏官营客车所", "广元"),
+        new("兰渝线", "兰渝线兰渭段", "夏官营客所", "广元"),
         new("宝成线", "宝成线", "宝鸡", "阳平关"),
         new("西成客专线", "西成客专线", "鄠邑", "洋县西"),
         new("西康线", "西康线", "引镇", "大岭铺"),
@@ -588,7 +691,7 @@ public static partial class AchievementEngine
         new("格库线全线", "格库线", "格尔木河所", "库尔勒"),
         new("滇藏线拉市海—香格里拉", "滇藏铁路", "拉市海", "香格里拉"),
         new("川青线黄胜关—镇江关", "川青铁路青黄段", "黄胜关", "镇江关"),
-        new("敦煌线肃北—饮马峡", "敦煌线", "肃北", "饮马峡")
+        new("敦煌线肃北—大柴旦东", "敦煌线", "肃北", "大柴旦东")
     ];
 
     // 「生不逢时」：降标修建且无法恢复的线路区间。线名一律按 routes.db 的写法
@@ -645,132 +748,225 @@ public static partial class AchievementEngine
     private static readonly IReadOnlyList<CapitalStation> CapitalStations =
     [
         new("北京", "北京", true, []),
-        new("北京", "北京南", true, []),
-        new("北京", "北京西", true, []),
-        new("北京", "北京北", true, []),
-        new("北京", "北京东", true, []),
-        new("北京", "北京丰台", true, ["丰台"]),
-        new("北京", "北京朝阳", true, []),
-        new("北京", "清河", true, []),
-        new("北京", "北京大兴", true, []),
-        new("哈尔滨", "哈尔滨", true, []),
-        new("哈尔滨", "哈尔滨西", true, []),
-        new("哈尔滨", "哈尔滨东", true, []),
-        new("哈尔滨", "哈尔滨北", true, []),
-        new("哈尔滨", "香坊", true, []),
-        new("长春", "长春", true, []),
-        new("长春", "长春西", true, []),
-        new("沈阳", "沈阳", true, []),
-        new("沈阳", "沈阳北", true, []),
-        new("沈阳", "沈阳南", true, []),
-        new("天津", "天津", true, []),
-        new("天津", "天津西", true, []),
-        new("天津", "天津南", true, []),
-        new("天津", "北辰", true, []),
-        new("呼和浩特", "呼和浩特", true, []),
-        new("呼和浩特", "呼和浩特东", true, []),
         new("乌鲁木齐", "乌鲁木齐", true, []),
-        new("乌鲁木齐", "乌鲁木齐南", true, []),
-        new("银川", "银川", true, []),
-        new("银川", "河东机场", true, []),
-        new("西宁", "西宁", true, []),
-        new("西宁", "西宁西", false, []),
-        new("兰州", "兰州", true, []),
-        new("兰州", "兰州西", true, []),
-        new("兰州", "兰州新区", true, []),
-        new("兰州", "中川机场东", true, []),
-        new("兰州", "福利区", true, []),
-        new("兰州", "秦王川", true, []),
-        new("西安", "西安", true, []),
-        new("西安", "西安北", true, []),
-        new("西安", "西安东", true, []),
-        new("西安", "西安西", true, ["阿房宫"]),
-        new("西安", "引镇", true, ["西安南"]),
-        new("拉萨", "拉萨", true, []),
-        new("成都", "成都", false, []),
-        new("成都", "成都东", true, []),
-        new("成都", "成都南", true, []),
-        new("成都", "成都西", true, []),
-        new("成都", "双流机场", true, []),
-        new("成都", "成都龙泉驿", true, []),
-        new("重庆", "重庆", false, []),
-        new("重庆", "重庆西", true, []),
-        new("重庆", "重庆北", true, []),
-        new("重庆", "重庆东", true, []),
-        new("重庆", "沙坪坝", true, []),
-        new("重庆", "江北机场", true, []),
-        new("贵阳", "贵阳", true, []),
-        new("贵阳", "贵阳北", true, []),
-        new("贵阳", "贵阳东", true, []),
-        new("昆明", "昆明", true, []),
-        new("昆明", "昆明北", false, []),
-        new("昆明", "昆明南", true, []),
-        new("太原", "太原", true, []),
-        new("太原", "太原南", true, []),
-        new("石家庄", "石家庄", true, []),
-        new("石家庄", "石家庄北", true, []),
         new("济南", "济南", true, []),
-        new("济南", "济南西", true, []),
-        new("济南", "济南东", true, []),
-        new("济南", "大明湖", true, []),
-        new("郑州", "郑州", true, []),
-        new("郑州", "郑州东", true, []),
-        new("郑州", "郑州西", true, []),
-        new("郑州", "南阳寨", true, []),
-        new("郑州", "郑州航空港", true, []),
-        new("郑州", "新郑机场", true, []),
-        new("郑州", "黄河景区", true, []),
-        new("合肥", "合肥", true, []),
-        new("合肥", "合肥南", true, []),
-        new("合肥", "合肥西", true, []),
-        new("合肥", "合肥北城", true, []),
-        new("南京", "南京", true, []),
-        new("南京", "南京西", false, []),
-        new("南京", "南京南", true, []),
-        new("南京", "仙林", true, []),
-        new("南京", "中华门", false, []),
-        new("上海", "上海", true, []),
-        new("上海", "上海南", true, []),
-        new("上海", "上海西", true, ["真如"]),
-        new("上海", "上海虹桥", true, []),
-        new("上海", "上海松江", true, ["松江", "松江南"]),
-        new("上海", "莘庄", true, []),
-        new("上海", "长宁", false, []),
         new("武汉", "汉口", true, []),
+        new("北京", "北京南", true, []),
+        new("乌鲁木齐", "乌鲁木齐南", true, []),
+        new("济南", "济南西", true, []),
         new("武汉", "武昌", true, []),
+        new("北京", "北京西", true, []),
+        new("银川", "银川", true, []),
+        new("济南", "济南东", true, []),
         new("武汉", "武汉", true, []),
+        new("北京", "北京北", true, []),
+        new("银川", "河东机场", true, []),
+        new("济南", "大明湖", true, []),
         new("武汉", "武汉东", true, []),
+        new("北京", "北京东", true, []),
+        new("西宁", "西宁", true, []),
+        new("济南", "遥墙机场", false, []),
         new("武汉", "天河机场", true, []),
+        new("北京", "北京丰台", true, ["丰台"]),
+        new("西宁", "西宁西", false, []),
+        new("合肥", "合肥", true, []),
+        new("武汉", "南湖东", true, []),
+        new("北京", "北京朝阳", true, []),
+        new("兰州", "兰州", true, []),
+        new("合肥", "合肥南", true, []),
+        new("武汉", "汤逊湖", true, []),
+        new("北京", "清河", true, []),
+        new("兰州", "兰州西", true, []),
+        new("合肥", "合肥西", true, []),
+        new("武汉", "庙山", true, []),
+        new("北京", "北京大兴", true, []),
+        new("兰州", "兰州新区", true, []),
+        new("合肥", "合肥北城", true, []),
+        new("武汉", "普安", true, []),
+        new("北京", "北京通州", true, []),
+        new("兰州", "中川机场东", true, []),
+        new("合肥", "肥西", true, []),
+        new("武汉", "纸坊东", true, []),
+        new("北京", "通州西", true, []),
+        new("兰州", "福利区", true, []),
+        new("南京", "南京", true, []),
+        new("武汉", "后湖", false, []),
+        new("北京", "中仓", true, []),
+        new("兰州", "陈官营", true, []),
+        new("南京", "南京南", true, []),
+        new("武汉", "金银潭", false, []),
+        new("北京", "乔庄东", true, []),
+        new("兰州", "西固", true, []),
+        new("南京", "南京北", false, []),
         new("长沙", "长沙", true, []),
+        new("北京", "房山东", true, []),
+        new("兰州", "秦王川", true, []),
+        new("南京", "仙林", true, []),
         new("长沙", "长沙南", true, []),
+        new("北京", "良乡", true, []),
+        new("西安", "西安", true, []),
+        new("南京", "江宁", true, []),
         new("长沙", "长沙西", false, []),
-        new("南昌", "南昌", true, []),
-        new("南昌", "南昌西", true, []),
-        new("南昌", "南昌南", true, []),
-        new("南昌", "南昌东", true, []),
-        new("杭州", "杭州", true, []),
-        new("杭州", "杭州东", true, []),
-        new("杭州", "杭州南", true, []),
-        new("杭州", "杭州西", true, []),
-        new("福州", "福州", true, []),
-        new("福州", "福州南", true, []),
-        new("福州", "长乐", true, []),
+        new("北京", "昌平", true, []),
+        new("西安", "西安北", true, []),
+        new("南京", "南京西", false, []),
+        new("长沙", "麓谷", false, []),
+        new("北京", "昌平北", true, []),
+        new("西安", "西安东", true, []),
+        new("南京", "中华门", false, []),
+        new("长沙", "尖山", false, []),
+        new("北京", "三家店", true, []),
+        new("西安", "西安西", true, ["阿房宫"]),
+        new("南京", "浦口", false, ["南京北"]),
+        new("长沙", "谷山", false, []),
+        new("哈尔滨", "哈尔滨", true, []),
+        new("西安", "引镇", true, ["西安南"]),
+        new("南京", "古雄", false, []),
+        new("长沙", "八方山", false, []),
+        new("哈尔滨", "哈尔滨西", true, []),
+        new("西安", "临潼", true, []),
+        new("上海", "上海", true, []),
+        new("长沙", "观沙岭", false, []),
+        new("哈尔滨", "哈尔滨东", true, []),
+        new("西安", "高陵", true, []),
+        new("上海", "上海南", true, []),
+        new("长沙", "开福寺", false, []),
+        new("哈尔滨", "哈尔滨北", true, []),
+        new("西安", "阿房宫南", true, []),
+        new("上海", "上海西", true, ["真如"]),
+        new("长沙", "树木岭", false, []),
+        new("哈尔滨", "香坊", true, []),
+        new("西安", "三民村", false, []),
+        new("上海", "上海东", false, []),
+        new("长沙", "香樟路", false, []),
+        new("哈尔滨", "孙家", true, []),
+        new("拉萨", "拉萨", true, []),
+        new("上海", "上海虹桥", true, []),
+        new("长沙", "湘府路", false, []),
+        new("哈尔滨", "平房", true, []),
+        new("成都", "成都", false, []),
+        new("上海", "上海宝山", false, []),
+        new("长沙", "洞井", false, []),
+        new("哈尔滨", "王岗", true, []),
+        new("成都", "成都东", true, []),
+        new("上海", "上海松江", true, ["松江", "松江南"]),
+        new("长沙", "先锋", false, []),
+        new("长春", "长春", true, []),
+        new("成都", "成都南", true, []),
+        new("上海", "莘庄", true, []),
         new("南宁", "南宁", true, []),
+        new("长春", "长春西", true, []),
+        new("成都", "成都西", true, []),
+        new("上海", "南翔北", true, []),
         new("南宁", "南宁东", true, []),
+        new("沈阳", "沈阳", true, []),
+        new("成都", "双流西", true, []),
+        new("上海", "安亭北", true, []),
         new("南宁", "南宁西", true, []),
+        new("沈阳", "沈阳北", true, []),
+        new("成都", "双流机场", true, []),
+        new("上海", "安亭西", true, []),
         new("南宁", "南宁北", true, []),
+        new("沈阳", "沈阳南", true, []),
+        new("成都", "成都龙泉驿", true, []),
+        new("上海", "春申", true, []),
         new("海口", "海口", true, []),
+        new("沈阳", "榆树台", false, []),
+        new("成都", "天府", true, []),
+        new("上海", "新桥", true, []),
         new("海口", "海口东", true, []),
+        new("天津", "天津", true, []),
+        new("成都", "安靖", true, []),
+        new("上海", "车墩", true, []),
         new("海口", "美兰", true, []),
+        new("天津", "天津西", true, []),
+        new("成都", "犀浦", true, []),
+        new("上海", "长宁", false, []),
+        new("海口", "老城镇", true, []),
+        new("天津", "天津南", true, []),
+        new("成都", "红光镇", true, []),
+        new("上海", "徐家汇", false, []),
+        new("海口", "长流", true, []),
+        new("天津", "北辰", true, []),
+        new("成都", "郫县", true, []),
+        new("上海", "南翔", false, []),
+        new("海口", "秀英", true, []),
+        new("天津", "塘沽", true, []),
+        new("成都", "郫县西", true, []),
+        new("上海", "封浜", false, []),
+        new("海口", "城西", true, []),
+        new("天津", "滨海", true, []),
+        new("重庆", "重庆", false, []),
+        new("南昌", "南昌", true, []),
         new("广州", "广州", true, []),
+        new("天津", "滨海西", true, []),
+        new("重庆", "重庆西", true, []),
+        new("南昌", "南昌西", true, []),
         new("广州", "广州东", true, []),
-        new("广州", "广州西", false, []),
+        new("天津", "军粮城北", true, []),
+        new("重庆", "重庆北", true, []),
+        new("南昌", "南昌南", true, []),
         new("广州", "广州南", true, []),
+        new("天津", "天津机场", false, []),
+        new("重庆", "重庆东", true, []),
+        new("南昌", "南昌东", true, []),
         new("广州", "广州北", true, []),
+        new("呼和浩特", "呼和浩特", true, []),
+        new("重庆", "沙坪坝", true, []),
+        new("杭州", "杭州", true, []),
         new("广州", "广州白云", true, []),
+        new("呼和浩特", "呼和浩特东", true, []),
+        new("重庆", "江北机场", true, []),
+        new("杭州", "杭州东", true, []),
         new("广州", "广州新塘", true, []),
+        new("太原", "太原", true, []),
+        new("重庆", "重庆南", false, []),
+        new("杭州", "杭州南", true, []),
+        new("广州", "广州西", false, []),
+        new("太原", "太原南", true, []),
+        new("重庆", "小南海", false, []),
+        new("杭州", "杭州西", true, []),
         new("香港", "香港红磡", false, ["九龙"]),
+        new("太原", "汾河", true, []),
+        new("重庆", "茄子溪", false, []),
+        new("杭州", "临平南", true, []),
         new("香港", "香港西九龙", true, []),
+        new("石家庄", "石家庄", true, []),
+        new("重庆", "义渡古镇", false, ["大渡口"]),
+        new("杭州", "钱塘", false, []),
+        new("石家庄", "石家庄北", true, []),
+        new("重庆", "伏牛溪", false, []),
+        new("杭州", "萧山机场", false, []),
+        new("石家庄", "石家庄东", true, []),
+        new("贵阳", "贵阳", true, []),
+        new("杭州", "艮山门", false, []),
+        new("石家庄", "柳辛庄", false, []),
+        new("贵阳", "贵阳北", true, []),
+        new("杭州", "临平", false, []),
+        new("郑州", "郑州", true, []),
+        new("贵阳", "贵阳东", true, []),
+        new("杭州", "南星桥", false, []),
+        new("郑州", "郑州东", true, []),
+        new("贵阳", "龙洞堡", true, []),
+        new("福州", "福州", true, []),
+        new("郑州", "郑州西", true, []),
+        new("贵阳", "白云北", true, []),
+        new("福州", "福州南", true, []),
+        new("郑州", "南阳寨", true, []),
+        new("贵阳", "白云西", true, []),
+        new("福州", "长乐", true, []),
+        new("郑州", "郑州航空港", true, []),
+        new("贵阳", "金阳", true, []),
+        new("郑州", "新郑机场", true, []),
+        new("贵阳", "金阳南", true, []),
+        new("郑州", "黄河景区", true, []),
+        new("昆明", "昆明", true, []),
+        new("郑州", "贾鲁河", true, []),
+        new("昆明", "昆明南", true, []),
+        new("郑州", "绿博园", true, []),
+        new("昆明", "昆明北", false, []),
+        new("郑州", "南曹", true, []),
+        new("郑州", "孟庄", true, []),
     ];
     private static readonly IReadOnlyList<string> CapitalCityNames =
         CapitalStations.Select(station => station.City).Distinct(StringComparer.Ordinal).ToList();
@@ -795,11 +991,19 @@ public static partial class AchievementEngine
         ExperienceTierSpec? Tier = null,
         ExperienceChangeNote? ChangeNote = null,
         Func<List<PublicTrip>, int>? Bonus = null,
-        Func<AchievementTriggerInput, PublicTrip?>? Trigger = null);
+        Func<AchievementTriggerInput, PublicTrip?>? Trigger = null,
+        // 评价类成就的解锁行程可能不在铁路行程列表里（非铁路或被删除），
+        // 因此单独允许直接返回行程 ID。
+        Func<AchievementTriggerInput, long?>? TripIdTrigger = null,
+        // 未取得时整张卡片都不下发（区别于普通隐藏成就的「？？？」）。
+        bool HideWhenLocked = false,
+        // 不参与「未知领域」的隐藏成就计数。
+        bool ExcludeFromUnknownTerritory = false);
 
     private sealed record AchievementTriggerInput(
         List<PublicTrip> Trips,
         List<AchievementReview> Reviews,
+        List<AchievementReaction> Reactions,
         AchievementContext? Context,
         PublicTrip? LatestTrip);
 
@@ -820,8 +1024,8 @@ public static partial class AchievementEngine
     private static readonly IReadOnlyList<(string Key, string Label)> BorderPortTargets =
     [
         ("阿拉山口", "阿拉山口站"), ("二连", "二连站"), ("满洲里", "满洲里站"),
-        ("绥芬河", "绥芬河站"), ("丹东", "丹东站"), ("磨憨", "磨憨站"),
-        ("凭祥", "凭祥站")
+        ("绥芬河", "绥芬河站"), ("丹东", "丹东站"), ("集安", "集安站"),
+        ("霍尔果斯", "霍尔果斯站"), ("磨憨", "磨憨站"), ("凭祥", "凭祥站")
     ];
     private static readonly IReadOnlyList<string> VerticalChinaStations = ["漠河", "三亚"];
     private static readonly IReadOnlyList<string> HorizontalChinaStations = ["阿克陶", "抚远"];
@@ -829,6 +1033,16 @@ public static partial class AchievementEngine
     private static readonly IReadOnlyList<string> FourExtremesStations =
         ["漠河", "三亚", "阿克陶", "抚远"];
     private static readonly IReadOnlyList<string> EastRedSunRisesStations = ["东方红", "太阳升"];
+
+    // 「高瞻远瞩」的第二个识别条件：昆明—丽江一线售卖一人软包的四个区间。
+    // 区间按行程的起讫站判定，两个方向都算。
+    private static readonly IReadOnlyList<(string First, string Second)> OnePersonCompartmentSections =
+    [
+        ("昆明", "丽江"),
+        ("丽江", "大理"),
+        ("大理", "鹤庆"),
+        ("鹤庆", "丽江")
+    ];
 
     /// <summary>「经验分阶」的说明尾巴：满分要求、满分经验与变化趋势。
     /// MaxExperience 只在表列上限实际达不到时才覆盖（目前只有「两面一体」）。</summary>
@@ -942,17 +1156,23 @@ public static partial class AchievementEngine
             NarrativeNote: "总有一天会习惯乘火车出行的",
             Progress: (trips, reviews, today, context) => P(trips.Count, 100),
             Trigger: i => i.Trips.Count >= 100 ? i.Trips[99] : null),
-        new("midnightBoarding", ExtremeChallenges, "nightlight_outlined", "夜半钟声", "在 00:00 至 05:00 乘车或下车", 10,
+        new("midnightBoarding", ExtremeChallenges, "nightlight_outlined", "夜半钟声",
+            "在 00:00 至 05:00 乘车或下车，且乘降都在该时段", 10,
+            MaxExperience: 25,
+            Note: "单程的乘降时间均在 00:00 至 05:00 时，若乘降日为同一日则为 20 点，为不同日则为 25 点",
             NarrativeNote: "您旅途辛苦了",
-            Trigger: i => FirstMidnightBoarding(i.Trips)),
-        new("wallFacingSeat", FunJourneys, "visibility_off_outlined", "一墙障目", "乘坐车厢第 1 排或第 18 排的二等座", 10,
-            NarrativeNote: "并不是所有的第1排或第18排都面壁",
+            Bonus: MidnightBoardingBonus,
+            ChangeNote: new("乘降日跨日", "阶梯式：同日乘降 20 点，跨日 25 点"),
+            Trigger: i => First(i.Trips, UnlocksMidnightBoarding)),
+        new("wallFacingSeat", FunJourneys, "visibility_off_outlined", "一墙障目",
+            "乘坐除 CRH2 或 CRH380A 系列外第 1 或 18 排的二等座 A 或 F 座位", 10,
+            NarrativeNote: "别逗你E2叔叔笑了",
             Trigger: i => First(i.Trips, UnlocksWallFacingSeat)),
-        new("cornerSeat", FunJourneys, "event_seat", "象塔一隅", "至少 10 次且 1/3 以上的二等座行程落座 F 排", 25,
+        new("cornerSeat", FunJourneys, "event_seat", "象塔一隅", "至少 10 次且 1/3 以上的二等座行程落座 F 座位", 25,
             NarrativeNote: "无丝竹之乱耳，无案牍之劳形",
             Progress: (trips, reviews, today, context) => SeatRowProgress(trips, 'F'),
             Trigger: i => FirstSeatRowCompletion(i.Trips, 'F')),
-        new("overlookedSeat", FunJourneys, "chair", "左右为难", "至少 10 次且 1/3 以上的二等座行程落座 B 排", 25,
+        new("overlookedSeat", FunJourneys, "chair", "左右为难", "至少 10 次且 1/3 以上的二等座行程落座 B 座位", 25,
             NarrativeNote: "全体都有，保持睡姿端正，向后卧倒，开睡！",
             Progress: (trips, reviews, today, context) => SeatRowProgress(trips, 'B'),
             Trigger: i => FirstSeatRowCompletion(i.Trips, 'B')),
@@ -982,7 +1202,7 @@ public static partial class AchievementEngine
             Trigger: i => FirstAirportStationCompletion(i.Trips, 3)),
         new("acrossTheRealm", Touring, "travel_explore", "纵横九州",
             "到访内地全部省会、自治区首府、直辖市以及香港的任意一座主城区车站", 30,
-            Note: "不含城际车站与市域铁路车站，详见附表5",
+            Note: "不含城际车站与市域铁路车站，详见附表2",
             NarrativeNote: "就只差一个台湾了",
             Progress: (trips, reviews, today, context) => P(CapitalCityCount(trips), CapitalCityNames.Count),
             Requirements: trips => CollectionRequirements(
@@ -1042,7 +1262,7 @@ public static partial class AchievementEngine
             NarrativeNote: "指你的钱",
             Trigger: i => First(i.Trips, UnlocksFleetingMoment)),
         new("borderPorts", Touring, "language_outlined", "异域风情",
-            "到访阿拉山口站、二连站、满洲里站、绥芬河站、丹东站、磨憨站或凭祥站", 20,
+            "到访任意边境口岸客运车站", 20,
             MaxExperience: 50,
             NarrativeNote: "前面的区域，办了护照再来探索吧",
             Progress: (trips, reviews, today, context) => P(BorderPortCount(trips), 1),
@@ -1053,7 +1273,7 @@ public static partial class AchievementEngine
                 p => 0.3 * p),
             ChangeNote: new($"{BorderPortTargets.Count} 处口岸全部到访", "到访处数越多，经验越高（线性递增）"),
             Trigger: i => First(i.Trips, trip => BorderPortTargets.Any(target => MatchesBorderPort(trip, target.Key)))),
-        new("singleBikeBorder", Touring, "departure_board_outlined", "单车问边", "乘坐联运列车从任一口岸车站出入境", 30,
+        new("singleBikeBorder", Touring, "departure_board_outlined", "单车问边", "乘坐国际列车从任一口岸车站出入境", 30,
             NarrativeNote: "……我护照领到了",
             Trigger: i => First(i.Trips, UnlocksBorderCrossing)),
         new("travelerAbroad", Touring, "luggage_outlined", "他乡旅人", "从任一口岸车站入境后 14 天内由另一口岸车站出境", 50,
@@ -1120,7 +1340,8 @@ public static partial class AchievementEngine
                 trips => Percent(HighAltitudeSectionCount(trips), HighAltitudeSections.Count),
                 p => 0.4 * p - 20),
             ChangeNote: new($"{HighAltitudeSections.Count} 段高海拔区间全部行经", "区间数越多，经验越高（线性递增）"),
-            Trigger: i => HighAltitudeSectionCount(i.Trips) >= 3 ? i.LatestTrip : null),
+            Trigger: i => FirstIntersectingSectionThresholdCompletion(
+                i.Trips, AvailableSections(HighAltitudeSections), 3)),
         new("missedEra", Touring, "trending_down", "生不逢时", "行经至少 3 条降标修建且无法恢复的线路的区间", 10,
             MaxExperience: 50,
             NarrativeNote: "高阻牛叉♪降标满地开花♪",
@@ -1131,7 +1352,8 @@ public static partial class AchievementEngine
                 trips => Percent(DowngradedSectionCount(trips), DowngradedSections.Count),
                 p => 0.7 * p - 30),
             ChangeNote: new($"{DowngradedSections.Count} 条降标线路全部行经", "线路数越多，经验越高（线性递增）"),
-            Trigger: i => DowngradedSectionCount(i.Trips) >= 3 ? i.LatestTrip : null),
+            Trigger: i => FirstIntersectingSectionThresholdCompletion(
+                i.Trips, AvailableSections(DowngradedSections), 3)),
         new("hundredThousandKilometers", Milestones, "route_outlined", "轻车熟路", "累计乘车里程至少 100,000 公里", 25,
             NarrativeNote: "你对哪里的印象最深刻呢",
             Progress: (trips, reviews, today, context) => P(trips.Where(trip => trip.MileageKm > 0).Sum(trip => trip.MileageKm), 100000),
@@ -1181,21 +1403,26 @@ public static partial class AchievementEngine
             MaxProgress: (trips, oneStoneConditions) => M(2009 - EarliestDepartureYear(trips), 9),
             Tier: new(
                 trips => Math.Max(0, 2009 - EarliestDepartureYear(trips)),
-                d => Math.Exp(0.4 * d), AdditionalCount: true),
+                d => 5 * d - 20, AdditionalCount: true),
             ChangeNote: new("录入 2000 年及以前的行程", "年份越早，经验越高（指数递增）"),
             Trigger: i => First(i.Trips, trip => Departure(trip) < new DateTime(2010, 1, 1))),
         new("sevenExperienceTiers", Milestones, "filter_drama_outlined", "不霁何虹",
             "所有 7 种初始经验值的成就都至少取得一项", 30,
             Note: "10, 15, 20, 25, 30, 40, 50；包括 50 点经验的隐藏成就",
             NarrativeNote: "漂亮！"),
-        new("strategist", Touring, "psychology_outlined", "文韬武略", "乘坐定西北站至镇江南站的列车", 25,
-            Note: "方向不限",
-            NarrativeNote: "目前查无此车",
-            Trigger: i => First(i.Trips, trip =>
-                (NormalizedStation(trip.FromStation) == "定西北" &&
-                    NormalizedStation(trip.ToStation) == "镇江南") ||
-                (NormalizedStation(trip.FromStation) == "镇江南" &&
-                    NormalizedStation(trip.ToStation) == "定西北"))),
+        new("strategist", Touring, "psychology_outlined", "文韬武略", "分别到访定西北站和镇江南站", 15,
+            MaxExperience: 30,
+            NarrativeNote: "以前有直达车的现在也查无此车了",
+            Progress: (trips, reviews, today, context) => P(
+                VisitedStationCount(trips, ["定西北", "镇江南"]), 2),
+            MaxProgress: (trips, oneStoneConditions) => M(
+                StationPairPerDayCount(trips, "定西北", "镇江南", 30), 9),
+            Requirements: trips => StationRequirements(trips, ["定西北", "镇江南"]),
+            Tier: new(
+                trips => StationPairPerDayCount(trips, "定西北", "镇江南", 30),
+                d => 1.5 * (d + 2), AdditionalCount: true),
+            ChangeNote: new("两次到访间隔不超过 1 天", "间隔越短，经验越高（线性递增）"),
+            Trigger: i => FirstStationPairCompletion(i.Trips, "定西北", "镇江南")),
         new("eveOfTheStorm", FunJourneys, "thunderstorm_outlined", "风雨前夜",
             "在 2019-12-01 至 2020-01-23 期间到访武汉站、汉口站或武昌站", 25,
             NarrativeNote: "起初，谁也不知这场风暴最后能席卷全球",
@@ -1203,13 +1430,13 @@ public static partial class AchievementEngine
                 new DateTime(2019, 12, 1), new DateTime(2020, 1, 24))),
         new("complexPath", FunJourneys, "fork_left_outlined", "复杂路径",
             "单程行经至少 4 个彼此相邻的换线站且分别跨线一次", 15,
-            MaxExperience: 50,
+            MaxExperience: 40,
             NarrativeNote: "打通票一打一个不吱声",
             Progress: (trips, reviews, today, context) => P(MaxComplexPathChangeCount(trips), 4),
             MaxProgress: (trips, oneStoneConditions) => M(MaxComplexPathChangeCount(trips), 7),
             Tier: new(
                 trips => Math.Max(0, MaxComplexPathChangeCount(trips) - 4),
-                d => 1.5 * Math.Exp(1.25 * d), AdditionalCount: true),
+                d => Math.Exp(0.4 * (d + 4)) + 1, AdditionalCount: true),
             ChangeNote: new("单程连续 7 次换线", "换线次数越多，经验越高（指数递增）"),
             Trigger: i => First(i.Trips, UnlocksComplexPath)),
         new("repeatTrainTen", FunJourneys, "restart_alt_outlined", "驾轻就熟", "乘坐相同车次至少 10 次", 20,
@@ -1225,7 +1452,7 @@ public static partial class AchievementEngine
             Trigger: i => FirstRepeatedTrainCompletion(i.Trips, 10)),
         new("tenNumericTrains", RailwayCatalog, "hiking", "慢慢旅途", "累计乘坐至少 10 次普客或路用列车", 20,
             MaxExperience: 50,
-            Note: "车次 6001-8998（新车次 V7001-V7998）、57XXX、40XXX",
+            Note: "车次 V7001-V7998（原车次 6001-8998）、57XXX、40XXX",
             NarrativeNote: "时间充足的话，何必还要过分追求速度",
             Progress: (trips, reviews, today, context) => P(SlowPassengerCount(trips), 10),
             MaxProgress: (trips, oneStoneConditions) => M(SlowPassengerCount(trips), 30),
@@ -1274,9 +1501,11 @@ public static partial class AchievementEngine
         new("zeroDisplacement", ExtremeChallenges, "loop", "周而复始", "乘坐始发站与终到站相同的环线列车全程", 20,
             NarrativeNote: "再来一圈？",
             Trigger: i => First(i.Trips, trip => NormalizedStation(trip.FromStation) == NormalizedStation(trip.ToStation))),
-        new("dreamPath", RailwayCatalog, "auto_awesome_outlined", "逐梦之路", "乘坐一次 25DT 型列车", 20,
+        new("dreamPath", RailwayCatalog, "auto_awesome_outlined", "逐梦之路",
+            "乘坐一次编入普通列车的 25DT 型列车", 20,
+            Note: "机车不能是早期动车组所使用的型号",
             NarrativeNote: "即便是退下来的也很珍贵",
-            Trigger: i => FirstRollingStockMatch(i.Trips, [new("25DT")])),
+            Trigger: i => First(i.Trips, UnlocksDreamPath)),
         new("commuterSpecial", FunJourneys, "work_outline", "牛马专列", "乘坐北京与上海之间经由京沪高铁的一等座、优选一等座、特等座或商务座", 20,
             NarrativeNote: "也许这些牛马当中也有轨记用户",
             Trigger: i => First(i.Trips, UnlocksCommuterSpecial)),
@@ -1438,13 +1667,13 @@ public static partial class AchievementEngine
             Trigger: i => FirstCollectionCompletion(i.Trips, DistributedSleeperEmuModels,
                 trip => RollingStockMatches(trip.RollingStock, DistributedSleeperEmuModels))),
         new("multipleChoices", FunJourneys, "list_alt_outlined", "多重选择", "在同一乘车区间累计乘坐 10 个不同车次", 20,
-            MaxExperience: 50,
+            MaxExperience: 40,
             NarrativeNote: "车次多就是可以为所欲为的",
             Progress: (trips, reviews, today, context) => P(MaxDistinctTrainCountForRoute(trips), 10),
             MaxProgress: (trips, oneStoneConditions) => M(MaxDistinctTrainCountForRoute(trips), 30),
             Tier: new(
                 trips => Percent(MaxDistinctTrainCountForRoute(trips) - 10, 10),
-                p => 0.2 * p - 10),
+                p => 0.15 * p - 10),
             ChangeNote: new("同一区间乘坐 30 个不同车次", "车次数越多，经验越高（线性递增）"),
             Trigger: i => FirstDistinctTrainCountForRoute(i.Trips, 10)),
         new("publicDisplayOfAffection", FunJourneys, "favorite_outline", "成双成对",
@@ -1452,9 +1681,10 @@ public static partial class AchievementEngine
             NarrativeNote: "你是不是也和你的那个TA一起出行呢",
             Trigger: i => First(i.Trips, trip => IsRomanticDate(Departure(trip)) &&
                 HasCoupledEmu(trip.RollingStock))),
-        new("farsighted", FunJourneys, "view_day_outlined", "高瞻远瞩", "乘坐双层列车的上层席位", 25,
+        new("farsighted", FunJourneys, "view_day_outlined", "高瞻远瞩",
+            "乘坐双层列车的上层席位，或在昆明—丽江、丽江—大理、大理—鹤庆、鹤庆—丽江区间乘坐一人软包", 25,
             NarrativeNote: "再也不怕隔壁列车挡视线了",
-            Trigger: i => First(i.Trips, trip => trip.SeatNumber is not null && Regex.IsMatch(trip.SeatNumber, @"上(?!铺)"))),
+            Trigger: i => First(i.Trips, UnlocksFarsighted)),
         new("extraCarriage", FunJourneys, "rv_hookup", "未雨绸缪", "乘坐一次加车车厢", 15,
             NarrativeNote: "看准站务指示，加车可以加在任何位置",
             Trigger: i => First(i.Trips, trip => HasExtraCarriage(trip.SeatNumber))),
@@ -1501,17 +1731,28 @@ public static partial class AchievementEngine
             Requirements: trips => RollingStockRequirements(trips,
                 [new("CRH2E", "2463"), new("CRH2E", "2464"), new("CRH2E", "2465")]),
             Trigger: i => First(i.Trips, UnlocksVerticalSleeper)),
-        new("completeTrainLetters", RailwayCatalog, "sort_by_alpha_outlined", "车次大全", "分别乘坐全部常见车次字母的列车", 30,
-            Note: "未来车次调整后该成就将大幅重构",
-            NarrativeNote: "实际上只有四个字母完全没有在车次里用过",
-            Progress: (trips, reviews, today, context) => P(trips.Select(trip => CommonTrainCategory(trip.TrainNumber)).Where(value => value is not null).Distinct(StringComparer.Ordinal).Count(), CommonTrainCategories.Count),
+        // 车次大全已按 26w51 规格下线；它的统计逻辑改为「旧日印象」：
+        // 只统计 2026-11-26 以前的行程，0 经验，未取得时整张卡片不下发。
+        new("oldImpression", RailwayCatalog, "sort_by_alpha_outlined", "旧日印象",
+            "在 2026-11-26 以前取得过「车次大全」成就", 0,
+            NarrativeNote: "以此为从前的车次字母留个纪念吧",
+            Hidden: true,
+            HideWhenLocked: true,
+            ExcludeFromUnknownTerritory: true,
+            Progress: (trips, reviews, today, context) => P(
+                OldImpressionTrainLetterCount(trips), CommonTrainCategories.Count),
+            MaxProgress: (trips, oneStoneConditions) => M(
+                OldImpressionTrainLetterCount(trips), CommonTrainCategories.Count),
             Requirements: trips => CollectionRequirements(
-                trips,
+                OldImpressionTrips(trips),
                 CommonTrainCategoryEntries,
                 trip => CommonTrainCategory(trip.TrainNumber) is { } category
                     ? [category]
                     : []),
-            Trigger: i => FirstCollectionCompletion(i.Trips, CommonTrainCategories, trip =>
+            Trigger: i => FirstCollectionCompletion(
+                OldImpressionTrips(i.Trips),
+                CommonTrainCategories,
+                trip =>
                 {
                     var category = CommonTrainCategory(trip.TrainNumber);
                     return category is null ? [] : [category];
@@ -1552,7 +1793,7 @@ public static partial class AchievementEngine
                 p => 0.4 * p),
             ChangeNote: new($"{EarlyEmuModels.Count} 种早期动车组全部乘坐", "乘坐的型号数越多，经验越高（线性递增）"),
             Trigger: i => FirstRollingStockMatch(i.Trips, EarlyEmuModels)),
-        new("modestAppetite", FunJourneys, "near_me_outlined", "腹犹果然", "完成单程不超过 20 公里的行程", 10,
+        new("modestAppetite", ExtremeChallenges, "near_me_outlined", "腹犹果然", "完成单程不超过 20 公里的行程", 10,
             MaxExperience: 50,
             NarrativeNote: "适莽苍者，古时且能三餐而反，遑论今朝？",
             Tier: new(
@@ -1572,7 +1813,7 @@ public static partial class AchievementEngine
                 trips => Percent(CollectedCount(trips, trip =>
                     RollingStockMatches(trip.RollingStock, EarlyPassengerCoachModels)),
                     EarlyPassengerCoachModels.Count),
-                p => 0.4 * p),
+                p => 0.5 * p),
             ChangeNote: new($"{EarlyPassengerCoachModels.Count} 种客车全部乘坐", "乘坐的型号数越多，经验越高（线性递增）"),
             Trigger: i => FirstRollingStockMatch(i.Trips, EarlyPassengerCoachModels)),
         new("centuryMeterGauge", RailwayCatalog, "map_outlined", "碧色芳华", "乘坐经由昆河线的列车", 15,
@@ -1590,13 +1831,13 @@ public static partial class AchievementEngine
             Trigger: i => First(i.Trips, UnlocksVowAtQinling)),
         new("differentRoutesSameDestination", FunJourneys, "alt_route_outlined", "殊途同归",
             "在相同起终点（方向不限）之间，经由至少 3 种不同路线", 20,
-            MaxExperience: 50,
+            MaxExperience: 40,
             NarrativeNote: "铁路枢纽是方便走邪道的好地方",
             Progress: (trips, reviews, today, context) => P(MaxDifferentRoutesSameDestination(trips), 3),
             MaxProgress: (trips, oneStoneConditions) => M(MaxDifferentRoutesSameDestination(trips), 9),
             Tier: new(
                 trips => Percent(MaxDifferentRoutesSameDestination(trips) - 3, 3),
-                p => 0.2 * p - 10),
+                p => 0.15 * p - 10),
             ChangeNote: new("同起终点经由 9 条不同路线", "路线数越多，经验越高（线性递增）"),
             Trigger: i => FirstDifferentRoutesSameDestination(i.Trips)),
         new("fourOfAKind", FunJourneys, "numbers", "四重存在", "乘坐一次车组号为 4 位相同数字的动车组列车", 20,
@@ -1647,7 +1888,7 @@ public static partial class AchievementEngine
             NarrativeNote: "要是能报销倒还好说",
             Progress: (trips, reviews, today, context) => P(MaxThirtyDaySpending(trips), 10000),
             Trigger: i => FirstThirtyDaySpendingCompletion(i.Trips, 10000)),
-        new("meritAndHonor", RailwayCatalog, "military_tech_outlined", "功成名就", "乘坐至少一种荣誉机车牵引的列车", 20,
+        new("meritAndHonor", RailwayCatalog, "military_tech_outlined", "功成名就", "乘坐一种荣誉机车牵引的列车", 20,
             MaxExperience: 50,
             NarrativeNote: "真正坐一次挂牌车的体验是单纯拍车感受不到的",
             Progress: (trips, reviews, today, context) => P(CollectedCount(trips, trip =>
@@ -1662,7 +1903,7 @@ public static partial class AchievementEngine
                 p => 0.3 * p),
             ChangeNote: new($"{HonorLocomotives.Count} 组荣誉机车全部乘坐", "乘坐的组数越多，经验越高（线性递增）"),
             Trigger: i => FirstRollingStockMatch(i.Trips, HonorLocomotives)),
-        new("powerHouse", RailwayCatalog, "construction_outlined", "力拔山河", "乘坐至少一种大功率货运型电力机车牵引或担当补机的列车", 25,
+        new("powerHouse", RailwayCatalog, "construction_outlined", "力拔山河", "乘坐一种大功率货运型电力机车牵引或担当补机的列车", 25,
             MaxExperience: 50,
             NarrativeNote: "这该死的推背感",
             Progress: (trips, reviews, today, context) => P(CollectedCount(trips, trip =>
@@ -1691,11 +1932,11 @@ public static partial class AchievementEngine
         new("reviewedTrainNumbers", Milestones, "rate_review_outlined", "激扬文字", "累计发布 50 次评论", 20,
             NarrativeNote: "你的点评就是为后人规划出行的参考",
             Progress: (trips, reviews, today, context) => P(reviews.Count, 50),
-            Trigger: i => i.Reviews.Count >= 50 ? i.Trips.LastOrDefault() : null),
+            TripIdTrigger: i => ReviewCompletionTripId(i.Reviews, 50)),
         new("reviewReplies500", Milestones, "forum_outlined", "交口称赞", "全部评论累计获得 500 次回复", 25,
             NarrativeNote: "先生所言极是",
             Progress: (trips, reviews, today, context) => P(context?.TotalReviewReactions ?? 0, 500),
-            Trigger: i => ContextTrigger(i, (i.Context?.TotalReviewReactions ?? 0) >= 500)),
+            TripIdTrigger: i => ReactionCompletionTripId(i.Reactions, 500)),
         new("fourThousandKmInDay", ExtremeChallenges, "calendar_view_day_outlined", "日行万里",
             "24 小时内的总移动里程超过 4,000 公里", 30,
             NarrativeNote: "早上坐最快的高铁出发，晚上再坐动卧回来……",
@@ -1714,7 +1955,7 @@ public static partial class AchievementEngine
             MaxProgress: (trips, oneStoneConditions) => M(MaxLocomotiveCount(trips), 5),
             Tier: new(
                 trips => Math.Max(0, MaxLocomotiveCount(trips) - 2),
-                d => Math.Exp(1.2 * d) + 2, AdditionalCount: true),
+                d => Math.Exp(d + 1), AdditionalCount: true),
             ChangeNote: new("同时由 5 台机车牵引或担当补机", "机车台数越多，经验越高（指数递增）"),
             Trigger: i => First(i.Trips, trip => LocomotiveCount(trip.RollingStock) >= 2)),
         new("relayLocomotives", FunJourneys, "sync_alt_outlined", "前赴后继",
@@ -1729,7 +1970,7 @@ public static partial class AchievementEngine
             ChangeNote: new("中途换挂 6 次", "换挂次数越多，经验越高（指数递增）"),
             Trigger: i => First(i.Trips, trip => LocomotiveChangeCount(trip.RollingStock) >= 3)),
         new("snowBlockingBlueGate", FunJourneys, "severe_cold_outlined", "雪拥蓝关",
-            "在 2008-01-10 至 2008-02-10 期间行经京广线武昌至广州之间的任意区间", 30,
+            "在 2008-01-01 至 2008-02-10 期间行经京广线武昌至广州之间的任意区间", 50,
             NarrativeNote: "你知道吗？那年甚至调机也上了正线",
             Trigger: i => First(i.Trips, UnlocksSnowBlockingBlueGate)),
         new("steamPower", RailwayCatalog, "local_fire_department_outlined", "传统动力", "乘坐至少一种蒸汽机车牵引或担当补机的列车", 50,
@@ -1750,7 +1991,7 @@ public static partial class AchievementEngine
                 p => 0.6 * p),
             ChangeNote: new("乘坐 4 种蒸汽机车", "乘坐的型号数越多，经验越高（线性递增）"),
             Trigger: i => FirstRollingStockMatch(i.Trips, SteamLocomotives)),
-        new("fourExtremes", Touring, "explore_outlined", "遍览四境", "分别到访漠河站、三亚站、阿克陶站、抚远站，次序不限", 10,
+        new("fourExtremes", Touring, "explore_outlined", "遍览四境", "分别到访漠河站、三亚站、阿克陶站、抚远站", 10,
             MaxExperience: 50,
             NarrativeNote: "四境之内，皆为汉土",
             Progress: (trips, reviews, today, context) => P(VisitedStationCount(trips, FourExtremesStations), FourExtremesStations.Count),
@@ -1763,7 +2004,7 @@ public static partial class AchievementEngine
         new("waterIsCalm", Touring, "water_outlined", "水何澹澹", "到访东戴河站", 20,
             NarrativeNote: "萧瑟秋风今又是，换了人间",
             Trigger: i => FirstStationVisit(i.Trips, ["东戴河"])),
-        new("roadBlazing", Touring, "foundation_outlined", "筚路蓝缕", "到访中国原子城站", 40,
+        new("roadBlazing", Touring, "foundation_outlined", "筚路蓝缕", "到访中国原子城站", 50,
             NarrativeNote: "草原深处，石破天惊",
             Trigger: i => FirstStationVisit(i.Trips, ["中国原子城"])),
         new("remoteWilderness", Touring, "forest_outlined", "渺无人烟", "到访茫崖站", 20,
@@ -1782,7 +2023,7 @@ public static partial class AchievementEngine
             Trigger: i => FirstStationVisit(i.Trips, DeadEndStations)),
         new("goddessYangtzeBridges", Touring, "architecture_outlined", "天堑通途", "行经至少 10 座承担客运的铁路长江大桥", 20,
             MaxExperience: 50,
-            Note: $"{AsOfNow}共 {DistinctSectionNameCount(YangtzeBridges)} 座，详见附表1",
+            Note: $"{AsOfNow}共 {DistinctSectionNameCount(YangtzeBridges)} 座，详见附表6",
             NarrativeNote: "高峡出平湖的梦想我们也实现了",
             Progress: (trips, reviews, today, context) => SectionProgress(trips, YangtzeBridges, 10),
             MaxProgress: (trips, oneStoneConditions) => M(
@@ -1796,7 +2037,7 @@ public static partial class AchievementEngine
             Trigger: i => FirstSectionThresholdCompletion(i.Trips, AvailableSections(YangtzeBridges), 10)),
         new("muddyWavesSweepSky", Touring, "tsunami", "浊浪排空", "行经至少 10 座承担客运的铁路黄河大桥", 20,
             MaxExperience: 50,
-            Note: $"{AsOfNow}共 {DistinctSectionNameCount(YellowRiverBridges)} 座，详见附表2",
+            Note: $"{AsOfNow}共 {DistinctSectionNameCount(YellowRiverBridges)} 座，详见附表7",
             NarrativeNote: "一桥飞架，百尺之冰亦可渡",
             Progress: (trips, reviews, today, context) => SectionProgress(trips, YellowRiverBridges, 10),
             MaxProgress: (trips, oneStoneConditions) => M(
@@ -1822,14 +2063,14 @@ public static partial class AchievementEngine
                 p => 0.3 * p - 15),
             ChangeNote: new($"{SeaBayBridges.Count} 座跨海、海湾大桥全部行经", "行经的座数越多，经验越高（线性递增）"),
             Trigger: i => FirstSectionThresholdCompletion(i.Trips, AvailableSections(SeaBayBridges), 3)),
-        new("oneStoneThreeBirds", FunJourneys, "filter_3_outlined", "一石三鸟", "单次行程同时满足其他至少 3 项成就的取得条件", 25,
+        new("oneStoneThreeBirds", FunJourneys, "filter_3_outlined", "一石三鸟", "单次行程同时取得其他至少 3 项尚未取得的成就", 25,
             MaxExperience: 50,
             Note: "必须均为之前未取得过的成就",
             NarrativeNote: "要 素 过 多",
-            MaxProgress: (trips, oneStoneConditions) => M(oneStoneConditions, 6),
+            MaxProgress: (trips, oneStoneConditions) => M(oneStoneConditions, 10),
             // 「一石三鸟」的进度依赖同一次行程触发的其他成就数，在 Evaluate 里单独代入。
-            Tier: new(_ => 0, p => Math.Exp(0.04 * p) + 2),
-            ChangeNote: new("单次行程同时满足 6 项成就", "同时满足的项数越多，经验越高（指数递增）")
+            Tier: new(_ => 0, d => 4 * d - 2, AdditionalCount: true),
+            ChangeNote: new("单次行程同时取得 10 项成就", "同时取得的项数越多，经验越高（线性递增）")
         ),
         new("unknownTerritory", Milestones, "visibility_outlined", "未知领域", "取得任意隐藏成就", 40,
             NarrativeNote: "并非做不到，只要有这个决心，没什么不可能"),
@@ -1871,7 +2112,7 @@ public static partial class AchievementEngine
             NarrativeNote: "新时代的国铁嘴替就是你了",
             Hidden: true,
             Progress: (trips, reviews, today, context) => P(context?.TotalReviewReactions ?? 0, 10000),
-            Trigger: i => ContextTrigger(i, (i.Context?.TotalReviewReactions ?? 0) >= 10000)),
+            TripIdTrigger: i => ReactionCompletionTripId(i.Reactions, 10000)),
         new("nineHeavens", Milestones, "stars_outlined", "九重天外", "除本项外的隐藏成就累计取得 9 项", 80,
             Note: "本项不参与计数",
             NarrativeNote: "这波你在大气层",
@@ -1892,7 +2133,7 @@ public static partial class AchievementEngine
                 ValidDuration(trip) >= TimeSpan.FromMinutes(30))),
         new("standingTall", ExtremeChallenges, "directions_railway_outlined", "顶天立地",
             "在 5 至 9 月持无座或硬座车票乘坐单程至少 24 小时的非空调列车", 80,
-            NarrativeNote: "老资历我敬你",
+            NarrativeNote: "重要：不建议刻意挑战这个成就，如有不适请立即中断行程",
             Hidden: true,
             Progress: (trips, reviews, today, context) => P(
                 MaxDurationHours(trips.Where(trip => (IsNoSeat(trip) || NormalizedSeatType(trip.SeatType) == "硬座") &&
@@ -1915,13 +2156,13 @@ public static partial class AchievementEngine
             Trigger: i => FirstThirtyDaySpendingCompletion(i.Trips, 50000)),
         new("crowningGlory", Touring, "military_tech", "功盖振声",
             "到访内地全部省会、自治区首府、直辖市以及香港的全部主城区车站", 80,
-            Note: "不含城际车站与市域铁路车站，详见附表5",
+            Note: "不含城际车站与市域铁路车站，详见附表2",
             NarrativeNote: "火车在这些铁路枢纽当中到底有多少种走法",
             Hidden: true,
             Progress: (trips, reviews, today, context) => P(CapitalStationCount(trips), RequiredCapitalStationCount),
             Trigger: i => FirstCapitalStationCompletion(i.Trips, RequiredCapitalStationCount)),
         new("envoyArrival", Touring, "gps_fixed_outlined", "使者莅临",
-            "乘坐直达联运列车到访至少 3 座别国首都车站", 50,
+            "乘坐国际列车出境直达到访至少 3 座别国首都车站", 50,
             MaxExperience: 80,
             Note: "莫斯科（雅罗斯拉夫尔）、乌兰巴托、平壤、河内（嘉林）、万象、阿斯塔纳（1 号站、光明之路站）",
             NarrativeNote: "未来还会有更多的跨国铁路，拭目以待吧",
@@ -1934,7 +2175,7 @@ public static partial class AchievementEngine
             ChangeNote: new($"{ForeignCapitals.Count} 座别国首都车站全部到访", "到访站数越多，经验越高（线性递增）"),
             Trigger: i => FirstForeignCapitalCompletion(i.Trips, 3)),
         new("flowersAmong", RailwayCatalog, "local_florist_outlined", "百花丛中", "分别乘坐全部常规和谐号、复兴号小类型号", 80,
-            Note: $"{AsOfNow}共 {EmuSubModelNames.Count} 种，详见附表6",
+            Note: $"{AsOfNow}共 {EmuSubModelNames.Count} 种，详见附表9",
             NarrativeNote: "各种技术参数你或许比车辆厂的职工还熟悉",
             Hidden: true,
             Progress: (trips, reviews, today, context) => P(
@@ -1981,8 +2222,8 @@ public static partial class AchievementEngine
                 trip => RollingStockMatches(trip.RollingStock, DongfengShaoshanLocomotives)),
             Trigger: i => FirstCollectionCompletion(i.Trips, DongfengShaoshanLocomotives, trip => RollingStockMatches(trip.RollingStock, DongfengShaoshanLocomotives))),
         new("completeEmuFleet", RailwayCatalog, "menu_book_outlined", "百车全书", "分别乘坐任意和谐号或复兴号系列的全部载客车组", 80,
-            MaxExperience: 200,
-            Note: "详见附表6",
+            MaxExperience: 300,
+            Note: "详见附表9",
             NarrativeNote: "建议是没有必要继续贪这个成就的额外经验",
             Hidden: true,
             Progress: (trips, reviews, today, context) => P(CompleteEmuFamilyCount(trips), 1),
@@ -1990,7 +2231,7 @@ public static partial class AchievementEngine
             MaxProgress: (trips, oneStoneConditions) => M(CompleteEmuFamilyCount(trips), 6),
             Tier: new(
                 trips => Math.Max(0, CompleteEmuFamilyCount(trips) - 1),
-                d => 15 * Math.Sqrt(15 * d) - 2, AdditionalCount: true),
+                d => Math.Exp(0.5 * (d + 7)) + 1, AdditionalCount: true),
             ChangeNote: new("完成 6 个系列的全部车组", "完成的系列数越多，经验越高（增长逐渐放缓）"),
             Trigger: i => FirstCompleteEmuFamily(i.Trips)),
         new("hundredPeople", RailwayCatalog, "groups_outlined", "百人百相", "分别乘坐全部客运段担当的列车", 50,
@@ -2036,7 +2277,7 @@ public static partial class AchievementEngine
         new("nonOrdinary", Milestones, "workspace_premium_outlined", "非同凡人", "取得所有常规成就和隐藏成就", 0,
             NarrativeNote: "这个成就你居然达成了？已经没有人类了。必须给你专门颁个奖，毕竟再多的经验如今对你而言也没有什么意义orz",
             Hidden: true),
-        new("friendshipForever", RailwayCatalog, "handshake_outlined", "友谊长存", "乘坐至少一种早期进口机车牵引的列车", 25,
+        new("friendshipForever", RailwayCatalog, "handshake_outlined", "友谊长存", "乘坐一种早期进口机车牵引的列车", 25,
             MaxExperience: 50,
             NarrativeNote: "For the sake of auld lang syne",
             Progress: (trips, reviews, today, context) => P(CollectedCount(trips, trip =>
@@ -2086,7 +2327,7 @@ public static partial class AchievementEngine
             ChangeNote: new($"{ImportedEmuModels.Count} 组进口动车组全部乘坐", $"阶梯式：起码 20 点，收满 {ImportedEmuModels.Count} 组 50 点"),
             Trigger: i => FirstRollingStockMatch(i.Trips, ImportedEmuModels)),
         new("settingSun", RailwayCatalog, "brightness_3_outlined", "日薄西山",
-            "乘坐至少一种 2000 年以前停产的国内量产干线电力或内燃机车牵引的列车", 25,
+            "乘坐一种 2000 年以前停产的国内量产干线电力或内燃机车牵引的列车", 25,
             MaxExperience: 50,
             NarrativeNote: "且看且珍惜",
             Progress: (trips, reviews, today, context) => P(CollectedCount(trips, trip =>
@@ -2101,7 +2342,7 @@ public static partial class AchievementEngine
                 p => 0.4 * p),
             ChangeNote: new($"{DiscontinuedLocomotives.Count} 种停产机车全部乘坐", $"阶梯式：起码 25 点，收满 {DiscontinuedLocomotives.Count} 种 50 点"),
             Trigger: i => FirstRollingStockMatch(i.Trips, DiscontinuedLocomotives)),
-        new("royalProgress", RailwayCatalog, "shield_outlined", "御驾亲征", "乘坐至少一种专运型机车牵引的列车", 25,
+        new("royalProgress", RailwayCatalog, "shield_outlined", "御驾亲征", "乘坐一种专运型机车牵引的列车", 25,
             MaxExperience: 40,
             NarrativeNote: "防弹车体！小子",
             Progress: (trips, reviews, today, context) => P(CollectedCount(trips, trip =>
@@ -2119,14 +2360,14 @@ public static partial class AchievementEngine
         new("stackedStations", Touring, "stairs_outlined", "高屋建瓴",
             "到访任意多层站场的车站并在每一层的站场都至少乘降一次", 20,
             MaxExperience: 40,
-            Note: "不含国铁站与异名城际站的组合车站，不计地铁、市域铁路等城市轨道交通的站场，详见附表7",
+            Note: "不含国铁站与异名城际站的组合车站，不计地铁、市域铁路等城市轨道交通的站场，详见附表1",
             NarrativeNote: "往外扩建不了了吗？欸，还可以往上啊!",
             Progress: (trips, reviews, today, context) => P(MaxLevelsAtOneStation(trips), 2),
             MaxProgress: (trips, oneStoneConditions) => M(MultiLevelVisitedLevelCount(trips), MultiLevelLevelCount),
             Requirements: trips => MultiLevelRequirements(trips),
             Tier: new(
                 trips => Percent(MultiLevelVisitedLevelCount(trips), MultiLevelLevelCount),
-                p => 0.4 * p - 20),
+                p => 0.3 * p - 10),
             ChangeNote: new($"{MultiLevelStations.Count} 座多层站场的所有层全部乘降", $"阶梯式：起码 20 点，{MultiLevelLevelCount} 层全部乘降 40 点"),
             Trigger: i => FirstMultiLevelStationCompletion(i.Trips)),
         new("sixDragons", Touring, "trending_up_outlined", "六龙回日", "行经任意最大坡度大于 30‰ 的线路区间", 20,
@@ -2145,7 +2386,7 @@ public static partial class AchievementEngine
             NarrativeNote: "京辽相望，双朝留迹",
             Trigger: i => FirstTwinChaoyang(i.Trips)),
         new("bowDownPunishment", FunJourneys, "power_off_outlined", "降弓用刑",
-            "乘坐 K1806 次（新车次 V1806）行经沪昆线石湖荡—上海松江上行区间", 15,
+            "乘坐 V1806 次（原车次 K1806）行经沪昆线石湖荡—上海松江上行区间", 15,
             NarrativeNote: "你在期待什么",
             Trigger: i => First(i.Trips, UnlocksBowDownPunishment)),
         new("wildThursday", FunJourneys, "event_note_outlined", "狂乱木曜", "乘坐一次 V550 次列车", 15,
@@ -2178,6 +2419,116 @@ public static partial class AchievementEngine
                 d => Math.Exp(1.2 * d) + 2, AdditionalCount: true),
             ChangeNote: new("连续 6 天乘坐同一行程", "阶梯式：连续 3 天 50 点，连续 6 天 80 点"),
             Trigger: i => FirstConsecutiveRepeatedTripCompletion(i.Trips, 3)),
+        new("ironWheel", Touring, "tram", "铁轮发轫", "乘坐经由七滦线的列车", 15,
+            NarrativeNote: "淞沪线：是我……明明是我先来的……",
+            Trigger: i => First(i.Trips, trip => RouteNames(trip).Any(
+                route => route.Contains("七滦线", StringComparison.Ordinal)))),
+        new("quasiHighSpeedLoco", RailwayCatalog, "directions_railway", "尚能饭也",
+            "乘坐至少三种东风或韶山系列准高速机车牵引的列车", 15,
+            MaxExperience: 30,
+            NarrativeNote: "兄弟们，我拍到韶八啦O(≧▽≦)o",
+            Progress: (trips, reviews, today, context) => P(CollectedCount(trips, trip =>
+                RollingStockMatches(trip.RollingStock, QuasiHighSpeedLocomotives)), 3),
+            MaxProgress: (trips, oneStoneConditions) => M(CollectedCount(trips, trip =>
+                RollingStockMatches(trip.RollingStock, QuasiHighSpeedLocomotives)),
+                QuasiHighSpeedLocomotives.Count),
+            Requirements: trips => RollingStockRequirements(trips, QuasiHighSpeedLocomotives),
+            Tier: new(
+                trips => Percent(CollectedCount(trips, trip =>
+                    RollingStockMatches(trip.RollingStock, QuasiHighSpeedLocomotives)),
+                    QuasiHighSpeedLocomotives.Count),
+                p => 0.2 * p - 5),
+            ChangeNote: new($"{QuasiHighSpeedLocomotives.Count} 种准高速机车全部乘坐", "乘坐的型号数越多，经验越高（线性递增）"),
+            Trigger: i => FirstDistinctRollingStockCompletion(
+                i.Trips, QuasiHighSpeedLocomotives, 3)),
+        new("slowChain", ExtremeChallenges, "route", "过过停停",
+            "只乘坐普客列车，直达或通过连续中转换乘移动至少 1,000 公里", 20,
+            MaxExperience: 40,
+            Note: "车次 V7001-V7998（原车次 6001-8998）；全程必须每一段均为普客列车，且每次中转间隔不超过 24 小时",
+            NarrativeNote: "普客经由哈哈哈哈哈至王岗站（已绝版）",
+            Progress: (trips, reviews, today, context) => P(MaxSlowChainMileage(trips), 1000),
+            MaxProgress: (trips, oneStoneConditions) => M(MaxSlowChainMileage(trips), 2000),
+            Tier: new(
+                trips => Math.Max(0, MaxSlowChainMileage(trips) - 1000) / 10,
+                p => 0.25 * p),
+            ChangeNote: new("连续中转换乘移动 2,000 公里", "里程越长，经验越高（线性递增）"),
+            Trigger: i => FirstSlowChainCompletion(i.Trips, 1000)),
+        new("thousandRivers", ExtremeChallenges, "nights_stay", "遥望千河",
+            "至少连续 3 天整夜乘坐硬座或二等座", 25,
+            MaxExperience: 50,
+            Note: "完整度过连续三天的 00:00 至 06:00，不要求均在同一段行程",
+            NarrativeNote: "总之不管怎样都要好好睡觉",
+            Progress: (trips, reviews, today, context) => P(MaxOvernightStreak(trips), 3),
+            MaxProgress: (trips, oneStoneConditions) => M(MaxOvernightStreak(trips), 9),
+            Tier: new(
+                trips => Math.Max(0, MaxOvernightStreak(trips) - 3),
+                d => Math.Exp(0.5 * (d + 2.5)), AdditionalCount: true),
+            ChangeNote: new("连续 9 天整夜乘坐硬座或二等座", "连续天数越多，经验越高（指数递增）"),
+            Trigger: i => FirstOvernightStreakCompletion(i.Trips, 3)),
+        new("danmakuReady", FunJourneys, "videogame_asset", "弹幕就位",
+            "在 6 月乘坐任意车组号为 2233 的动车组列车", 20,
+            Note: "CRH2A-2233, CR400AF-2233",
+            NarrativeNote: "哔哩哔哩 - ( ゜- ゜)つロ 乾杯~",
+            Progress: (trips, reviews, today, context) => P(DanmakuVariantCount(trips), 2),
+            Requirements: trips => DanmakuRequirements(trips),
+            Trigger: i => First(i.Trips, UnlocksDanmakuReady)),
+        new("royalJourney", FunJourneys, "casino", "王道征途",
+            "乘坐一次 RW19T 554154 车厢或 CRH1A-1145 号列车", 20,
+            MaxExperience: 40,
+            Note: "乘车日为 1 月 14 日、5 月 14 日、8 月 10 日或 11 月 4 日则为 40 点",
+            NarrativeNote: "这事什么意思啊，求雷厉风行的科普",
+            Progress: (trips, reviews, today, context) => P(RodeRoyalJourney(trips) ? 1 : 0, 1),
+            MaxProgress: (trips, oneStoneConditions) => M(RoyalJourneyBonus(trips) / 20, 1),
+            Requirements: trips => RoyalJourneyRequirements(trips),
+            Bonus: RoyalJourneyBonus,
+            ChangeNote: new("乘车日为 1/14、5/14、8/10 或 11/4", "阶梯式：普通 20 点，指定日期 40 点"),
+            Trigger: i => First(i.Trips, UnlocksRoyalJourney)),
+        new("secondClassRows", FunJourneys, "chair_alt", "随遇而安",
+            "分别乘坐第 1 至第 20 排的二等座", 25,
+            Note: "车型、车厢号与座位后缀不限",
+            NarrativeNote: "上车前留意屏显的座位排数方向——和谐号？当我没说",
+            Progress: (trips, reviews, today, context) => P(SecondClassSeatRowCount(trips), 20),
+            Requirements: trips => SecondClassRowRequirements(trips),
+            Trigger: i => FirstSecondClassRowsCompletion(i.Trips, 20)),
+        new("sameCarSeats", FunJourneys, "grid_view", "山穷水尽",
+            "分别乘坐相同车厢号的 1A 至 20F 的全部二等座座位", 80,
+            Note: "不要求每次车型都相同",
+            NarrativeNote: "抽卡也不至于歪到连保底都抽不出来",
+            Hidden: true,
+            Progress: (trips, reviews, today, context) => P(MaxSameCarSeatCount(trips), 100),
+            Trigger: i => FirstSameCarSeatsCompletion(i.Trips)),
+        new("formationCurse", FunJourneys, "autorenew", "业障现前",
+            "乘坐任意车组号为 5033 的动车组列车并中途更换编组", 50,
+            Note: "CRH5A-5033, CR200J-C-5033, CR300BF-5033, CR400BF-5033，且 5033 必须为起始编组",
+            NarrativeNote: "标  准  结  局",
+            Hidden: true,
+            Trigger: i => First(i.Trips, UnlocksFormationCurse)),
+        new("hundredYears", Touring, "history_toggle_off", "百年长河",
+            "完整行经至少 5 条不晚于 1925 年通车线路的全部区间", 15,
+            MaxExperience: 50,
+            Note: $"共 {HistoricalLines.Count} 条，详见附表5",
+            NarrativeNote: "现在的铁路早已不是万国造了",
+            Progress: (trips, reviews, today, context) => P(CompletedHistoricalLineCount(trips), 5),
+            MaxProgress: (trips, oneStoneConditions) => M(
+                CompletedHistoricalLineCount(trips), HistoricalLines.Count),
+            Requirements: trips => HistoricalLineRequirements(trips),
+            Tier: new(
+                trips => Percent(CompletedHistoricalLineCount(trips), HistoricalLines.Count),
+                p => 0.4 * p - 5),
+            ChangeNote: new($"{HistoricalLines.Count} 条百年线路全部行经", "行经的线路数越多，经验越高（线性递增）"),
+            Trigger: i => FirstHistoricalLineCompletion(i.Trips, 5)),
+        new("mismatchedModel", FunJourneys, "sensor_occupied", "鸟栖泉中",
+            "乘坐车型与车次字母明显不匹配的列车", 15,
+            MaxExperience: 40,
+            Note: "常见的对应关系见附表8，相同车次号只计一次",
+            NarrativeNote: "哪个路局能想出用桶跑Z呢，好难猜啊",
+            Progress: (trips, reviews, today, context) => P(MismatchedLetterCount(trips), 9),
+            MaxProgress: (trips, oneStoneConditions) => M(MismatchedLetterCount(trips), 9),
+            Tier: new(
+                trips => MismatchedLetterCount(trips),
+                d => 3 * d, AdditionalCount: true),
+            ChangeNote: new("累计 9 个不匹配的车次", "车次数越多，经验越高（线性递增）"),
+            Trigger: i => FirstMismatchedLetterCompletion(i.Trips)),
     ];
 
     private static readonly IReadOnlyDictionary<string, AchievementDefinition> DefinitionById =
@@ -2206,14 +2557,24 @@ public static partial class AchievementEngine
 
     public static bool IsHiddenAchievement(string id) => IsHidden(id);
 
+    /// <summary>未取得时整张卡片都不下发（普通隐藏成就仍会显示「？？？」）。</summary>
+    public static bool IsHiddenWhenLocked(string id) =>
+        DefinitionById.TryGetValue(id, out var definition) && definition.HideWhenLocked;
+
     /// <summary>该成就的经验是否随进度变化（分阶加成或附加条件加成）。
     /// 解锁行程页据此决定要不要按经验排行。</summary>
     public static bool HasExperienceVariation(string id) =>
         DefinitionById.TryGetValue(id, out var definition) &&
         (definition.Tier is not null || definition.Bonus is not null);
 
-    private static PublicTrip? ContextTrigger(AchievementTriggerInput input, bool condition) =>
-        condition ? input.LatestTrip : null;
+    /// <summary>第 target 条评价绑定的行程 ID：达成要求的那条评价；换乘评价取第一程。</summary>
+    private static long? ReviewCompletionTripId(List<AchievementReview> reviews, int target) =>
+        reviews.Count >= target ? reviews[target - 1].TripId : null;
+
+    /// <summary>第 target 条回复所属评价绑定的行程 ID：跨过门槛的那条回复。</summary>
+    private static long? ReactionCompletionTripId(
+        List<AchievementReaction> reactions, int target) =>
+        reactions.Count >= target ? reactions[target - 1].TripId : null;
 
     public static IReadOnlyList<AchievementEvaluation> Evaluate(
         IEnumerable<PublicTrip> sourceTrips,
@@ -2221,17 +2582,27 @@ public static partial class AchievementEngine
         AchievementContext? context = null,
         DateTime? now = null,
         // 最高分行程要按前缀二分，个人成就页等高频调用默认不算；只有落库重算时开启。
-        bool computePeakTrip = false)
+        bool computePeakTrip = false,
+        IEnumerable<AchievementReaction>? sourceReactions = null)
     {
         var trips = sourceTrips
             .Where(trip => trip.IsRailTrip)
             .OrderBy(trip => trip.DepartureTime ?? trip.CreatedAt)
             .ThenBy(trip => trip.TicketId)
             .ToList();
-        var reviews = sourceReviews?.ToList() ?? [];
+        // 评价类成就取「跨过门槛的那条评价/回复」绑定的行程，因此输入必须是时间序；
+        // 调用方没排好时在这里兜底。
+        var reviews = (sourceReviews ?? [])
+            .OrderBy(review => review.CreatedAt)
+            .ThenBy(review => review.Id)
+            .ToList();
+        var reactions = (sourceReactions ?? [])
+            .OrderBy(reaction => reaction.CreatedAt)
+            .ThenBy(reaction => reaction.ReviewId)
+            .ToList();
         var latestTrip = trips.Count > 0 ? trips[^1] : null;
         var today = (now ?? DateTime.Now).Date;
-        var input = new AchievementTriggerInput(trips, reviews, context, latestTrip);
+        var input = new AchievementTriggerInput(trips, reviews, reactions, context, latestTrip);
         var values = Definitions
             .Select(definition => new AchievementEvaluation(
                 definition.Id,
@@ -2239,7 +2610,8 @@ public static partial class AchievementEngine
                 definition.Icon,
                 definition.Title,
                 definition.Description,
-                definition.Trigger?.Invoke(input)?.TicketId))
+                definition.Trigger?.Invoke(input)?.TicketId
+                    ?? definition.TripIdTrigger?.Invoke(input)))
             .ToList();
 
         var aggregateIds = new HashSet<string>(
@@ -2301,7 +2673,8 @@ public static partial class AchievementEngine
             values[peakIndex] = values[peakIndex] with { TriggerTripId = maxedTierTriggers[2] };
 
         var hiddenTriggers = values
-            .Where(item => item.Id != "unknownTerritory" && IsHidden(item.Id) && item.TriggerTripId.HasValue)
+            .Where(item => item.Id != "unknownTerritory" && IsHidden(item.Id) &&
+                !DefinitionFor(item.Id).ExcludeFromUnknownTerritory && item.TriggerTripId.HasValue)
             .Select(item => item.TriggerTripId!.Value)
             .ToList();
         if (hiddenTriggers.Count > 0)
@@ -2377,7 +2750,7 @@ public static partial class AchievementEngine
                     definition,
                     item.TriggerTripId.HasValue,
                     trips,
-                    item.Id == "oneStoneThreeBirds" ? Percent(oneStoneConditions - 3, 3) : null);
+                    item.Id == "oneStoneThreeBirds" ? Math.Max(0, oneStoneConditions - 3) : null);
                 return item with
                 {
                     Progress = progress,
@@ -2613,14 +2986,14 @@ public static partial class AchievementEngine
         trips.Count(trip => IsSubstituteSeat(trip.SeatType));
 
     /// <summary>「象塔一隅」「左右为难」的进度：两个限制（至少 10 次、占二等座行程 1/3 以上）
-    /// 取更严的那个作为目标次数，当前值就是落座该排的次数。</summary>
+    /// 取更严的那个作为目标次数，当前值就是落座该排的次数。无座与不对号入座没有座位号，不计入分母。</summary>
     private static AchievementProgress SeatRowProgress(List<PublicTrip> trips, char row)
     {
         var secondClass = 0;
         var matching = 0;
         foreach (var trip in trips)
         {
-            if (NormalizedSeatType(trip.SeatType) != "二等座") continue;
+            if (!CountsTowardSeatRow(trip)) continue;
             secondClass++;
             if (SeatRow(trip.SeatNumber) == row) matching++;
         }
@@ -3161,22 +3534,27 @@ public static partial class AchievementEngine
                 NormalizedStation(trip.FromStation) == item.From)))
         .ToList();
 
-    /// <summary>「远古字母」的两类条件：A/N/L 字头（2004–2009）、G 字头（2000 以前）。</summary>
+    /// <summary>「远古字母」的条件：A/N/L 字头（2004–2009）与 G 字头（2000 以前），逐项列出。</summary>
     private static IReadOnlyList<AchievementRequirement> AncientLettersRequirements(
         List<PublicTrip> trips)
     {
-        var anl = First(trips, trip =>
+        PublicTrip? FirstAncientLetter(string letter) => First(trips, trip =>
         {
             var year = Departure(trip).Year;
             return year is >= 2004 and <= 2009 &&
-                Regex.IsMatch(trip.TrainNumber.Trim(), @"^[ANL]\s*\d", RegexOptions.IgnoreCase);
+                Regex.IsMatch(
+                    trip.TrainNumber.Trim(),
+                    "^" + letter + @"\s*\d",
+                    RegexOptions.IgnoreCase);
         });
         var g = First(trips, trip =>
             Departure(trip).Year < 2000 &&
             Regex.IsMatch(trip.TrainNumber.Trim(), @"^G", RegexOptions.IgnoreCase));
         return
         [
-            new AchievementRequirement("ANL", "A/N/L 字头（2004–2009）", anl),
+            new AchievementRequirement("A", "A 字头（2004–2009）", FirstAncientLetter("A")),
+            new AchievementRequirement("N", "N 字头（2004–2009）", FirstAncientLetter("N")),
+            new AchievementRequirement("L", "L 字头（2004–2009）", FirstAncientLetter("L")),
             new AchievementRequirement("G", "G 字头（2000 以前）", g)
         ];
     }
@@ -3236,20 +3614,14 @@ public static partial class AchievementEngine
     {
         // 同名区段可能有多条走法（天兴洲：京广高铁 / 滠武线；大胜关：京沪高速线 / 宁蓉线……）。
         // 去重只用于展示，判定必须遍历全部走法，否则只认表里排在前面的那一条。
-        return CollectionRequirements(
-            trips,
-            availableSections
-                .GroupBy(section => section.Name, StringComparer.Ordinal)
-                .Select(group => (
-                    Key: group.Key,
-                    Label: SectionLabel(group.ToList()))),
-            trip =>
-            {
-                var segments = RouteSpans(trip);
-                return availableSections
-                    .Where(section => segments.Any(segment => CoversRouteSection(segment, section)))
-                    .Select(section => section.Name);
-            });
+        var coverage = SectionCoverageOf(trips, availableSections);
+        return availableSections
+            .GroupBy(section => section.Name, StringComparer.Ordinal)
+            .Select(group => new AchievementRequirement(
+                group.Key,
+                SectionLabel(group.ToList()),
+                coverage.FirstTripByName.GetValueOrDefault(group.Key)))
+            .ToList();
     }
 
     /// <summary>区段类详细进度的标签：线路（多条用顿号）＋「：」＋名称。</summary>
@@ -3369,7 +3741,7 @@ public static partial class AchievementEngine
 
     private static int AirportStationCount(IEnumerable<PublicTrip> trips) => trips
         .SelectMany(trip => new[] { trip.FromStation, trip.ToStation })
-        .Select(station => Regex.Replace(station.Trim(), "站$", string.Empty))
+        .Select(NormalizedStation)
         .Where(station => station.Contains("机场", StringComparison.Ordinal) || AirportStationsWithoutAirportSuffix.Contains(station))
         .Distinct(StringComparer.Ordinal)
         .Count();
@@ -3413,22 +3785,33 @@ public static partial class AchievementEngine
 
     private static int MaxSameTrainTicketChain(List<PublicTrip> trips)
     {
-        var chainLengths = Enumerable.Repeat(1, trips.Count).ToArray();
-        for (var currentIndex = 0; currentIndex < trips.Count; currentIndex++)
+        // 原来对每趟行程回扫全部更早的行程（O(n²)）。接续只可能发生在「同一车次、
+        // 上一程到达站等于本程出发站」的行程之间，因此按这两个字段归堆；
+        // 堆里被「到达更晚且链不更长」支配的条目永远不会再用到，可以直接丢掉。
+        var candidates = new Dictionary<(string Train, string Station), List<(DateTime Arrival, int Chain)>>();
+        var maximum = 0;
+        foreach (var current in trips)
         {
-            var current = trips[currentIndex];
+            var chain = 1;
             var train = current.TrainNumber.Trim().ToUpperInvariant();
             var from = NormalizedStation(current.FromStation);
-            if (train.Length == 0 || from.Length == 0) continue;
-            for (var previousIndex = 0; previousIndex < currentIndex; previousIndex++)
+            if (train.Length > 0 && from.Length > 0 &&
+                candidates.TryGetValue((train, from), out var previous))
             {
-                var previous = trips[previousIndex];
-                if (previous.ArrivalTime is null || previous.TrainNumber.Trim().ToUpperInvariant() != train ||
-                    NormalizedStation(previous.ToStation) != from || Departure(current) < previous.ArrivalTime) continue;
-                chainLengths[currentIndex] = Math.Max(chainLengths[currentIndex], chainLengths[previousIndex] + 1);
+                var departure = Departure(current);
+                foreach (var (arrival, length) in previous)
+                    if (arrival <= departure && length + 1 > chain) chain = length + 1;
             }
+            if (chain > maximum) maximum = chain;
+            if (train.Length == 0 || current.ArrivalTime is not { } arrivalOfCurrent) continue;
+            var to = NormalizedStation(current.ToStation);
+            if (to.Length == 0) continue;
+            var key = (train, to);
+            if (!candidates.TryGetValue(key, out var next)) candidates[key] = next = [];
+            next.RemoveAll(entry => entry.Arrival >= arrivalOfCurrent && entry.Chain <= chain);
+            next.Add((arrivalOfCurrent, chain));
         }
-        return trips.Count == 0 ? 0 : chainLengths.Max();
+        return maximum;
     }
 
     /// <summary>驾轻就熟：同一车次（忽略空白与大小写）累计乘坐满十次时返回那趟行程。</summary>
@@ -3496,8 +3879,542 @@ public static partial class AchievementEngine
         }
     }
 
+    private static readonly DateTime OldImpressionCutoff = new(2026, 11, 26);
+
+    private static List<PublicTrip> OldImpressionTrips(IEnumerable<PublicTrip> trips) =>
+        trips.Where(trip => Departure(trip) < OldImpressionCutoff).ToList();
+
+    private static int OldImpressionTrainLetterCount(IEnumerable<PublicTrip> trips) =>
+        OldImpressionTrips(trips)
+            .Select(trip => CommonTrainCategory(trip.TrainNumber))
+            .Where(category => category is not null)
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+
+    private static readonly IReadOnlyList<RollingStockTarget> DanmakuTargets =
+    [
+        new("CRH2A", "2233"), new("CR400AF", "2233")
+    ];
+
+    private static int DanmakuVariantCount(IEnumerable<PublicTrip> trips)
+    {
+        var covered = new HashSet<RollingStockTarget>();
+        foreach (var trip in trips)
+            if (Departure(trip).Month == 6)
+                covered.UnionWith(RollingStockMatches(trip.RollingStock, DanmakuTargets));
+        return covered.Count;
+    }
+
+    private static IReadOnlyList<AchievementRequirement> DanmakuRequirements(
+        List<PublicTrip> trips) =>
+        DanmakuTargets
+            .Select(target => new AchievementRequirement(
+                $"{target.Model}-{target.Number}",
+                $"{target.Model}-{target.Number}",
+                First(trips, trip => Departure(trip).Month == 6 &&
+                    RollingStockMatches(trip.RollingStock, [target]).Count > 0)))
+            .ToList();
+
+    private static IReadOnlyList<AchievementRequirement> SecondClassRowRequirements(
+        List<PublicTrip> trips) =>
+        Enumerable.Range(1, 20)
+            .Select(row => new AchievementRequirement(
+                row.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                $"第 {row} 排",
+                First(trips, trip => IsSecondClassSeat(trip) &&
+                    TrySeatRowNumber(trip.SeatNumber, out var value) && value == row)))
+            .ToList();
+
+    private static bool UnlocksDanmakuReady(PublicTrip trip)
+    {
+        if (Departure(trip).Month != 6) return false;
+        return TrainModelParser.ParseTrainString(trip.RollingStock).Any(model =>
+            model.Category == TrainCategory.EMU &&
+            (model.Model.Equals("CRH2A", StringComparison.OrdinalIgnoreCase) ||
+             model.Model.Equals("CR400AF", StringComparison.OrdinalIgnoreCase)) &&
+            model.Numbers.Contains("2233", StringComparer.Ordinal));
+    }
+
+    private static bool UnlocksRoyalJourney(PublicTrip trip) =>
+        RollingStockMatches(trip.RollingStock, RoyalJourneyTargets).Count > 0;
+
+    private static bool RodeRoyalJourney(IEnumerable<PublicTrip> trips) =>
+        trips.Any(UnlocksRoyalJourney);
+
+    private static int RoyalJourneyBonus(List<PublicTrip> trips)
+    {
+        foreach (var trip in trips)
+        {
+            if (!UnlocksRoyalJourney(trip)) continue;
+            var date = Departure(trip);
+            if ((date.Month, date.Day) is (1, 14) or (5, 14) or (8, 10) or (11, 4)) return 20;
+        }
+        return 0;
+    }
+
+    private static IReadOnlyList<AchievementRequirement> RoyalJourneyRequirements(
+        List<PublicTrip> trips) =>
+    [
+        new("RW19T-554154", "RW19T 554154 车厢",
+            FirstRollingStockMatch(trips, [new("RW19T", "554154")])),
+        new("CRH1A-1145", "CRH1A-1145 号列车",
+            FirstRollingStockMatch(trips, [new("CRH1A", "1145")]))
+    ];
+
+    private static bool IsSecondClassSeat(PublicTrip trip) =>
+        NormalizedSeatType(trip.SeatType) == "二等座" && !IsNoSeat(trip) && !IsNonReservedSeat(trip);
+
+    /// <summary>座号里的排号（「05车12F号」→ 12，「12F」→ 12）。</summary>
+    private static bool TrySeatRowNumber(string? value, out int row)
+    {
+        row = 0;
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var compact = value.Replace(" ", string.Empty).ToUpperInvariant();
+        var match = Regex.Match(compact, @"(?:车|^)(\d{1,2})[A-F]");
+        return match.Success && int.TryParse(match.Groups[1].Value, out row);
+    }
+
+    private static int SecondClassSeatRowCount(IEnumerable<PublicTrip> trips)
+    {
+        var rows = new HashSet<int>();
+        foreach (var trip in trips)
+        {
+            if (IsSecondClassSeat(trip) &&
+                TrySeatRowNumber(trip.SeatNumber, out var row) && row is >= 1 and <= 20)
+                rows.Add(row);
+        }
+        return rows.Count;
+    }
+
+    private static PublicTrip? FirstSecondClassRowsCompletion(List<PublicTrip> trips, int target)
+    {
+        var rows = new HashSet<int>();
+        foreach (var trip in trips)
+        {
+            if (IsSecondClassSeat(trip) &&
+                TrySeatRowNumber(trip.SeatNumber, out var row) && row is >= 1 and <= 20)
+                rows.Add(row);
+            if (rows.Count >= target) return trip;
+        }
+        return null;
+    }
+
+    /// <summary>「山穷水尽」：二等座座位在车厢内的位置。没有车厢号时无法按「相同车厢号」归组。</summary>
+    private static (string Car, int Row, char Letter)? ParseSecondClassSeat(PublicTrip trip)
+    {
+        if (!IsSecondClassSeat(trip)) return null;
+        var compact = (trip.SeatNumber ?? string.Empty).Replace(" ", string.Empty).ToUpperInvariant();
+        var match = Regex.Match(compact, @"(?:(\d{1,2})车)?(\d{1,2})([A-F])");
+        if (!match.Success || !match.Groups[1].Success) return null;
+        var car = match.Groups[1].Value.TrimStart('0');
+        if (car.Length == 0) return null;
+        if (!int.TryParse(match.Groups[2].Value, out var row) || row is < 1 or > 20) return null;
+        var letter = match.Groups[3].Value[0];
+        if (letter is not ('A' or 'B' or 'C' or 'D' or 'F')) return null;
+        return (car, row, letter);
+    }
+
+    private static int MaxSameCarSeatCount(IEnumerable<PublicTrip> trips)
+    {
+        var groups = new Dictionary<string, HashSet<(int Row, char Letter)>>(StringComparer.Ordinal);
+        foreach (var trip in trips)
+        {
+            var position = ParseSecondClassSeat(trip);
+            if (position is null) continue;
+            var (car, row, letter) = position.Value;
+            if (!groups.TryGetValue(car, out var seats)) groups[car] = seats = [];
+            seats.Add((row, letter));
+        }
+        return groups.Count == 0 ? 0 : groups.Values.Max(seats => seats.Count);
+    }
+
+    private static PublicTrip? FirstSameCarSeatsCompletion(List<PublicTrip> trips)
+    {
+        var groups = new Dictionary<string, HashSet<(int Row, char Letter)>>(StringComparer.Ordinal);
+        foreach (var trip in trips)
+        {
+            var position = ParseSecondClassSeat(trip);
+            if (position is null) continue;
+            var (car, row, letter) = position.Value;
+            if (!groups.TryGetValue(car, out var seats)) groups[car] = seats = [];
+            seats.Add((row, letter));
+            if (seats.Count >= 100) return trip;
+        }
+        return null;
+    }
+
+    private static bool UnlocksFormationCurse(PublicTrip trip)
+    {
+        var formations = TrainModelParser.ParseTrainFormations(trip.RollingStock);
+        if (formations.Count < 2) return false;
+        if (!formations[0].Any(model => model.Category == TrainCategory.EMU &&
+            model.Numbers.Contains("5033", StringComparer.Ordinal))) return false;
+        return EmuFormationChangeCount(trip.RollingStock) >= 1;
+    }
+
+    /// <summary>「过过停停」：连续普客行程（同站中转、间隔不超过 48 小时）的最大累计里程。</summary>
+    private static (double Mileage, PublicTrip? Completion) SlowChain(
+        List<PublicTrip> trips, double target)
+    {
+        var legs = trips.Where(IsSlowPassengerTrain)
+            .Select(trip => (Trip: trip, Departure: Departure(trip),
+                Arrival: trip.ArrivalTime ?? Departure(trip)))
+            .OrderBy(leg => leg.Departure)
+            .ThenBy(leg => leg.Trip.TicketId)
+            .ToList();
+        var best = new double[legs.Count];
+        var maximum = 0d;
+        PublicTrip? completion = null;
+        for (var i = 0; i < legs.Count; i++)
+        {
+            best[i] = Math.Max(0, legs[i].Trip.MileageKm);
+            for (var j = 0; j < i; j++)
+            {
+                if (NormalizedStation(legs[j].Trip.ToStation) !=
+                    NormalizedStation(legs[i].Trip.FromStation)) continue;
+                var gap = legs[i].Departure - legs[j].Arrival;
+                if (gap < TimeSpan.Zero || gap > TimeSpan.FromHours(24)) continue;
+                best[i] = Math.Max(best[i], best[j] + Math.Max(0, legs[i].Trip.MileageKm));
+            }
+            maximum = Math.Max(maximum, best[i]);
+            if (completion is null && best[i] >= target) completion = legs[i].Trip;
+        }
+        return (maximum, completion);
+    }
+
+    private static double MaxSlowChainMileage(IEnumerable<PublicTrip> trips) =>
+        SlowChain(trips as List<PublicTrip> ?? trips.ToList(), double.MaxValue).Mileage;
+
+    private static PublicTrip? FirstSlowChainCompletion(List<PublicTrip> trips, double target) =>
+        SlowChain(trips, target).Completion;
+
+    private static bool IsHardOrSecondClass(PublicTrip trip) =>
+        NormalizedSeatType(trip.SeatType) is "硬座" or "二等座";
+
+    /// <summary>连续整夜（00:00-06:00 被硬座/二等座行程完整覆盖）的最长天数，
+    /// 以及首次达到 <paramref name="target"/> 天时当晚到达最晚的那趟行程。</summary>
+    private static (int Streak, PublicTrip? Completion) OvernightStreak(
+        List<PublicTrip> trips, int target)
+    {
+        if (trips.Count == 0) return (0, null);
+        // 原实现按「每个日期都把全部行程扫一遍」判定整夜覆盖，日期跨度大时是
+        // O(天数 × 行程数)。先把行程按夜晚归堆，每晚只合并与之相交的几段。
+        var legsByNight = new Dictionary<DateTime, List<(DateTime Start, DateTime End)>>();
+        var lastOfNight = new Dictionary<DateTime, (PublicTrip Trip, DateTime Arrival)>();
+        var earliest = DateTime.MaxValue;
+        var latest = DateTime.MinValue;
+        foreach (var trip in trips)
+        {
+            var departure = Departure(trip);
+            var arrival = trip.ArrivalTime ?? departure;
+            var departureDate = departure.Date;
+            var arrivalDate = arrival.Date;
+            if (departureDate < earliest) earliest = departureDate;
+            if (departureDate > latest) latest = departureDate;
+            if (arrivalDate < earliest) earliest = arrivalDate;
+            if (arrivalDate > latest) latest = arrivalDate;
+            if (!IsHardOrSecondClass(trip)) continue;
+            var lastDate = arrivalDate > departureDate ? arrivalDate : departureDate;
+            for (var date = departureDate.AddDays(-1); date <= lastDate; date = date.AddDays(1))
+            {
+                var end = date.AddHours(6);
+                if (arrival <= date || departure >= end) continue;
+                if (!legsByNight.TryGetValue(date, out var legs))
+                    legsByNight[date] = legs = [];
+                legs.Add((
+                    departure < date ? date : departure,
+                    arrival > end ? end : arrival));
+                if (!lastOfNight.TryGetValue(date, out var last) || arrival >= last.Arrival)
+                    lastOfNight[date] = (trip, arrival);
+            }
+        }
+
+        var streak = 0;
+        var maximum = 0;
+        PublicTrip? completion = null;
+        for (var date = earliest; date <= latest; date = date.AddDays(1))
+        {
+            if (!legsByNight.TryGetValue(date, out var legs))
+            {
+                streak = 0;
+                continue;
+            }
+            legs.Sort((left, right) => left.Start.CompareTo(right.Start));
+            var end = date.AddHours(6);
+            var cursor = date;
+            foreach (var (legStart, legEnd) in legs)
+            {
+                if (legStart > cursor) break;
+                if (legEnd > cursor) cursor = legEnd;
+                if (cursor >= end) break;
+            }
+            if (cursor < end)
+            {
+                streak = 0;
+                continue;
+            }
+            streak++;
+            maximum = Math.Max(maximum, streak);
+            if (completion is null && streak >= target)
+                completion = lastOfNight[date].Trip;
+        }
+        return (maximum, completion);
+    }
+
+    private static int MaxOvernightStreak(IEnumerable<PublicTrip> trips) =>
+        OvernightStreak(trips as List<PublicTrip> ?? trips.ToList(), int.MaxValue).Streak;
+
+    private static PublicTrip? FirstOvernightStreakCompletion(List<PublicTrip> trips, int target) =>
+        OvernightStreak(trips, target).Completion;
+
+    private static RailwaySection HistoricalSection(HistoricalLine line,
+        (string Route, string From, string To) segment) =>
+        new(line.Name, segment.Route, segment.From, segment.To);
+
+    // 一趟行程是否行经某条百年线路的区段，只由这趟行程本身决定。同一份行程会被 8 轮
+    // 求值（经验回馈）以及进度/明细/分阶回调反复比对，因此按行程对象缓存成位图。
+    private static readonly IReadOnlyList<RailwaySection> HistoricalLineSections =
+        HistoricalLines
+            .SelectMany(line => line.Segments.Select(segment => HistoricalSection(line, segment)))
+            .ToList();
+
+    private static readonly IReadOnlyDictionary<HistoricalLine, int[]> HistoricalLineSectionIndices =
+        BuildHistoricalLineSectionIndices();
+
+    private static readonly IReadOnlyDictionary<HistoricalLine, int> HistoricalLineOrder =
+        HistoricalLines
+            .Select((line, index) => (Line: line, Index: index))
+            .ToDictionary(entry => entry.Line, entry => entry.Index);
+
+    /// <summary>区段下标 → 所属线路下标。一条线路的区段在 HistoricalLineSections 里连续排列。</summary>
+    private static readonly int[] HistoricalSectionLine = BuildHistoricalSectionLine();
+
+    private static int[] BuildHistoricalSectionLine()
+    {
+        var sectionLine = new int[HistoricalLineSections.Count];
+        foreach (var line in HistoricalLines)
+            foreach (var section in HistoricalLineSectionIndices[line])
+                sectionLine[section] = HistoricalLineOrder[line];
+        return sectionLine;
+    }
+
+    // 每条线路的完成下标只取决于这份行程列表；进度、满分、分阶与明细各问一次，再乘上
+    // 8 轮经验回馈，按列表实例缓存后整轮只扫一遍。
+    private static readonly ConditionalWeakTable<List<PublicTrip>, int[]> HistoricalCompletionCache = new();
+
+    private static readonly ConditionalWeakTable<PublicTrip, bool[]> HistoricalCoverageCache = new();
+
+    private static IReadOnlyDictionary<HistoricalLine, int[]> BuildHistoricalLineSectionIndices()
+    {
+        var indices = new Dictionary<HistoricalLine, int[]>();
+        var next = 0;
+        foreach (var line in HistoricalLines)
+        {
+            var sections = new int[line.Segments.Count];
+            for (var index = 0; index < sections.Length; index++) sections[index] = next++;
+            indices[line] = sections;
+        }
+        return indices;
+    }
+
+    private static bool[] HistoricalCoverage(PublicTrip trip) =>
+        HistoricalCoverageCache.GetValue(trip, source =>
+        {
+            var spans = RouteSpans(source);
+            var coverage = new bool[HistoricalLineSections.Count];
+            for (var index = 0; index < coverage.Length; index++)
+                coverage[index] = spans.Any(span =>
+                    CoversRouteSection(span, HistoricalLineSections[index]));
+            return coverage;
+        });
+
+    /// <summary>每条线路在前若干趟行程里全部行经的最早行程下标；永远行经不了为 -1。
+    /// 一趟行程可以同时补上多条线路的区段，因此按行程推进前缀、逐段标记即可。</summary>
+    private static int[] HistoricalLineCompletionIndices(List<PublicTrip> trips) =>
+        HistoricalCompletionCache.GetValue(trips, source =>
+        {
+            var completions = new int[HistoricalLines.Count];
+            Array.Fill(completions, -1);
+            var pending = HistoricalLines.Select(line => line.Segments.Count).ToArray();
+            var remaining = pending.Sum();
+            var done = new bool[HistoricalLineSections.Count];
+            for (var index = 0; index < source.Count && remaining > 0; index++)
+            {
+                var coverage = HistoricalCoverage(source[index]);
+                for (var section = 0; section < coverage.Length; section++)
+                {
+                    if (done[section] || !coverage[section]) continue;
+                    done[section] = true;
+                    remaining--;
+                    var line = HistoricalSectionLine[section];
+                    if (--pending[line] > 0) continue;
+                    completions[line] = index;
+                }
+            }
+            return completions;
+        });
+
+    private static int HistoricalLineCompletionIndex(List<PublicTrip> trips, HistoricalLine line) =>
+        HistoricalLineCompletionIndices(trips)[HistoricalLineOrder[line]];
+
+    private static int CompletedHistoricalLineCount(IEnumerable<PublicTrip> trips)
+    {
+        var list = trips as List<PublicTrip> ?? trips.ToList();
+        return HistoricalLineCompletionIndices(list).Count(index => index >= 0);
+    }
+
+    private static PublicTrip? FirstHistoricalLineCompletion(List<PublicTrip> trips, int target)
+    {
+        // 线路是否在前 N 趟里全部行经，只取决于各段最早被行经的那趟行程，因此不必
+        // 按前缀逐趟重扫：第 target 早的完成点就是解锁行程。
+        var completions = HistoricalLineCompletionIndices(trips)
+            .Where(index => index >= 0)
+            .OrderBy(index => index)
+            .ToList();
+        return completions.Count >= target ? trips[completions[target - 1]] : null;
+    }
+
+    private static PublicTrip? FirstHistoricalLineTrip(List<PublicTrip> trips, HistoricalLine line)
+    {
+        var index = HistoricalLineCompletionIndex(trips, line);
+        return index >= 0 ? trips[index] : null;
+    }
+
+    /// <summary>百年长河的明细格式：广三线：广湛高速线（荔湾所-佛山）、广茂线（狮山西所-三水）。</summary>
+    private static string HistoricalLineLabel(HistoricalLine line) =>
+        $"{line.Name}：" + string.Join("、", line.Segments.Select(segment =>
+            $"{segment.Route}（{segment.From}-{segment.To}）"));
+
+    private static IReadOnlyList<AchievementRequirement> HistoricalLineRequirements(
+        List<PublicTrip> trips) =>
+        HistoricalLines
+            .Select(line => new AchievementRequirement(
+                line.Name,
+                HistoricalLineLabel(line),
+                FirstHistoricalLineTrip(trips, line)))
+            .ToList();
+
+    /// <summary>「鸟栖泉中」：车次字母（纯数字记为 numeric）。</summary>
+    private static string? TrainLetterCategory(PublicTrip trip)
+    {
+        var train = TrainNumberClassifier.Normalize(trip.TrainNumber);
+        if (train.Length == 0) return null;
+        return train.All(char.IsAsciiDigit) ? "numeric" : train[..1];
+    }
+
+    private static bool ModelBelongsToFamily(TrainModelParseResult model, string family)
+    {
+        // CR200J1 / CR200J3 是动力车生产厂口径，附表 8 只按 CR200J、CR200J-C 分档，
+        // 先折回技术改进型再比较；CR200J1-C 会折成 CR200J-C。
+        var normalizedModel = NormalizedModelCode(model.Model);
+        var normalizedCode = NormalizedModelCode(model.ModelCode);
+        if (EmuFamilyByModel.TryGetValue(model.Model, out var emuFamily) &&
+            string.Equals(emuFamily.Series, family, StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (EmuFamilyByModel.TryGetValue(normalizedModel, out var normalizedFamily) &&
+            string.Equals(normalizedFamily.Series, family, StringComparison.OrdinalIgnoreCase))
+            return true;
+        // 表里也会把具体子型号写在细体列（如 CRH2C、CRH3A-A），此时按型号精确匹配。
+        return string.Equals(model.Model, family, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(model.ModelCode, family, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(normalizedModel, family, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(normalizedCode, family, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool ModelMatchesLetterRule(TrainModelParseResult model, TrainLetterRule rule)
+    {
+        if (rule.AnyEmu && model.Category == TrainCategory.EMU) return true;
+        if (rule.AnyEarlyEmu && EarlyEmuModels.Any(target =>
+            RollingStockModelMatches(model, target.Model))) return true;
+        if (rule.AnyCoach && model.Category == TrainCategory.Coach &&
+            !(rule.ExcludedCoaches?.Contains(model.Model, StringComparer.OrdinalIgnoreCase) ?? false))
+            return true;
+        if (rule.Families is { } families && families.Any(family => ModelBelongsToFamily(model, family)))
+            return true;
+        if (rule.Models is { } models && MatchesAnyModel(model, models)) return true;
+        if (rule.OptionalModels is { } optional && MatchesAnyModel(model, optional)) return true;
+        return false;
+    }
+
+    /// <summary>棚车（P 字头）不参与鸟栖泉中判定。</summary>
+    private static bool IsBoxcar(TrainModelParseResult model) =>
+        model.Category == TrainCategory.Coach &&
+        model.Model.StartsWith("P", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>型号精确匹配时同样兼容 CR200J1 / CR200J3 的写法。</summary>
+    private static bool MatchesAnyModel(
+        TrainModelParseResult model, IReadOnlyList<string> models) =>
+        models.Contains(model.ModelCode, StringComparer.OrdinalIgnoreCase) ||
+        models.Contains(model.Model, StringComparer.OrdinalIgnoreCase) ||
+        models.Contains(NormalizedModelCode(model.ModelCode), StringComparer.OrdinalIgnoreCase) ||
+        models.Contains(NormalizedModelCode(model.Model), StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsLetterMismatch(PublicTrip trip)
+    {
+        var letter = TrainLetterCategory(trip);
+        if (letter is null) return false;
+        var beforeCutover = Departure(trip) < new DateTime(2026, 12, 28);
+        var rules = beforeCutover ? BeforeCutoverLetterRules : FromCutoverLetterRules;
+        if (!rules.TryGetValue(letter, out var rule)) return false;
+        if (rule.YearFrom is int from && Departure(trip).Year < from) return false;
+        if (rule.YearTo is int to && Departure(trip).Year > to) return false;
+        // 机车与棚车不参与车次字母与车底的匹配：只看动车组与客车。
+        var models = TrainModelParser.ParseTrainString(trip.RollingStock)
+            .Where(model => model.Category != TrainCategory.Locomotive && !IsBoxcar(model))
+            .ToList();
+        return models.Count > 0 && !models.Any(model => ModelMatchesLetterRule(model, rule));
+    }
+
+    private static int MismatchedLetterCount(IEnumerable<PublicTrip> trips) =>
+        trips.Where(IsLetterMismatch)
+            .Select(trip => TrainNumberClassifier.Normalize(trip.TrainNumber))
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+
+    private static PublicTrip? FirstMismatchedLetterCompletion(List<PublicTrip> trips)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var trip in trips)
+        {
+            if (!IsLetterMismatch(trip)) continue;
+            var train = TrainNumberClassifier.Normalize(trip.TrainNumber);
+            if (seen.Add(train)) return trip;
+        }
+        return null;
+    }
+
     private static PublicTrip? First(IEnumerable<PublicTrip> trips, Func<PublicTrip, bool> predicate) =>
         trips.FirstOrDefault(predicate);
+
+    /// <summary>「逐梦之路」：25DT 编入普通列车（有非早期动车组的机车牵引）。</summary>
+    private static bool UnlocksDreamPath(PublicTrip trip)
+    {
+        var earlyEmu = EarlyEmuModels
+            .Select(target => target.Model)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var formation in TrainModelParser.ParseTrainFormations(trip.RollingStock))
+        {
+            var has25Dt = formation.Any(model => model.Category == TrainCategory.Coach &&
+                string.Equals(model.Model, "25DT", StringComparison.OrdinalIgnoreCase));
+            if (!has25Dt) continue;
+            if (formation.Any(model => model.Category == TrainCategory.Locomotive &&
+                !earlyEmu.Contains(model.Model))) return true;
+        }
+        return false;
+    }
+
+    /// <summary>收集到 target 种不同车型的那趟行程。</summary>
+    private static PublicTrip? FirstDistinctRollingStockCompletion(
+        List<PublicTrip> trips, IReadOnlyList<RollingStockTarget> targets, int target)
+    {
+        var covered = new HashSet<RollingStockTarget>();
+        foreach (var trip in trips)
+        {
+            covered.UnionWith(RollingStockMatches(trip.RollingStock, targets));
+            if (covered.Count >= target) return trip;
+        }
+        return null;
+    }
 
     private static PublicTrip? FirstCountCompletion(
         IEnumerable<PublicTrip> trips, int target, Func<PublicTrip, bool> predicate)
@@ -3967,6 +4884,16 @@ public static partial class AchievementEngine
         (trip.SeatNumber ?? string.Empty).Contains("无座", StringComparison.Ordinal) ||
         (trip.SeatType ?? string.Empty).Contains("无座", StringComparison.Ordinal);
 
+    /// <summary>不对号入座：座位号里带“不对号”即算（“加3车不对号入座”“99车不对号入座”）。</summary>
+    private static bool IsNonReservedSeat(PublicTrip trip) =>
+        (trip.SeatNumber ?? string.Empty).Contains("不对号", StringComparison.Ordinal) ||
+        (trip.SeatType ?? string.Empty).Contains("不对号", StringComparison.Ordinal);
+
+    /// <summary>「象塔一隅」「左右为难」的分母：只数确实有座位的二等座行程。
+    /// 无座与不对号入座既不会落座某排，也不该抬高 1/3 的门槛。</summary>
+    private static bool CountsTowardSeatRow(PublicTrip trip) =>
+        NormalizedSeatType(trip.SeatType) == "二等座" && !IsNoSeat(trip) && !IsNonReservedSeat(trip);
+
     private static string NormalizedSeatType(string? value)
     {
         var normalized = Regex.Replace(value?.Trim() ?? string.Empty, "[上中下]铺$", string.Empty);
@@ -3974,6 +4901,27 @@ public static partial class AchievementEngine
         // 中文席别名不含「代」，所以不必维护白名单，取最后一个「代」之后即可。
         var proxy = normalized.LastIndexOf('代');
         return proxy > 0 && proxy < normalized.Length - 1 ? normalized[(proxy + 1)..] : normalized;
+    }
+
+    /// <summary>「夜半钟声」：单程上车与下车都在 00:00 至 05:00（含 05:00）。</summary>
+    private static bool UnlocksMidnightBoarding(PublicTrip trip)
+    {
+        if (trip.ArrivalTime is not DateTime arrival) return false;
+        static bool InWindow(DateTime value) => value.TimeOfDay <= TimeSpan.FromHours(5);
+        return InWindow(Departure(trip)) && InWindow(arrival);
+    }
+
+    /// <summary>「夜半钟声」的附加经验：乘降同日 10 点，跨日 15 点。</summary>
+    private static int MidnightBoardingBonus(List<PublicTrip> trips)
+    {
+        var best = 0;
+        foreach (var trip in trips)
+        {
+            if (!UnlocksMidnightBoarding(trip)) continue;
+            var sameDay = Departure(trip).Date == trip.ArrivalTime!.Value.Date;
+            best = Math.Max(best, sameDay ? 10 : 15);
+        }
+        return best;
     }
 
     private static PublicTrip? FirstMidnightBoarding(List<PublicTrip> trips)
@@ -3998,8 +4946,15 @@ public static partial class AchievementEngine
     private static bool UnlocksWallFacingSeat(PublicTrip trip)
     {
         if (NormalizedSeatType(trip.SeatType) != "二等座") return false;
+        if (TrainModelParser.ParseTrainString(trip.RollingStock).Any(model =>
+            model.Model.StartsWith("CRH2", StringComparison.OrdinalIgnoreCase) ||
+            model.Model.StartsWith("CRH380A", StringComparison.OrdinalIgnoreCase)))
+            return false;
         var seat = (trip.SeatNumber ?? string.Empty).Replace(" ", string.Empty).ToUpperInvariant();
-        return Regex.IsMatch(seat, @"车(?:1|18)[A-Z]?号");
+        var match = Regex.Match(seat, @"车(\d{1,2})([A-F])");
+        if (!match.Success) return false;
+        var row = int.Parse(match.Groups[1].Value);
+        return row is 1 or 18 && match.Groups[2].Value is "A" or "F";
     }
 
     private static PublicTrip? FirstStationCompletion(List<PublicTrip> trips, int target)
@@ -4047,14 +5002,46 @@ public static partial class AchievementEngine
         return null;
     }
 
+    // 附表 5 有二百多座车站，逐趟线性扫一遍太贵；按站名（含旧名别名）建索引直接查。
+    private static readonly IReadOnlyDictionary<string, IReadOnlyList<CapitalStation>> CapitalStationsByName =
+        BuildCapitalStationIndex();
+
+    private static IReadOnlyDictionary<string, IReadOnlyList<CapitalStation>> BuildCapitalStationIndex()
+    {
+        var index = new Dictionary<string, List<CapitalStation>>(StringComparer.Ordinal);
+        foreach (var capital in CapitalStations)
+        {
+            AddCapitalStation(index, capital.Station, capital);
+            foreach (var alias in capital.Aliases) AddCapitalStation(index, alias, capital);
+        }
+        return index.ToDictionary(
+            entry => entry.Key,
+            entry => (IReadOnlyList<CapitalStation>)entry.Value,
+            StringComparer.Ordinal);
+    }
+
+    private static void AddCapitalStation(
+        Dictionary<string, List<CapitalStation>> index, string station, CapitalStation capital)
+    {
+        if (!index.TryGetValue(station, out var capitals)) index[station] = capitals = [];
+        if (!capitals.Contains(capital)) capitals.Add(capital);
+    }
+
     /// <summary>这趟行程到访的附表5 车站（站名与旧站名都按归一化后精确比对）。</summary>
     private static IEnumerable<CapitalStation> CapitalStationsVisitedBy(PublicTrip trip)
     {
-        var stations = new[] { NormalizedStation(trip.FromStation), NormalizedStation(trip.ToStation) };
-        return CapitalStations.Where(capital =>
-            stations.Any(station =>
-                station == capital.Station ||
-                capital.Aliases.Contains(station, StringComparer.Ordinal)));
+        var visited = new List<CapitalStation>(2);
+        foreach (var station in new[]
+                 {
+                     NormalizedStation(trip.FromStation),
+                     NormalizedStation(trip.ToStation)
+                 })
+        {
+            if (!CapitalStationsByName.TryGetValue(station, out var capitals)) continue;
+            foreach (var capital in capitals)
+                if (!visited.Contains(capital)) visited.Add(capital);
+        }
+        return visited;
     }
 
     private static HashSet<string> CapitalCitiesFor(PublicTrip trip) =>
@@ -4531,6 +5518,20 @@ public static partial class AchievementEngine
         NormalizedSeatType(trip.SeatType) is "高级软卧" or "高级动卧" &&
         (trip.SeatNumber?.Trim().Contains("下铺", StringComparison.Ordinal) ?? false);
 
+    private static bool UnlocksFarsighted(PublicTrip trip) =>
+        (trip.SeatNumber is not null && Regex.IsMatch(trip.SeatNumber, @"上(?!铺)")) ||
+        RodeOnePersonCompartment(trip);
+
+    private static bool RodeOnePersonCompartment(PublicTrip trip)
+    {
+        if (NormalizedSeatType(trip.SeatType) != "一人软包") return false;
+        var from = NormalizedStation(trip.FromStation);
+        var to = NormalizedStation(trip.ToStation);
+        return OnePersonCompartmentSections.Any(section =>
+            (from == section.First && to == section.Second) ||
+            (from == section.Second && to == section.First));
+    }
+
     private static string? CommonTrainCategory(string value)
     {
         var train = value.Trim().ToUpperInvariant();
@@ -4646,7 +5647,13 @@ public static partial class AchievementEngine
         if (station.Length > 0) stations.Add(station);
     }
 
-    private static string NormalizedStation(string value) => Regex.Replace(value.Trim(), "站$", string.Empty);
+    // 站名归一化在区段判定里是超热路径（每趟行程 × 每个区段一次），用 EndsWith
+    // 代替 Regex：Trim 已去掉首尾空白，行尾换行不会让两者产生差异。
+    private static string NormalizedStation(string value)
+    {
+        var trimmed = value.Trim();
+        return trimmed.EndsWith('站') ? trimmed[..^1] : trimmed;
+    }
 
     private static TimeSpan ValidDuration(PublicTrip trip) =>
         trip.ArrivalTime is not null && trip.ArrivalTime >= Departure(trip)
@@ -4783,28 +5790,73 @@ public static partial class AchievementEngine
     {
         var departure = Departure(trip);
         var arrival = trip.ArrivalTime ?? departure;
-        var start = new DateTime(2008, 1, 10);
+        var start = new DateTime(2008, 1, 1);
         var end = new DateTime(2008, 2, 10);
         if (arrival < start || departure >= end) return false;
         return RouteSpans(trip).Any(segment =>
             CoversRouteSection(segment, "京广线", "武昌", "广州"));
     }
 
-    private static int SectionCoverageCount(
+    /// <summary>一组区段的覆盖结果：按区段名去重后的第一趟行程，以及「第 N 个区段首次
+    /// 凑齐」对应的行程下标（升序）。</summary>
+    private sealed record SectionCoverage(
+        IReadOnlyDictionary<string, PublicTrip> FirstTripByName,
+        IReadOnlyList<int> SelectionIndices);
+
+    // 「行程 × 区段」是笛卡尔积，同一组输入会被进度、明细、满分、分阶与触发器反复求值，
+    // 再乘上 8 轮经验回馈。结果只取决于这两个入参，按实例缓存。
+    private static readonly ConditionalWeakTable<IReadOnlyList<PublicTrip>,
+        ConcurrentDictionary<IReadOnlyList<RailwaySection>, SectionCoverage>> SectionCoverageCache = new();
+
+    private static SectionCoverage SectionCoverageOf(
         IEnumerable<PublicTrip> trips,
         IReadOnlyList<RailwaySection> availableSections)
     {
-        var covered = new HashSet<string>(StringComparer.Ordinal);
-        var sections = availableSections;
-        foreach (var trip in trips)
-        {
-            var segments = RouteSpans(trip);
-            foreach (var section in sections)
-                if (segments.Any(segment => CoversRouteSection(segment, section)))
-                    covered.Add(section.Name);
-        }
-        return covered.Count;
+        if (trips is not List<PublicTrip> list)
+            return ComputeSectionCoverage(
+                trips as IReadOnlyList<PublicTrip> ?? trips.ToList(), availableSections);
+        var cache = SectionCoverageCache.GetValue(list, _ =>
+            new ConcurrentDictionary<IReadOnlyList<RailwaySection>, SectionCoverage>(
+                ReferenceEqualityComparer.Instance));
+        return cache.GetOrAdd(availableSections, sections => ComputeSectionCoverage(list, sections));
     }
+
+    private static SectionCoverage ComputeSectionCoverage(
+        IReadOnlyList<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections)
+    {
+        var firstIndex = new int[availableSections.Count];
+        Array.Fill(firstIndex, -1);
+        var remaining = availableSections.Count;
+        for (var index = 0; index < trips.Count && remaining > 0; index++)
+        {
+            var segments = RouteSpans(trips[index]);
+            for (var section = 0; section < firstIndex.Length; section++)
+            {
+                if (firstIndex[section] >= 0) continue;
+                if (!segments.Any(segment => CoversRouteSection(segment, availableSections[section]))) continue;
+                firstIndex[section] = index;
+                remaining--;
+            }
+        }
+        // 同名区段可能有多条走法，去重后取最早行经的那一趟。
+        var firstByName = new Dictionary<string, PublicTrip>(StringComparer.Ordinal);
+        var indexByName = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var section = 0; section < firstIndex.Length; section++)
+        {
+            if (firstIndex[section] < 0) continue;
+            var name = availableSections[section].Name;
+            if (indexByName.TryGetValue(name, out var known) && known <= firstIndex[section]) continue;
+            indexByName[name] = firstIndex[section];
+            firstByName[name] = trips[firstIndex[section]];
+        }
+        return new SectionCoverage(firstByName, indexByName.Values.OrderBy(index => index).ToArray());
+    }
+
+    private static int SectionCoverageCount(
+        IEnumerable<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections) =>
+        SectionCoverageOf(trips, availableSections).FirstTripByName.Count;
 
     private static PublicTrip? FirstSectionCompletion(
         List<PublicTrip> trips,
@@ -4823,13 +5875,28 @@ public static partial class AchievementEngine
         IReadOnlyList<RailwaySection> availableSections,
         int required)
     {
+        // 第 k 个区段凑齐的那趟行程，就是按区段名去重后第 k 早的「首次行经」行程。
+        if (required <= 0) return trips.Count > 0 ? trips[0] : null;
+        var coverage = SectionCoverageOf(trips, availableSections);
+        return coverage.SelectionIndices.Count >= required
+            ? trips[coverage.SelectionIndices[required - 1]]
+            : null;
+    }
+
+    /// <summary>至少行经 <paramref name="required"/> 个不同区段时返回该次行程。
+    /// 与 <see cref="FirstSectionThresholdCompletion"/> 不同，走法与区段有交集即可，不必完整走完。</summary>
+    private static PublicTrip? FirstIntersectingSectionThresholdCompletion(
+        List<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections,
+        int required)
+    {
         var covered = new HashSet<string>(StringComparer.Ordinal);
         foreach (var trip in trips)
         {
-            var segments = RouteSpans(trip);
-            foreach (var section in availableSections)
-                if (segments.Any(segment => CoversRouteSection(segment, section)))
-                    covered.Add(section.Name);
+            foreach (var segment in RouteSegments(trip))
+                foreach (var section in availableSections)
+                    if (IntersectsRouteSection(segment, section))
+                        covered.Add(section.Name);
             if (covered.Count >= required) return trip;
         }
         return null;
@@ -4839,13 +5906,18 @@ public static partial class AchievementEngine
     private static IReadOnlyList<RailwaySection> AvailableSections(
         IReadOnlyList<RailwaySection> sections)
     {
-        return sections
+        // 同一份静态附表会被进度、明细、满分与分阶反复取用，结果又是区段覆盖缓存的
+        // 键之一；按源列表实例缓存，既省去重复过滤，也让缓存键保持稳定。
+        return AvailableSectionCache.GetValue(sections, source => source
             .Where(section =>
                 SectionStations(section) is { } stations &&
                 TryRouteStation(stations, section.FromStation, out _) &&
                 TryRouteStation(stations, section.ToStation, out _))
-            .ToList();
+            .ToList());
     }
+
+    private static readonly ConditionalWeakTable<IReadOnlyList<RailwaySection>, IReadOnlyList<RailwaySection>>
+        AvailableSectionCache = new();
 
     private static IReadOnlyDictionary<string, int>? SectionStations(RailwaySection section) =>
         section.SpansLines
@@ -5075,10 +6147,7 @@ public static partial class AchievementEngine
         // 统一用整族站序，分段和区段才在同一套序号上比较。
         var stations = FamilyChain(routeName);
         if (stations is null && !spansLines)
-            stations = RouteStations.Value.GetValueOrDefault(routeName) ??
-                RouteStations.Value.FirstOrDefault(item =>
-                    item.Key.Contains(routeName, StringComparison.Ordinal) ||
-                    RouteNameMatches(routeName, item.Key)).Value;
+            stations = RouteStationsByName(routeName);
         if (stations is null) return false;
         if (!TryRouteStation(stations, segment.FromStation, out var from) ||
             !TryRouteStation(stations, segment.ToStation, out var to)) return false;
@@ -5087,6 +6156,18 @@ public static partial class AchievementEngine
         var low = Math.Min(start, end); var high = Math.Max(start, end);
         return Math.Min(from, to) <= low && Math.Max(from, to) >= high;
     }
+
+    // 「行程 × 区段」的组合会把同一条线路名反复送进模糊回退，而回退要线性扫整个
+    // 线路库（近 800 条）。线路库只读，按名缓存查表结果即可。
+    private static readonly ConcurrentDictionary<string, Lazy<IReadOnlyDictionary<string, int>?>> RouteStationsByNameCache = new();
+
+    private static IReadOnlyDictionary<string, int>? RouteStationsByName(string routeName) =>
+        RouteStationsByNameCache.GetOrAdd(routeName, name =>
+            new Lazy<IReadOnlyDictionary<string, int>?>(() =>
+                RouteStations.Value.GetValueOrDefault(name) ??
+                RouteStations.Value.FirstOrDefault(item =>
+                    item.Key.Contains(name, StringComparison.Ordinal) ||
+                    RouteNameMatches(name, item.Key)).Value)).Value;
 
     private static IReadOnlyDictionary<string, IReadOnlyDictionary<string, int>> LoadRouteStations()
     {
@@ -5229,14 +6310,15 @@ public static partial class AchievementEngine
             : matches.OrderBy(trip => trips.IndexOf(trip)).First();
     }
 
-    /// <summary>「象塔一隅」「左右为难」：二等座行程中落座指定排号至少 10 次且占三分之一以上。</summary>
+    /// <summary>「象塔一隅」「左右为难」：有座位的二等座行程中落座指定排号至少 10 次且占三分之一以上，
+    /// 无座与不对号入座不计入分母。</summary>
     private static PublicTrip? FirstSeatRowCompletion(List<PublicTrip> trips, char row)
     {
         var secondClass = 0;
         var matching = 0;
         foreach (var trip in trips)
         {
-            if (NormalizedSeatType(trip.SeatType) != "二等座") continue;
+            if (!CountsTowardSeatRow(trip)) continue;
             secondClass++;
             if (SeatRow(trip.SeatNumber) != row) continue;
             matching++;
@@ -5522,6 +6604,21 @@ public static partial class AchievementEngine
     private sealed record RollingStockTarget(
         string Model,
         string? Number = null);
+
+    private sealed record HistoricalLine(
+        string Name,
+        IReadOnlyList<(string Route, string From, string To)> Segments);
+
+    private sealed record TrainLetterRule(
+        IReadOnlyList<string>? Families = null,
+        IReadOnlyList<string>? Models = null,
+        IReadOnlyList<string>? OptionalModels = null,
+        bool AnyEmu = false,
+        bool AnyCoach = false,
+        bool AnyEarlyEmu = false,
+        IReadOnlyList<string>? ExcludedCoaches = null,
+        int? YearFrom = null,
+        int? YearTo = null);
 
     private sealed record EmuModelFamily(
         string Series,

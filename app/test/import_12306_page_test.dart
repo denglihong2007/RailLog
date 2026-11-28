@@ -38,7 +38,10 @@ void main() {
     await _saveCredentials();
     final service = _FakeTicket12306Service(orders: [_order('G1')]);
 
-    await pumpPage(tester, Import12306Page(service: service));
+    await pumpPage(
+      tester,
+      Import12306Page(service: service, existingOrderLookup: _noExistingTrips),
+    );
 
     expect(find.text('共查询到 1 张车票'), findsOneWidget);
     expect(find.text('G1'), findsOneWidget);
@@ -58,7 +61,10 @@ void main() {
       invoiceOrders: [_order('D2')],
     );
 
-    await pumpPage(tester, Import12306Page(service: service));
+    await pumpPage(
+      tester,
+      Import12306Page(service: service, existingOrderLookup: _noExistingTrips),
+    );
 
     expect(service.personalQueried, isTrue);
     expect(service.invoiceQueried, isTrue);
@@ -73,7 +79,10 @@ void main() {
     await _saveCredentials();
     final service = _FakeTicket12306Service(orders: const [], authError: true);
 
-    await pumpPage(tester, Import12306Page(service: service));
+    await pumpPage(
+      tester,
+      Import12306Page(service: service, existingOrderLookup: _noExistingTrips),
+    );
 
     expect(find.text('登录凭证已失效'), findsOneWidget);
     expect(find.text('去设置'), findsOneWidget);
@@ -88,7 +97,10 @@ void main() {
       loginExpired: true,
     );
 
-    await pumpPage(tester, Import12306Page(service: service));
+    await pumpPage(
+      tester,
+      Import12306Page(service: service, existingOrderLookup: _noExistingTrips),
+    );
 
     expect(find.text('登录凭证已失效'), findsOneWidget);
     expect(service.orderQueried, isFalse);
@@ -103,13 +115,40 @@ void main() {
       invoiceExpiredOnServer: true,
     );
 
-    await pumpPage(tester, Import12306Page(service: service));
+    await pumpPage(
+      tester,
+      Import12306Page(service: service, existingOrderLookup: _noExistingTrips),
+    );
 
     expect(service.personalQueried, isFalse);
     expect(service.invoiceQueried, isFalse);
     expect(find.text('G1'), findsOneWidget);
     expect(find.text('D2'), findsNothing);
     expect(find.text('人证核验凭证已过期，本次只加载近 1 个月订单，请前往设置重新核验'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('已有行程会被标记，全选时不勾选', (tester) async {
+    await _saveCredentials();
+    final existing = _order('G1');
+    final other = _order('G2');
+    final service = _FakeTicket12306Service(orders: [existing, other]);
+
+    await pumpPage(
+      tester,
+      Import12306Page(
+        service: service,
+        existingOrderLookup: (_) async => {existing.dedupKey},
+      ),
+    );
+
+    expect(find.text('已有行程'), findsOneWidget);
+    expect(find.text('1 条已有行程，全选时不勾选'), findsOneWidget);
+
+    await tester.tap(find.text('全选'));
+    await tester.pump();
+
+    expect(find.text('已选择 1 / 2'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
@@ -222,3 +261,6 @@ class _FakeTicket12306Service extends Ticket12306Service {
     return invoiceOrders;
   }
 }
+
+Future<Set<String>> _noExistingTrips(Iterable<Ticket12306Order> orders) async =>
+    const {};
