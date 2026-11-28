@@ -84,7 +84,7 @@ void main() {
       ]);
       expect(results.map((result) => result.statisticsCode), [
         '25G',
-        '25k',
+        '25K',
         '',
       ]);
       expect(results[0].numbers, ['1234']);
