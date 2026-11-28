@@ -8,27 +8,36 @@ import 'package:raillog/src/widgets/app_card.dart';
 typedef TripListOpener =
     Future<void> Function(String title, List<DashboardTripEntry> trips);
 
-/// 趋势页底部的出行指标：平均值 + 按固定组距分箱的分布。
+/// 出行指标：平均值 + 按固定组距分箱的分布。
+///
+/// [onOpenTrips] 为空时只展示分布（例如全站视角拿不到全站行程明细），
+/// 平均值与直方图柱都不再可点击。
+///
+/// [showHeader] 为 false 时只留卡片，不显示「出行指标」标题、行程数与口径说明。
 class TripMetricsSection extends StatelessWidget {
   const TripMetricsSection({
     super.key,
     required this.metrics,
-    required this.onOpenTrips,
+    this.onOpenTrips,
+    this.showHeader = true,
   });
 
   final TripMetricsStatistics metrics;
-  final TripListOpener onOpenTrips;
+  final TripListOpener? onOpenTrips;
+  final bool showHeader;
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _MetricsHeader(
-          tripCount: metrics.tripCount,
-          showSpeedNote: metrics.speed.sampleCount > 0,
-        ),
-        const SizedBox(height: AppSpacing.md),
+        if (showHeader) ...[
+          _MetricsHeader(
+            tripCount: metrics.tripCount,
+            showSpeedNote: metrics.speed.sampleCount > 0,
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
         _TripMetricsGrid(metrics: metrics, onOpenTrips: onOpenTrips),
       ],
     );
@@ -70,7 +79,7 @@ class _TripMetricsGrid extends StatelessWidget {
   const _TripMetricsGrid({required this.metrics, required this.onOpenTrips});
 
   final TripMetricsStatistics metrics;
-  final TripListOpener onOpenTrips;
+  final TripListOpener? onOpenTrips;
 
   @override
   Widget build(BuildContext context) {
@@ -95,8 +104,9 @@ class _TripMetricsGrid extends StatelessWidget {
                 distribution: metrics.speed,
                 formatAverage: (value) => '${_trimNumber(value, 1)} km/h',
                 formatTick: (value) => _trimNumber(value, 0),
-                formatRange: (bin) =>
-                    '${_trimNumber(bin.lower, 0)}–${_trimNumber(bin.upper, 0)} km/h',
+                formatRange: (bin) => bin.openEnded
+                    ? '${_trimNumber(bin.lower, 0)}+ km/h'
+                    : '${_trimNumber(bin.lower, 0)}–${_trimNumber(bin.upper, 0)} km/h',
                 formatBinWidth: (value) => '${_trimNumber(value, 0)} km/h',
                 onOpenTrips: onOpenTrips,
               ),
@@ -109,8 +119,9 @@ class _TripMetricsGrid extends StatelessWidget {
                 distribution: metrics.mileage,
                 formatAverage: (value) => '${_groupNumber(value, 0)} km',
                 formatTick: (value) => _groupNumber(value, 0),
-                formatRange: (bin) =>
-                    '${_groupNumber(bin.lower, 0)}–${_groupNumber(bin.upper, 0)} km',
+                formatRange: (bin) => bin.openEnded
+                    ? '${_groupNumber(bin.lower, 0)}+ km'
+                    : '${_groupNumber(bin.lower, 0)}–${_groupNumber(bin.upper, 0)} km',
                 formatBinWidth: (value) => '${_groupNumber(value, 0)} km',
                 onOpenTrips: onOpenTrips,
               ),
@@ -123,8 +134,9 @@ class _TripMetricsGrid extends StatelessWidget {
                 distribution: metrics.unitPrice,
                 formatAverage: (value) => '${_trimNumber(value, 2)} 元/km',
                 formatTick: (value) => _trimNumber(value, 2),
-                formatRange: (bin) =>
-                    '${_trimNumber(bin.lower, 2)}–${_trimNumber(bin.upper, 2)} 元/km',
+                formatRange: (bin) => bin.openEnded
+                    ? '${_trimNumber(bin.lower, 2)}+ 元/km'
+                    : '${_trimNumber(bin.lower, 2)}–${_trimNumber(bin.upper, 2)} 元/km',
                 formatBinWidth: (value) => '${_trimNumber(value, 2)} 元/km',
                 onOpenTrips: onOpenTrips,
               ),
@@ -137,8 +149,9 @@ class _TripMetricsGrid extends StatelessWidget {
                 distribution: metrics.ticketPrice,
                 formatAverage: (value) => '¥${_groupNumber(value, 2)}',
                 formatTick: (value) => _groupNumber(value, 0),
-                formatRange: (bin) =>
-                    '¥${_groupNumber(bin.lower, 0)}–¥${_groupNumber(bin.upper, 0)}',
+                formatRange: (bin) => bin.openEnded
+                    ? '¥${_groupNumber(bin.lower, 0)}+'
+                    : '¥${_groupNumber(bin.lower, 0)}–¥${_groupNumber(bin.upper, 0)}',
                 formatBinWidth: (value) => '¥${_groupNumber(value, 0)}',
                 onOpenTrips: onOpenTrips,
               ),
@@ -151,8 +164,9 @@ class _TripMetricsGrid extends StatelessWidget {
                 distribution: metrics.durationMinutes,
                 formatAverage: _formatDurationAverage,
                 formatTick: _formatDurationTick,
-                formatRange: (bin) =>
-                    '${_formatDurationTick(bin.lower)}–${_formatDurationTick(bin.upper)}',
+                formatRange: (bin) => bin.openEnded
+                    ? '${_formatDurationTick(bin.lower)}+'
+                    : '${_formatDurationTick(bin.lower)}–${_formatDurationTick(bin.upper)}',
                 formatBinWidth: _formatDurationTick,
                 onOpenTrips: onOpenTrips,
               ),
@@ -183,7 +197,7 @@ class _MetricDistributionCard extends StatelessWidget {
   final String Function(double value) formatTick;
   final String Function(TripMetricBin bin) formatRange;
   final String Function(double value) formatBinWidth;
-  final TripListOpener onOpenTrips;
+  final TripListOpener? onOpenTrips;
 
   @override
   Widget build(BuildContext context) {
@@ -205,42 +219,11 @@ class _MetricDistributionCard extends StatelessWidget {
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(AppRadius.small),
-                    onTap: () => onOpenTrips(title, distribution.trips),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xs,
-                        vertical: AppSpacing.sm,
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Expanded(
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                formatAverage(average),
-                                maxLines: 1,
-                                style: theme.textTheme.headlineSmall?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.xs),
-                          Icon(
-                            Icons.chevron_right,
-                            size: 20,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
+                _AverageValue(
+                  text: formatAverage(average),
+                  onTap: onOpenTrips == null
+                      ? null
+                      : () => onOpenTrips!(title, distribution.trips),
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 _Histogram(
@@ -265,6 +248,59 @@ class _MetricDistributionCard extends StatelessWidget {
   }
 }
 
+class _AverageValue extends StatelessWidget {
+  const _AverageValue({required this.text, this.onTap});
+
+  final String text;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xs,
+        vertical: AppSpacing.sm,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                text,
+                maxLines: 1,
+                style: Theme.of(
+                  context,
+                ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+          if (onTap != null) ...[
+            const SizedBox(width: AppSpacing.xs),
+            Icon(
+              Icons.chevron_right,
+              size: 20,
+              color: colors.onSurfaceVariant,
+            ),
+          ],
+        ],
+      ),
+    );
+    if (onTap == null) return content;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.small),
+        onTap: onTap,
+        child: content,
+      ),
+    );
+  }
+}
+
 class _Histogram extends StatelessWidget {
   const _Histogram({
     required this.bins,
@@ -282,7 +318,7 @@ class _Histogram extends StatelessWidget {
   final String Function(double value) formatAverage;
   final String Function(double value) formatTick;
   final String Function(TripMetricBin bin) formatRange;
-  final TripListOpener onOpenTrips;
+  final TripListOpener? onOpenTrips;
 
   static const _barAreaHeight = 88.0;
   static const _countLabelHeight = 16.0;
@@ -291,8 +327,13 @@ class _Histogram extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final hasOpenBin = bins.isNotEmpty && bins.last.openEnded;
+    final closedCount = hasOpenBin ? bins.length - 1 : bins.length;
     final upper = bins.isEmpty ? 0.0 : bins.last.upper;
-    final markerFraction = upper > 0 ? (average / upper).clamp(0.0, 1.0) : null;
+    // 开区间那一格也占一个槽位，闭区间刻度只铺满前面几格，竖线要按槽位换算。
+    final markerFraction = upper > 0
+        ? (average / upper * closedCount / bins.length).clamp(0.0, 1.0)
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -356,7 +397,7 @@ class _HistogramBar extends StatelessWidget {
   final TripMetricBin bin;
   final int maxBinCount;
   final String Function(TripMetricBin bin) formatRange;
-  final TripListOpener onOpenTrips;
+  final TripListOpener? onOpenTrips;
 
   @override
   Widget build(BuildContext context) {
@@ -367,18 +408,21 @@ class _HistogramBar extends StatelessWidget {
         ? math.max(bin.count / maxBinCount * _Histogram._maxBarHeight, 5.0)
         : 2.0;
     final range = formatRange(bin);
+    final onTap = active && onOpenTrips != null
+        ? () => onOpenTrips!(range, bin.trips)
+        : null;
 
     return Tooltip(
       message: '$range · ${bin.count} 次',
       waitDuration: const Duration(milliseconds: 400),
       child: Semantics(
-        button: active,
+        button: onTap != null,
         label: '$range，${bin.count} 次',
-        onTap: active ? () => onOpenTrips(range, bin.trips) : null,
+        onTap: onTap,
         child: ExcludeSemantics(
           child: InkWell(
             borderRadius: BorderRadius.circular(AppRadius.extraSmall),
-            onTap: active ? () => onOpenTrips(range, bin.trips) : null,
+            onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 1.5),
               child: Column(
@@ -437,7 +481,11 @@ class _HistogramTicks extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(formatTick(bins.first.lower)),
-            Text(formatTick(bins.first.upper)),
+            Text(
+              bins.first.openEnded
+                  ? '${formatTick(bins.first.lower)}+'
+                  : formatTick(bins.first.upper),
+            ),
           ],
         ),
       );
@@ -458,7 +506,9 @@ class _HistogramTicks extends StatelessWidget {
           ),
           Expanded(
             child: Text(
-              formatTick(bins.last.upper),
+              bins.last.openEnded
+                  ? '${formatTick(bins.last.lower)}+'
+                  : formatTick(bins.last.upper),
               textAlign: TextAlign.right,
             ),
           ),

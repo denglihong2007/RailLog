@@ -47,7 +47,8 @@ void main() {
   Future<void> pumpSection(
     WidgetTester tester, {
     required TripMetricsStatistics metrics,
-    required TripListOpener onOpenTrips,
+    TripListOpener? onOpenTrips,
+    bool showHeader = true,
   }) async {
     tester.view.physicalSize = const Size(390, 1600);
     tester.view.devicePixelRatio = 1;
@@ -63,6 +64,7 @@ void main() {
             child: TripMetricsSection(
               metrics: metrics,
               onOpenTrips: onOpenTrips,
+              showHeader: showHeader,
             ),
           ),
         ),
@@ -99,6 +101,69 @@ void main() {
     expect(find.text('平均时长'), findsOneWidget);
     expect(find.text('暂无数据'), findsNWidgets(2));
     expect(find.text('按单段行程平均。'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets('关掉标题时只留卡片', (tester) async {
+    await pumpSection(
+      tester,
+      metrics: TripMetricsStatistics.fromTrips(trips),
+      showHeader: false,
+    );
+
+    expect(find.text('出行指标'), findsNothing);
+    expect(find.text('2 段行程'), findsNothing);
+    expect(
+      find.text('按单段行程平均；旅速不含超过 360 km/h 的异常记录。'),
+      findsNothing,
+    );
+    expect(find.text('平均旅速'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets('开区间的最高一格显示为 X+', (tester) async {
+    const metrics = TripMetricsStatistics(
+      tripCount: 3,
+      speed: TripMetricDistribution(
+        average: 90,
+        sampleCount: 3,
+        binWidth: 50,
+        bins: [
+          TripMetricBin(lower: 0, upper: 50, count: 2, trips: []),
+          TripMetricBin(lower: 50, upper: 100, count: 0, trips: []),
+          TripMetricBin(
+            lower: 100,
+            upper: 100,
+            count: 1,
+            trips: [],
+            openEnded: true,
+          ),
+        ],
+        trips: [],
+      ),
+      mileage: TripMetricDistribution.empty(250),
+      unitPrice: TripMetricDistribution.empty(0.1),
+      ticketPrice: TripMetricDistribution.empty(100),
+      durationMinutes: TripMetricDistribution.empty(180),
+    );
+
+    await pumpSection(tester, metrics: metrics);
+
+    expect(find.text('100+'), findsNWidgets(1));
+    expect(find.text('0'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets('没有行程入口时不显示跳转箭头也不响应点击', (tester) async {
+    await pumpSection(
+      tester,
+      metrics: TripMetricsStatistics.fromTrips(trips),
+    );
+
+    expect(find.byIcon(Icons.chevron_right), findsNothing);
+
+    await tester.tap(find.text('200 km/h'));
+    await tester.pump();
     expect(tester.takeException(), isNull);
   }, timeout: const Timeout(Duration(seconds: 30)));
 

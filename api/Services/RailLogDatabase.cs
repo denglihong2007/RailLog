@@ -2762,7 +2762,8 @@ public sealed partial class RailLogDatabase
             Summarize(trips),
             Summarize(yearTrips),
             Summarize(monthTrips),
-            Summarize(weekTrips));
+            Summarize(weekTrips),
+            SummarizeMetrics(trips));
 
         var users = trips.GroupBy(trip => trip.User.Id).Select(group => new
         {
@@ -3097,6 +3098,68 @@ public sealed partial class RailLogDatabase
             values.Sum(item => item.Trip.MileageKm),
             values.Sum(item => ValidDurationSeconds(item.Trip) ?? 0),
             values.Sum(item => item.Trip.Price));
+    }
+
+    /// <summary>
+    /// 全站「出行指标」：按单段行程取值后分箱。最高一格是开区间（如 2000 km 以上），
+    /// 刻度按现有库的高分位取整后写死：如果跟着最大值走，个别超长行程或异常单位票价
+    /// 会把整张图拉到只剩一两根柱子。
+    /// </summary>
+    private static SiteTripMetrics SummarizeMetrics(IReadOnlyList<StatisticsTrip> trips)
+    {
+        var speeds = new List<double>();
+        var mileages = new List<double>();
+        var unitPrices = new List<double>();
+        var ticketPrices = new List<double>();
+        var durations = new List<double>();
+        foreach (var item in trips)
+        {
+            ticketPrices.Add(item.Trip.Price);
+            mileages.Add(item.Trip.MileageKm);
+            var seconds = ValidDurationSeconds(item.Trip);
+            if (seconds is > 0)
+            {
+                var hours = seconds.Value * 1000 / 3600000;
+                var speed = item.Trip.MileageKm / hours;
+                if (speed > 0 && speed <= MaxAverageSpeedKmh) speeds.Add(speed);
+                // App 用 Duration.inSeconds 截断到整秒再换算分钟，这里保持同样的口径。
+                durations.Add(Math.Truncate(seconds.Value) / 60);
+            }
+            if (item.Trip.MileageKm > 0)
+                unitPrices.Add(item.Trip.Price / item.Trip.MileageKm);
+        }
+        return new SiteTripMetrics(
+            trips.Count,
+            BuildCappedDistribution(speeds, cap: 300, binWidth: 50),
+            BuildCappedDistribution(mileages, cap: 2000, binWidth: 250),
+            BuildCappedDistribution(unitPrices, cap: 1, binWidth: 0.1),
+            BuildCappedDistribution(ticketPrices, cap: 800, binWidth: 100),
+            BuildCappedDistribution(durations, cap: 1440, binWidth: 180));
+    }
+
+    /// <summary>0.6 / 0.1 在浮点里是 5.999…，直接取整会把 0.6 落进 [0.5, 0.6)。</summary>
+    private static int MetricBinIndex(double value, double binWidth) =>
+        (int)Math.Floor(value / binWidth + 1e-9);
+
+    /// <summary>最高一格是开区间 [cap, +∞)，返回的 Upper 为 null。</summary>
+    private static SiteMetricDistribution BuildCappedDistribution(
+        IReadOnlyList<double> values, double cap, double binWidth)
+    {
+        if (values.Count == 0)
+            return new SiteMetricDistribution(null, 0, binWidth, []);
+        var closedBins = (int)Math.Round(cap / binWidth);
+        var counts = new int[closedBins + 1];
+        var sum = 0.0;
+        foreach (var value in values)
+        {
+            sum += value;
+            counts[Math.Clamp(MetricBinIndex(value, binWidth), 0, closedBins)]++;
+        }
+        var bins = new SiteMetricBin[closedBins + 1];
+        for (var index = 0; index < closedBins; index++)
+            bins[index] = new SiteMetricBin(index * binWidth, (index + 1) * binWidth, counts[index]);
+        bins[closedBins] = new SiteMetricBin(cap, null, counts[closedBins]);
+        return new SiteMetricDistribution(sum / values.Count, values.Count, binWidth, bins);
     }
 
     private static IReadOnlyList<UserRankingEntry> RankUsers(

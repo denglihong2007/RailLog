@@ -290,13 +290,36 @@ public sealed record SiteStatistics(
     SitePeriodStatistics TotalMetrics,
     SitePeriodStatistics ThisYearMetrics,
     SitePeriodStatistics ThisMonthMetrics,
-    SitePeriodStatistics ThisWeekMetrics);
+    SitePeriodStatistics ThisWeekMetrics,
+    // 全站出行指标：取值口径与 App「行程趋势」页一致；分箱用固定刻度、末格为开区间，
+    // 只给分布不给行程明细。
+    SiteTripMetrics Metrics);
 
 public sealed record SitePeriodStatistics(
     int TripCount,
     double MileageKm,
     double DurationSeconds,
     double Spending);
+
+/// 直方图的一格，[Lower, Upper) 左闭右开；最后一格是开区间 [Lower, +∞)，Upper 为 null。
+public sealed record SiteMetricBin(
+    double Lower,
+    double? Upper,
+    int Count);
+
+public sealed record SiteMetricDistribution(
+    double? Average,
+    int SampleCount,
+    double BinWidth,
+    IReadOnlyList<SiteMetricBin> Bins);
+
+public sealed record SiteTripMetrics(
+    int TripCount,
+    SiteMetricDistribution SpeedKmh,
+    SiteMetricDistribution MileageKm,
+    SiteMetricDistribution UnitPriceYuanPerKm,
+    SiteMetricDistribution TicketPrice,
+    SiteMetricDistribution DurationMinutes);
 
 public sealed record UserRankingEntry(
     int Rank,

@@ -6,12 +6,16 @@ import 'package:raillog/src/models/dashboard_trip_entry.dart';
 const _maxSpeedKmh = 360.0;
 
 /// 直方图的一格，[lower, upper) 左闭右开；最后一格包含最大值。
+///
+/// 服务端给的全站分布会把最高一格做成开区间（见 [openEnded]），
+/// 避免个别超长行程把整张图拉宽。
 class TripMetricBin {
   const TripMetricBin({
     required this.lower,
     required this.upper,
     required this.count,
     required this.trips,
+    this.openEnded = false,
   });
 
   final double lower;
@@ -20,6 +24,9 @@ class TripMetricBin {
 
   /// 落进这一格的行程，最近的在前。
   final List<DashboardTripEntry> trips;
+
+  /// 这一格是 [lower, +∞) 的开区间，刻度标签显示为「X+」。
+  final bool openEnded;
 }
 
 /// 一项指标的平均值、样本与按固定组距分箱后的分布。

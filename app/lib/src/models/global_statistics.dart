@@ -36,6 +36,7 @@ class SiteStatistics {
     required this.thisYearMetrics,
     required this.thisMonthMetrics,
     required this.thisWeekMetrics,
+    required this.metrics,
   });
 
   factory SiteStatistics.fromJson(Map<String, dynamic> json) {
@@ -47,6 +48,7 @@ class SiteStatistics {
       return SitePeriodStatistics.onlyTrips((json[countKey] as num).toInt());
     }
 
+    final metrics = json['metrics'];
     return SiteStatistics(
       total: (json['total'] as num).toInt(),
       thisYear: (json['thisYear'] as num).toInt(),
@@ -56,6 +58,9 @@ class SiteStatistics {
       thisYearMetrics: period('thisYearMetrics', 'thisYear'),
       thisMonthMetrics: period('thisMonthMetrics', 'thisMonth'),
       thisWeekMetrics: period('thisWeekMetrics', 'thisWeek'),
+      metrics: metrics is Map<String, dynamic>
+          ? SiteTripMetrics.fromJson(metrics)
+          : const SiteTripMetrics.empty(),
     );
   }
 
@@ -67,6 +72,9 @@ class SiteStatistics {
   final SitePeriodStatistics thisYearMetrics;
   final SitePeriodStatistics thisMonthMetrics;
   final SitePeriodStatistics thisWeekMetrics;
+
+  /// 全站出行指标（累计口径）。旧版接口没有这个字段时各分布为空。
+  final SiteTripMetrics metrics;
 }
 
 class SitePeriodStatistics {
@@ -94,6 +102,111 @@ class SitePeriodStatistics {
   final double mileageKm;
   final double durationSeconds;
   final double spending;
+}
+
+/// 直方图的一格，[lower, upper) 左闭右开；最后一格是开区间 [lower, +∞)，upper 为空。
+class SiteMetricBin {
+  const SiteMetricBin({
+    required this.lower,
+    required this.upper,
+    required this.count,
+  });
+
+  factory SiteMetricBin.fromJson(Map<String, dynamic> json) => SiteMetricBin(
+    lower: (json['lower'] as num).toDouble(),
+    upper: (json['upper'] as num?)?.toDouble(),
+    count: (json['count'] as num).toInt(),
+  );
+
+  final double lower;
+  final double? upper;
+  final int count;
+}
+
+/// 一项全站指标的平均值、样本数与按固定组距分箱后的分布。
+class SiteMetricDistribution {
+  const SiteMetricDistribution({
+    required this.average,
+    required this.sampleCount,
+    required this.binWidth,
+    required this.bins,
+  });
+
+  const SiteMetricDistribution.empty(this.binWidth)
+    : average = null,
+      sampleCount = 0,
+      bins = const [];
+
+  factory SiteMetricDistribution.fromJson(Map<String, dynamic> json) =>
+      SiteMetricDistribution(
+        average: (json['average'] as num?)?.toDouble(),
+        sampleCount: (json['sampleCount'] as num).toInt(),
+        binWidth: (json['binWidth'] as num).toDouble(),
+        bins: (json['bins'] as List<dynamic>? ?? const [])
+            .map((row) => SiteMetricBin.fromJson(row as Map<String, dynamic>))
+            .toList(growable: false),
+      );
+
+  final double? average;
+  final int sampleCount;
+  final double binWidth;
+  final List<SiteMetricBin> bins;
+
+  bool get hasSamples => sampleCount > 0;
+}
+
+/// 全站范围内的出行指标，口径与行程趋势页的 TripMetricsStatistics 一致。
+class SiteTripMetrics {
+  const SiteTripMetrics({
+    required this.tripCount,
+    required this.speedKmh,
+    required this.mileageKm,
+    required this.unitPriceYuanPerKm,
+    required this.ticketPrice,
+    required this.durationMinutes,
+  });
+
+  const SiteTripMetrics.empty()
+    : tripCount = 0,
+      speedKmh = const SiteMetricDistribution.empty(5),
+      mileageKm = const SiteMetricDistribution.empty(10),
+      unitPriceYuanPerKm = const SiteMetricDistribution.empty(0.01),
+      ticketPrice = const SiteMetricDistribution.empty(5),
+      durationMinutes = const SiteMetricDistribution.empty(15);
+
+  factory SiteTripMetrics.fromJson(Map<String, dynamic> json) =>
+      SiteTripMetrics(
+        tripCount: (json['tripCount'] as num).toInt(),
+        speedKmh: SiteMetricDistribution.fromJson(
+          json['speedKmh'] as Map<String, dynamic>,
+        ),
+        mileageKm: SiteMetricDistribution.fromJson(
+          json['mileageKm'] as Map<String, dynamic>,
+        ),
+        unitPriceYuanPerKm: SiteMetricDistribution.fromJson(
+          json['unitPriceYuanPerKm'] as Map<String, dynamic>,
+        ),
+        ticketPrice: SiteMetricDistribution.fromJson(
+          json['ticketPrice'] as Map<String, dynamic>,
+        ),
+        durationMinutes: SiteMetricDistribution.fromJson(
+          json['durationMinutes'] as Map<String, dynamic>,
+        ),
+      );
+
+  final int tripCount;
+  final SiteMetricDistribution speedKmh;
+  final SiteMetricDistribution mileageKm;
+  final SiteMetricDistribution unitPriceYuanPerKm;
+  final SiteMetricDistribution ticketPrice;
+  final SiteMetricDistribution durationMinutes;
+
+  bool get hasSamples =>
+      speedKmh.hasSamples ||
+      mileageKm.hasSamples ||
+      unitPriceYuanPerKm.hasSamples ||
+      ticketPrice.hasSamples ||
+      durationMinutes.hasSamples;
 }
 
 class UserRankingEntry {
