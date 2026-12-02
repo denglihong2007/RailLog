@@ -1157,12 +1157,12 @@ public static partial class AchievementEngine
             Progress: (trips, reviews, today, context) => P(trips.Count, 100),
             Trigger: i => i.Trips.Count >= 100 ? i.Trips[99] : null),
         new("midnightBoarding", ExtremeChallenges, "nightlight_outlined", "夜半钟声",
-            "在 00:00 至 05:00 乘车或下车，且乘降都在该时段", 10,
+            "在 00:00 至 05:00 乘车或下车", 10,
             MaxExperience: 25,
-            Note: "单程的乘降时间均在 00:00 至 05:00 时，若乘降日为同一日则为 20 点，为不同日则为 25 点",
+            Note: "乘降均在 00:00 至 05:00 时，同日乘降 20 点，跨日 25 点",
             NarrativeNote: "您旅途辛苦了",
             Bonus: MidnightBoardingBonus,
-            ChangeNote: new("乘降日跨日", "阶梯式：同日乘降 20 点，跨日 25 点"),
+            ChangeNote: new("乘降均在 00:00 至 05:00 且跨日", "阶梯式：同日乘降 20 点，跨日 25 点"),
             Trigger: i => First(i.Trips, UnlocksMidnightBoarding)),
         new("wallFacingSeat", FunJourneys, "visibility_off_outlined", "一墙障目",
             "乘坐除 CRH2 或 CRH380A 系列外第 1 或 18 排的二等座 A 或 F 座位", 10,
@@ -1296,20 +1296,19 @@ public static partial class AchievementEngine
         new("qinlingPassage", Touring, "landscape_outlined", "蜀道不难", "至少经由 3 条铁路线路完整横穿秦岭", 20,
             MaxExperience: 40,
             NarrativeNote: "西当太白有铁道，可以横插群山间",
-            Progress: (trips, reviews, today, context) => SectionProgress(trips, QinlingPassages, 3),
+            Progress: (trips, reviews, today, context) => P(
+                UnionSectionCount(trips, AvailableSections(QinlingPassages)), 3),
             MaxProgress: (trips, oneStoneConditions) => M(
-                SectionCoverageCount(trips, AvailableSections(QinlingPassages)), QinlingPassages.Count),
-            Requirements: trips => IntervalSectionRequirements(
-                trips,
-                QinlingPassages,
-                (trip, section) => RouteSpans(trip)
-                    .Any(segment => CoversRouteSection(segment, section))),
+                UnionSectionCount(trips, AvailableSections(QinlingPassages)), QinlingPassages.Count),
+            Requirements: trips => UnionSectionRequirements(
+                trips, AvailableSections(QinlingPassages)),
             Tier: new(
-                trips => Percent(SectionCoverageCount(trips, AvailableSections(QinlingPassages)),
+                trips => Percent(UnionSectionCount(trips, AvailableSections(QinlingPassages)),
                     QinlingPassages.Count),
                 p => 0.4 * p - 20),
             ChangeNote: new($"{QinlingPassages.Count} 条线路全部完整横穿秦岭", "线路数越多，经验越高（线性递增）"),
-            Trigger: i => FirstSectionThresholdCompletion(i.Trips, AvailableSections(QinlingPassages), 3)),
+            Trigger: i => FirstUnionSectionThresholdCompletion(
+                i.Trips, AvailableSections(QinlingPassages), 3)),
         new("tunnelCollection", Touring, "subway_outlined", "云霞明灭",
             "行经至少 5 座承担客运的 20 公里以上的特长隧道", 15,
             MaxExperience: 40,
@@ -2375,12 +2374,13 @@ public static partial class AchievementEngine
             NarrativeNote: "火车火车行对佗位去♪爬去山顶拖甲在喘气♪",
             Progress: (trips, reviews, today, context) => P(SteepGradeSectionCount(trips), 1),
             MaxProgress: (trips, oneStoneConditions) => M(SteepGradeSectionCount(trips), SteepGradeSections.Count),
-            Requirements: trips => SectionRequirements(trips, AvailableSections(SteepGradeSections)),
+            Requirements: trips => SteepGradeRequirements(trips),
             Tier: new(
                 trips => Percent(SteepGradeSectionCount(trips), SteepGradeSections.Count),
                 p => 0.1 * p),
             ChangeNote: new($"{SteepGradeSections.Count} 个大坡度区间全部行经", $"阶梯式：起码 20 点，{SteepGradeSections.Count} 段全部行经 30 点"),
-            Trigger: i => FirstSectionThresholdCompletion(i.Trips, AvailableSections(SteepGradeSections), 1)),
+            Trigger: i => FirstIntersectingSectionThresholdCompletion(
+                i.Trips, AvailableSections(SteepGradeSections), 1)),
         new("twinChaoyang", Touring, "north_east_outlined", "双朝驰迹", "乘坐北京朝阳站至辽宁朝阳站的列车", 20,
             Note: "方向不限",
             NarrativeNote: "京辽相望，双朝留迹",
@@ -3676,6 +3676,15 @@ public static partial class AchievementEngine
             (trip, section) => RouteSegments(trip)
                 .Any(segment => IntersectsRouteSection(segment, section)));
 
+    /// <summary>「六龙回日」：与触发判定一致，走法与坡度区间有交集即算。</summary>
+    private static IReadOnlyList<AchievementRequirement> SteepGradeRequirements(
+        List<PublicTrip> trips) =>
+        IntervalSectionRequirements(
+            trips,
+            SteepGradeSections,
+            (trip, section) => RouteSegments(trip)
+                .Any(segment => IntersectsRouteSection(segment, section)));
+
     private static IReadOnlyList<AchievementRequirement> RouteCatalogRequirements(
         List<PublicTrip> trips)
     {
@@ -4186,23 +4195,59 @@ public static partial class AchievementEngine
             .Select((line, index) => (Line: line, Index: index))
             .ToDictionary(entry => entry.Line, entry => entry.Index);
 
-    /// <summary>区段下标 → 所属线路下标。一条线路的区段在 HistoricalLineSections 里连续排列。</summary>
-    private static readonly int[] HistoricalSectionLine = BuildHistoricalSectionLine();
-
-    private static int[] BuildHistoricalSectionLine()
-    {
-        var sectionLine = new int[HistoricalLineSections.Count];
-        foreach (var line in HistoricalLines)
-            foreach (var section in HistoricalLineSectionIndices[line])
-                sectionLine[section] = HistoricalLineOrder[line];
-        return sectionLine;
-    }
-
     // 每条线路的完成下标只取决于这份行程列表；进度、满分、分阶与明细各问一次，再乘上
     // 8 轮经验回馈，按列表实例缓存后整轮只扫一遍。
     private static readonly ConditionalWeakTable<List<PublicTrip>, int[]> HistoricalCompletionCache = new();
 
-    private static readonly ConditionalWeakTable<PublicTrip, bool[]> HistoricalCoverageCache = new();
+    /// <summary>一条百年线路区段的几何信息：站序区间与所属线路。区段按站序单位记账，
+    /// 多趟行程的片段拼起来覆盖 [Low, High] 才算整段走完。</summary>
+    private sealed record HistoricalSegmentGeometry(
+        IReadOnlyDictionary<string, int> Stations,
+        int Low,
+        int High,
+        int LineIndex)
+    {
+        public int Length => High - Low;
+    }
+
+    // 依赖 routes.db，必须延后到运行时再解析。
+    private static readonly Lazy<IReadOnlyList<HistoricalSegmentGeometry?>> HistoricalSegmentGeometries =
+        new(BuildHistoricalSegmentGeometries);
+
+    private static IReadOnlyList<HistoricalSegmentGeometry?> BuildHistoricalSegmentGeometries()
+    {
+        var geometries = new HistoricalSegmentGeometry?[HistoricalLineSections.Count];
+        foreach (var line in HistoricalLines)
+            foreach (var sectionIndex in HistoricalLineSectionIndices[line])
+            {
+                var section = HistoricalLineSections[sectionIndex];
+                var stations = FamilyChain(section.RouteName) ??
+                    RouteStations.Value.GetValueOrDefault(section.RouteName);
+                if (stations is null) continue;
+                if (!TryRouteStation(stations, section.FromStation, out var from) ||
+                    !TryRouteStation(stations, section.ToStation, out var to)) continue;
+                var low = Math.Min(from, to);
+                var high = Math.Max(from, to);
+                if (high <= low) continue;
+                geometries[sectionIndex] = new HistoricalSegmentGeometry(
+                    stations, low, high, HistoricalLineOrder[line]);
+            }
+        return geometries;
+    }
+
+    private static readonly ConcurrentDictionary<string, int[]> HistoricalSegmentMatchesCache =
+        new(StringComparer.Ordinal);
+
+    /// <summary>行程里的线路名能对上哪些历史区段。名字种类很少，按名缓存。</summary>
+    private static int[] HistoricalSegmentMatches(string routeName) =>
+        HistoricalSegmentMatchesCache.GetOrAdd(routeName, name =>
+        {
+            var matches = new List<int>();
+            for (var index = 0; index < HistoricalLineSections.Count; index++)
+                if (RouteNameMatches(name, HistoricalLineSections[index].RouteName))
+                    matches.Add(index);
+            return matches.ToArray();
+        });
 
     private static IReadOnlyDictionary<HistoricalLine, int[]> BuildHistoricalLineSectionIndices()
     {
@@ -4217,38 +4262,56 @@ public static partial class AchievementEngine
         return indices;
     }
 
-    private static bool[] HistoricalCoverage(PublicTrip trip) =>
-        HistoricalCoverageCache.GetValue(trip, source =>
-        {
-            var spans = RouteSpans(source);
-            var coverage = new bool[HistoricalLineSections.Count];
-            for (var index = 0; index < coverage.Length; index++)
-                coverage[index] = spans.Any(span =>
-                    CoversRouteSection(span, HistoricalLineSections[index]));
-            return coverage;
-        });
-
-    /// <summary>每条线路在前若干趟行程里全部行经的最早行程下标；永远行经不了为 -1。
-    /// 一趟行程可以同时补上多条线路的区段，因此按行程推进前缀、逐段标记即可。</summary>
+    /// <summary>每条线路在前若干趟行程里被拼合覆盖完整的最早行程下标；永远覆盖不了为 -1。
+    /// 区段按站序单位记账：片断可以来自多趟行程，合起来覆盖整段才算走完。</summary>
     private static int[] HistoricalLineCompletionIndices(List<PublicTrip> trips) =>
         HistoricalCompletionCache.GetValue(trips, source =>
         {
+            var geometries = HistoricalSegmentGeometries.Value;
+            var covered = new bool[geometries.Count][];
+            var coveredCounts = new int[geometries.Count];
+            for (var index = 0; index < geometries.Count; index++)
+                if (geometries[index] is { } geometry)
+                    covered[index] = new bool[geometry.Length];
+
             var completions = new int[HistoricalLines.Count];
             Array.Fill(completions, -1);
             var pending = HistoricalLines.Select(line => line.Segments.Count).ToArray();
-            var remaining = pending.Sum();
-            var done = new bool[HistoricalLineSections.Count];
-            for (var index = 0; index < source.Count && remaining > 0; index++)
+            var remainingLines = pending.Length;
+            for (var tripIndex = 0; tripIndex < source.Count && remainingLines > 0; tripIndex++)
             {
-                var coverage = HistoricalCoverage(source[index]);
-                for (var section = 0; section < coverage.Length; section++)
+                foreach (var span in RouteSpans(source[tripIndex]))
                 {
-                    if (done[section] || !coverage[section]) continue;
-                    done[section] = true;
-                    remaining--;
-                    var line = HistoricalSectionLine[section];
-                    if (--pending[line] > 0) continue;
-                    completions[line] = index;
+                    foreach (var sectionIndex in HistoricalSegmentMatches(span.RouteName))
+                    {
+                        if (geometries[sectionIndex] is not { } geometry) continue;
+                        var count = coveredCounts[sectionIndex];
+                        if (count >= geometry.Length) continue;
+                        if (!TryRouteStation(geometry.Stations, span.FromStation, out var from) ||
+                            !TryRouteStation(geometry.Stations, span.ToStation, out var to)) continue;
+                        var low = Math.Max(Math.Min(from, to), geometry.Low);
+                        var high = Math.Min(Math.Max(from, to), geometry.High);
+                        if (low >= high) continue;
+
+                        var units = covered[sectionIndex]!;
+                        var newlyCovered = 0;
+                        for (var unit = low - geometry.Low; unit < high - geometry.Low; unit++)
+                        {
+                            if (units[unit]) continue;
+                            units[unit] = true;
+                            newlyCovered++;
+                        }
+                        if (newlyCovered == 0) continue;
+                        count += newlyCovered;
+                        coveredCounts[sectionIndex] = count;
+                        if (count < geometry.Length) continue;
+
+                        var line = geometry.LineIndex;
+                        if (--pending[line] > 0) continue;
+                        completions[line] = tripIndex;
+                        remainingLines--;
+                    }
+                    if (remainingLines == 0) break;
                 }
             }
             return completions;
@@ -4903,44 +4966,30 @@ public static partial class AchievementEngine
         return proxy > 0 && proxy < normalized.Length - 1 ? normalized[(proxy + 1)..] : normalized;
     }
 
-    /// <summary>「夜半钟声」：单程上车与下车都在 00:00 至 05:00（含 05:00）。</summary>
-    private static bool UnlocksMidnightBoarding(PublicTrip trip)
-    {
-        if (trip.ArrivalTime is not DateTime arrival) return false;
-        static bool InWindow(DateTime value) => value.TimeOfDay <= TimeSpan.FromHours(5);
-        return InWindow(Departure(trip)) && InWindow(arrival);
-    }
+    /// <summary>「夜半钟声」：00:00 至 05:00（含 05:00）上车或下车即可。</summary>
+    private static bool UnlocksMidnightBoarding(PublicTrip trip) =>
+        InMidnightWindow(Departure(trip)) ||
+        (trip.ArrivalTime is DateTime arrival && InMidnightWindow(arrival));
 
-    /// <summary>「夜半钟声」的附加经验：乘降同日 10 点，跨日 15 点。</summary>
+    private static bool InMidnightWindow(DateTime value) =>
+        value.TimeOfDay <= TimeSpan.FromHours(5);
+
+    /// <summary>乘降都在 00:00 至 05:00 的单程，用于附加经验。</summary>
+    private static bool MidnightWindowBoth(PublicTrip trip) =>
+        trip.ArrivalTime is DateTime arrival &&
+        InMidnightWindow(Departure(trip)) && InMidnightWindow(arrival);
+
+    /// <summary>「夜半钟声」的附加经验：乘降都在 00:00 至 05:00 时，同日 10 点，跨日 15 点。</summary>
     private static int MidnightBoardingBonus(List<PublicTrip> trips)
     {
         var best = 0;
         foreach (var trip in trips)
         {
-            if (!UnlocksMidnightBoarding(trip)) continue;
+            if (!MidnightWindowBoth(trip)) continue;
             var sameDay = Departure(trip).Date == trip.ArrivalTime!.Value.Date;
             best = Math.Max(best, sameDay ? 10 : 15);
         }
         return best;
-    }
-
-    private static PublicTrip? FirstMidnightBoarding(List<PublicTrip> trips)
-    {
-        PublicTrip? result = null;
-        DateTime? eventTime = null;
-        foreach (var trip in trips)
-        {
-            foreach (var value in new DateTime?[] { Departure(trip), trip.ArrivalTime })
-            {
-                if (value is null || !(value.Value.Hour < 5 || value.Value is { Hour: 5, Minute: 0 })) continue;
-                if (eventTime is null || value < eventTime)
-                {
-                    eventTime = value;
-                    result = trip;
-                }
-            }
-        }
-        return result;
     }
 
     private static bool UnlocksWallFacingSeat(PublicTrip trip)
@@ -5786,6 +5835,10 @@ public static partial class AchievementEngine
             aliases.Any(alias => KnownStations.Value.Contains(alias));
     }
 
+    /// <summary>「雪拥蓝关」：2008 年雪灾期间经过京广线武昌—广州间的任意区间。</summary>
+    private static readonly RailwaySection SnowBlockingBlueGateSection =
+        new("京广线武昌—广州", "京广线", "武昌", "广州");
+
     private static bool UnlocksSnowBlockingBlueGate(PublicTrip trip)
     {
         var departure = Departure(trip);
@@ -5794,7 +5847,7 @@ public static partial class AchievementEngine
         var end = new DateTime(2008, 2, 10);
         if (arrival < start || departure >= end) return false;
         return RouteSpans(trip).Any(segment =>
-            CoversRouteSection(segment, "京广线", "武昌", "广州"));
+            IntersectsRouteSection(segment, SnowBlockingBlueGateSection));
     }
 
     /// <summary>一组区段的覆盖结果：按区段名去重后的第一趟行程，以及「第 N 个区段首次
@@ -5851,6 +5904,151 @@ public static partial class AchievementEngine
             firstByName[name] = trips[firstIndex[section]];
         }
         return new SectionCoverage(firstByName, indexByName.Values.OrderBy(index => index).ToArray());
+    }
+
+    /// <summary>多趟行程拼合覆盖一组区段：每个区段按站序单位累计，短行程可以拼成完整区间。</summary>
+    private sealed record SectionGeometry(
+        IReadOnlyDictionary<string, int> Stations,
+        int Low,
+        int High)
+    {
+        public int Length => High - Low;
+    }
+
+    // 与 SectionCoverageCache 一样，结果只取决于行程列表与区段列表，按实例缓存。
+    private static readonly ConditionalWeakTable<IReadOnlyList<PublicTrip>,
+        ConcurrentDictionary<IReadOnlyList<RailwaySection>, SectionCoverage>> UnionSectionCoverageCache = new();
+
+    private static SectionCoverage UnionSectionCoverageOf(
+        IEnumerable<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections)
+    {
+        if (trips is not List<PublicTrip> list)
+            return ComputeUnionSectionCoverage(
+                trips as IReadOnlyList<PublicTrip> ?? trips.ToList(), availableSections);
+        var cache = UnionSectionCoverageCache.GetValue(list, _ =>
+            new ConcurrentDictionary<IReadOnlyList<RailwaySection>, SectionCoverage>(
+                ReferenceEqualityComparer.Instance));
+        return cache.GetOrAdd(
+            availableSections, sections => ComputeUnionSectionCoverage(list, sections));
+    }
+
+    private static SectionCoverage ComputeUnionSectionCoverage(
+        IReadOnlyList<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections)
+    {
+        var geometries = new SectionGeometry?[availableSections.Count];
+        for (var index = 0; index < availableSections.Count; index++)
+        {
+            var section = availableSections[index];
+            var stations = FamilyChain(section.RouteName) ??
+                RouteStations.Value.GetValueOrDefault(section.RouteName);
+            if (stations is null) continue;
+            if (!TryRouteStation(stations, section.FromStation, out var from) ||
+                !TryRouteStation(stations, section.ToStation, out var to)) continue;
+            var low = Math.Min(from, to);
+            var high = Math.Max(from, to);
+            if (high <= low) continue;
+            geometries[index] = new SectionGeometry(stations, low, high);
+        }
+
+        var covered = new bool[availableSections.Count][];
+        var coveredCounts = new int[availableSections.Count];
+        for (var index = 0; index < geometries.Length; index++)
+            if (geometries[index] is { } geometry)
+                covered[index] = new bool[geometry.Length];
+
+        var totalNames = DistinctSectionNameCount(availableSections);
+        var completed = new Dictionary<string, int>(StringComparer.Ordinal);
+        var selectionIndices = new List<int>();
+        var matchesByRoute = new Dictionary<string, int[]>(StringComparer.Ordinal);
+
+        int[] SectionMatches(string routeName)
+        {
+            if (matchesByRoute.TryGetValue(routeName, out var known)) return known;
+            var matches = new List<int>();
+            for (var index = 0; index < availableSections.Count; index++)
+                if (RouteNameMatches(routeName, availableSections[index].RouteName))
+                    matches.Add(index);
+            matchesByRoute[routeName] = matches.ToArray();
+            return matchesByRoute[routeName];
+        }
+
+        for (var tripIndex = 0; tripIndex < trips.Count && completed.Count < totalNames; tripIndex++)
+        {
+            foreach (var span in RouteSpans(trips[tripIndex]))
+            {
+                foreach (var sectionIndex in SectionMatches(span.RouteName))
+                {
+                    var name = availableSections[sectionIndex].Name;
+                    if (completed.ContainsKey(name)) continue;
+                    if (geometries[sectionIndex] is not { } geometry) continue;
+                    var count = coveredCounts[sectionIndex];
+                    if (count >= geometry.Length) continue;
+                    if (!TryRouteStation(geometry.Stations, span.FromStation, out var from) ||
+                        !TryRouteStation(geometry.Stations, span.ToStation, out var to)) continue;
+                    var low = Math.Max(Math.Min(from, to), geometry.Low);
+                    var high = Math.Min(Math.Max(from, to), geometry.High);
+                    if (low >= high) continue;
+
+                    var units = covered[sectionIndex]!;
+                    var newlyCovered = 0;
+                    for (var unit = low - geometry.Low; unit < high - geometry.Low; unit++)
+                    {
+                        if (units[unit]) continue;
+                        units[unit] = true;
+                        newlyCovered++;
+                    }
+                    if (newlyCovered == 0) continue;
+                    count += newlyCovered;
+                    coveredCounts[sectionIndex] = count;
+                    if (count < geometry.Length) continue;
+
+                    completed[name] = tripIndex;
+                    selectionIndices.Add(tripIndex);
+                }
+                if (completed.Count >= totalNames) break;
+            }
+        }
+
+        return new SectionCoverage(
+            completed.ToDictionary(
+                pair => pair.Key,
+                pair => trips[pair.Value],
+                StringComparer.Ordinal),
+            selectionIndices);
+    }
+
+    private static int UnionSectionCount(
+        IEnumerable<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections) =>
+        UnionSectionCoverageOf(trips, availableSections).FirstTripByName.Count;
+
+    /// <summary>至少由多趟行程拼合完整行经 <paramref name="required"/> 个不同区段时返回该次行程。</summary>
+    private static PublicTrip? FirstUnionSectionThresholdCompletion(
+        List<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections,
+        int required)
+    {
+        if (required <= 0) return trips.Count > 0 ? trips[0] : null;
+        var coverage = UnionSectionCoverageOf(trips, availableSections);
+        return coverage.SelectionIndices.Count >= required
+            ? trips[coverage.SelectionIndices[required - 1]]
+            : null;
+    }
+
+    private static IReadOnlyList<AchievementRequirement> UnionSectionRequirements(
+        List<PublicTrip> trips,
+        IReadOnlyList<RailwaySection> availableSections)
+    {
+        var coverage = UnionSectionCoverageOf(trips, availableSections);
+        return availableSections
+            .GroupBy(section => section.Name, StringComparer.Ordinal)
+            .Select(group => new AchievementRequirement(
+                group.Key,
+                SectionLabel(group.ToList()),
+                coverage.FirstTripByName.GetValueOrDefault(group.Key)))
+            .ToList();
     }
 
     private static int SectionCoverageCount(
