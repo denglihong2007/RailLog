@@ -220,6 +220,8 @@ private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
 
 不要一屏一次请求：贵、慢、语气还会飘。一次把整份报告的文字生成出来，结构化输出锁住形状。
 
+输入包除 `facts` 外，还包含一张**紧凑行程表** `trips`（`日期|车次|出发站|到达站|里程|席别|发车时刻`，换行分隔的纯文本，128 趟约 2k token）。没有这张表，模型只能从预设好的异常里挑，发现不了规则没算到的模式。`minimal` 档不发送。提示词见 [annual-report-prompt.md](annual-report-prompt.md)。
+
 ```jsonc
 {
   "title": "七点整的一年",
