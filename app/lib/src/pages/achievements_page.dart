@@ -617,32 +617,28 @@ class _AchievementCategoryViewState extends State<_AchievementCategoryView>
                       constraints: const BoxConstraints(
                         maxWidth: AppLayout.dashboardMaxWidth,
                       ),
-                      child: SizedBox(
-                        height: 40,
-                        child: ListView.separated(
-                          key: PageStorageKey(
-                            'achievement-tags-${category.apiKey}',
-                          ),
-                          scrollDirection: Axis.horizontal,
-                          itemCount: tags.length + 1,
-                          separatorBuilder: (context, index) =>
-                              const SizedBox(width: 8),
-                          itemBuilder: (context, index) {
-                            final tag = index == 0 ? null : tags[index - 1];
-                            final selected = selectedTag == tag;
-                            final count = tag == null
-                                ? categoryTotal
-                                : tagCounts[tag] ?? 0;
-                            return ChoiceChip(
-                              key: ValueKey(
-                                'achievement-tag-${tag ?? 'all'}',
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Wrap(
+                          key: const ValueKey('achievement-tag-filter'),
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final tag in <String?>[null, ...tags])
+                              ChoiceChip(
+                                key: ValueKey(
+                                  'achievement-tag-${tag ?? 'all'}',
+                                ),
+                                label: Text(
+                                  '${tag ?? '全部'} '
+                                  '${tag == null ? categoryTotal : tagCounts[tag] ?? 0}',
+                                ),
+                                selected: selectedTag == tag,
+                                onSelected: (_) => onTagSelected(
+                                  selectedTag == tag ? null : tag,
+                                ),
                               ),
-                              label: Text('${tag ?? '全部'} $count'),
-                              selected: selected,
-                              onSelected: (_) =>
-                                  onTagSelected(selected ? null : tag),
-                            );
-                          },
+                          ],
                         ),
                       ),
                     ),

@@ -166,6 +166,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('窄屏下详细标签胶囊自动换行', (tester) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    const tags = [
+      '行程记录',
+      '乘车里程',
+      '乘车时长',
+      '购票出票',
+      '评论回复',
+      '成就收集',
+      '旅行速度',
+      '中转换乘',
+    ];
+    final achievements = [
+      for (var index = 0; index < tags.length; index++)
+        _achievement(
+          'tag-$index',
+          AchievementCategory.milestones,
+          categoryTag: tags[index],
+        ),
+    ];
+
+    await tester.pumpWidget(_app(achievements));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('achievement-tag-filter')), findsOneWidget);
+    final first = tester.getTopLeft(
+      find.byKey(const ValueKey('achievement-tag-行程记录')),
+    );
+    final last = tester.getTopLeft(
+      find.byKey(const ValueKey('achievement-tag-中转换乘')),
+    );
+    expect(last.dy, greaterThan(first.dy));
+  });
+
   testWidgets('右上角的添加入口打开成就创意表单', (tester) async {
     await tester.pumpWidget(_app(_achievements()));
     await tester.pump(const Duration(milliseconds: 400));
