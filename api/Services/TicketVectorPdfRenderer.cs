@@ -15,8 +15,14 @@ internal sealed class TicketVectorPdfRenderer : ITicketDrawingBackend, IDisposab
     private readonly SKTypeface _hei;
     private readonly SKTypeface _arial;
     private readonly SKTypeface _times;
+    private SKTypeface? _shanggu;
+    private SKTypeface? _gothic;
+    private SKTypeface? _kingHwa;
     private SKCanvas? _canvas;
     private SKBitmap? _code;
+    private float _textScale = TicketLayout.TextScale;
+    private int _canvasWidth = TicketLayout.CanvasWidth;
+    private int _canvasHeight = TicketLayout.CanvasHeight;
 
     public TicketVectorPdfRenderer(TicketAssetStore assets)
     {
@@ -33,33 +39,53 @@ internal sealed class TicketVectorPdfRenderer : ITicketDrawingBackend, IDisposab
 
     public byte[] Render(TicketRenderData ticket, byte[] qrBytes)
     {
-        using var qr = SKBitmap.Decode(qrBytes)
-            ?? throw new TicketAssetException("条码图片格式无效");
+        using var qr = qrBytes.Length == 0 ? null : SKBitmap.Decode(qrBytes);
+        if (ticket.Style != TicketStyle.Cardboard && qr is null)
+            throw new TicketAssetException("条码图片格式无效");
         using var stream = new MemoryStream();
         using (var document = SKDocument.CreatePdf(stream))
         {
-            _canvas = document.BeginPage(TicketLayout.CanvasWidth, TicketLayout.CanvasHeight);
+            (_canvasWidth, _canvasHeight) = TicketLayout.CanvasSize(ticket.Style);
+            _textScale = TicketLayout.TextScaleFor(ticket.Style);
+            var cardboard = ticket.Style == TicketStyle.Cardboard;
+            // 硬纸板按 57mm × 25mm 的真实页面出 PDF；画布坐标仍是 1710 × 750。
+            var pageWidth = cardboard ? 57f * 72f / 25.4f : _canvasWidth;
+            var pageHeight = cardboard ? 25f * 72f / 25.4f : _canvasHeight;
+            _canvas = document.BeginPage(pageWidth, pageHeight);
             _code = qr;
             try
             {
-                if (ticket.Style is TicketStyle.Blue or TicketStyle.Blue10)
+                if (cardboard)
                 {
-                    using var background = SKBitmap.Decode(_assets.BackgroundPath(TicketStyle.Blue))
-                        ?? throw new TicketAssetException("无法读取蓝票底纹");
+                    Canvas.Scale(pageWidth / _canvasWidth, pageHeight / _canvasHeight);
+                    using var background = SKBitmap.Decode(_assets.CardboardBackgroundPath(
+                            ticket.Cardboard?.Tint ?? CardboardTint.Yellow))
+                        ?? throw new TicketAssetException("无法读取硬纸板底纹");
                     Canvas.DrawBitmap(background, new SKRect(
-                        0, 0, TicketLayout.CanvasWidth, TicketLayout.CanvasHeight),
-                        SKSamplingOptions.Default, null);
-                }
-                if (ticket.Style is (TicketStyle.Red or TicketStyle.Red06))
-                {
-                    Canvas.Save();
-                    Canvas.Translate(0, RedTicketVerticalOffset);
-                    try { TicketLayout.Draw(this, ticket, "pdf"); }
-                    finally { Canvas.Restore(); }
+                        0, 0, _canvasWidth, _canvasHeight), SKSamplingOptions.Default, null);
+                    TicketLayout.Draw(this, ticket, "pdf");
                 }
                 else
                 {
-                    TicketLayout.Draw(this, ticket, "pdf");
+                    if (ticket.Style is TicketStyle.Blue or TicketStyle.Blue10)
+                    {
+                        using var background = SKBitmap.Decode(_assets.BackgroundPath(TicketStyle.Blue))
+                            ?? throw new TicketAssetException("无法读取蓝票底纹");
+                        Canvas.DrawBitmap(background, new SKRect(
+                            0, 0, TicketLayout.CanvasWidth, TicketLayout.CanvasHeight),
+                            SKSamplingOptions.Default, null);
+                    }
+                    if (ticket.Style is (TicketStyle.Red or TicketStyle.Red06))
+                    {
+                        Canvas.Save();
+                        Canvas.Translate(0, RedTicketVerticalOffset);
+                        try { TicketLayout.Draw(this, ticket, "pdf"); }
+                        finally { Canvas.Restore(); }
+                    }
+                    else
+                    {
+                        TicketLayout.Draw(this, ticket, "pdf");
+                    }
                 }
             }
             finally
@@ -169,6 +195,9 @@ internal sealed class TicketVectorPdfRenderer : ITicketDrawingBackend, IDisposab
             TicketFontFamily.NewWei => NewWeiTypeface,
             TicketFontFamily.YouYuan => YouYuanTypeface,
             TicketFontFamily.LiSu => LiSuTypeface,
+            TicketFontFamily.Shanggu => ShangguTypeface,
+            TicketFontFamily.Gothic => GothicTypeface,
+            TicketFontFamily.KingHwa => KingHwaTypeface,
             _ => _song
         };
         using var probe = new SKFont(selected);
@@ -177,12 +206,25 @@ internal sealed class TicketVectorPdfRenderer : ITicketDrawingBackend, IDisposab
 
     private static bool IsDark(SKColor pixel) =>
         pixel.Alpha > 64 && pixel.Red + pixel.Green + pixel.Blue < 384;
-    private static float Scaled(float size) => size * TicketLayout.TextScale;
+    private float Scaled(float size) => size * _textScale;
     private static SKColor ToColor(TicketColor color) => new(color.R, color.G, color.B, color.A);
     private static SKPaint Fill(TicketColor color) =>
         new() { Color = ToColor(color), IsAntialias = true, Style = SKPaintStyle.Fill };
     private static SKPaint Stroke(TicketColor color, float width) =>
         new() { Color = ToColor(color), IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = width };
+
+    // 三款硬纸板字体体积都不小，其他样式不加载。
+    private SKTypeface ShangguTypeface => _shanggu ??=
+        SKTypeface.FromFile(_assets.FontPath("ShangguSansHWSC-Bold.otf"))
+        ?? throw new TicketAssetException("无法读取尚古黑体");
+
+    private SKTypeface GothicTypeface => _gothic ??=
+        SKTypeface.FromFile(_assets.FontPath("GothicMB101Pr6DeBold.otf"))
+        ?? throw new TicketAssetException("无法读取ゴシックMB101");
+
+    private SKTypeface KingHwaTypeface => _kingHwa ??=
+        SKTypeface.FromFile(_assets.FontPath("KingHwaOldSong.ttf"))
+        ?? throw new TicketAssetException("无法读取京华老宋体");
 
     private SKTypeface NewWeiTypeface => _newWei ??= SKTypeface.FromFile(_assets.FontPath("STXINWEI.TTF"))
         ?? throw new TicketAssetException("无法读取华文新魏");
@@ -226,5 +268,8 @@ internal sealed class TicketVectorPdfRenderer : ITicketDrawingBackend, IDisposab
         _hei.Dispose();
         _arial.Dispose();
         _times.Dispose();
+        _shanggu?.Dispose();
+        _gothic?.Dispose();
+        _kingHwa?.Dispose();
     }
 }

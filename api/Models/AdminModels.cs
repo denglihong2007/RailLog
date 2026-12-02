@@ -235,6 +235,7 @@ public sealed record AdminRecentUser(
 public sealed record AdminAchievement(
     string Id,
     string Category,
+    string CategoryTag,
     string Icon,
     string Title,
     string Description,

@@ -40,10 +40,17 @@ const categoryLabels: Record<string, string> = {
 
 const categoryOrder = ['milestones', 'extremeChallenges', 'railwayCatalog', 'touring', 'funJourneys']
 
+const tagOrder = [
+  '行程记录', '乘车里程', '乘车时长', '购票出票', '评论回复', '成就收集',
+  '旅行速度', '中转换乘', '耐力挑战', '车次席位', '动车型号', '机辆型号',
+  '车站乘降', '区间经由', '乘车日期', '偶然事件', '隐藏成就',
+]
+
 const data = ref<AdminAchievementOverview | null>(null)
 const loading = ref(true)
 const error = ref('')
 const category = ref('')
+const tag = ref('')
 const query = ref('')
 // 成就列表一次性取全量，排序在本地完成；默认沿用接口返回的分类顺序。
 const sort = ref<SortState | null>(null)
@@ -60,11 +67,37 @@ const categories = computed(() => {
   return ['', ...categoryOrder.filter((item) => seen.has(item))]
 })
 
+const tags = computed(() => {
+  const seen = new Set<string>()
+  for (const item of data.value?.achievements ?? []) {
+    if (category.value && item.category !== category.value) continue
+    if (item.categoryTag) seen.add(item.categoryTag)
+  }
+  const known = tagOrder.filter((item) => seen.has(item))
+  const rest = [...seen].filter((item) => !tagOrder.includes(item)).sort()
+  return ['', ...known, ...rest]
+})
+
+function tagCount(value: string): number {
+  return (data.value?.achievements ?? []).filter(
+    (item) =>
+      (!category.value || item.category === category.value) &&
+      (!value || item.categoryTag === value),
+  ).length
+}
+
+function selectCategory(value: string): void {
+  category.value = value
+  // 新分类里没有当前标签时才回到「全部」，有的标签继续沿用。
+  if (tag.value && !tags.value.includes(tag.value)) tag.value = ''
+}
+
 const filtered = computed(() => {
   const items = data.value?.achievements ?? []
   const keyword = query.value.trim().toLowerCase()
   return items.filter((item) => {
     if (category.value && item.category !== category.value) return false
+    if (tag.value && item.categoryTag !== tag.value) return false
     if (!keyword) return true
     return (
       item.title.toLowerCase().includes(keyword) ||
@@ -235,7 +268,7 @@ onMounted(load)
             :key="item || 'all'"
             type="button"
             :class="['tab', { active: category === item }]"
-            @click="category = item"
+            @click="selectCategory(item)"
           >
             {{ item ? categoryLabel(item) : '全部' }}
           </button>
@@ -254,12 +287,20 @@ onMounted(load)
               autocomplete="off"
             />
           </span>
+          <select v-model="tag" class="select" aria-label="按详细分类筛选">
+            <option value="">全部标签 {{ tagCount('') }}</option>
+            <option v-for="item in tags.slice(1)" :key="item" :value="item">
+              {{ item }} {{ tagCount(item) }}
+            </option>
+          </select>
         </form>
+
+        <p class="filter-note">当前显示 {{ formatNumber(sorted.length) }} 项</p>
 
         <div v-if="sorted.length === 0" class="empty-state">
           <span class="empty-icon"><Trophy :size="30" /></span>
           <h3>没有匹配的成就</h3>
-          <p>换一个分类或关键词试试。</p>
+          <p>换一个分类、标签或关键词试试。</p>
         </div>
 
         <div v-else class="table-wrap">
@@ -267,7 +308,7 @@ onMounted(load)
             <thead>
               <tr>
                 <SortHeader label="成就" sort-key="title" :active="sortKey === 'title'" :direction="sortDirection" @sort="changeSort" />
-                <SortHeader label="类别" sort-key="category" :active="sortKey === 'category'" :direction="sortDirection" @sort="changeSort" />
+                <SortHeader label="类别 / 标签" sort-key="category" :active="sortKey === 'category'" :direction="sortDirection" @sort="changeSort" />
                 <SortHeader label="达成人数" sort-key="unlocked" align="right" :active="sortKey === 'unlocked'" :direction="sortDirection" @sort="changeSort" />
                 <SortHeader label="达成率" sort-key="percent" align="right" :active="sortKey === 'percent'" :direction="sortDirection" @sort="changeSort" />
                 <SortHeader class="col-time" label="最近触发" sort-key="latest" :active="sortKey === 'latest'" :direction="sortDirection" @sort="changeSort" />
@@ -291,7 +332,10 @@ onMounted(load)
                     </div>
                   </div>
                 </td>
-                <td><span class="pill subtle">{{ categoryLabel(item.category) }}</span></td>
+                <td>
+                  <span class="pill subtle">{{ categoryLabel(item.category) }}</span>
+                  <span class="pill neutral">{{ item.categoryTag }}</span>
+                </td>
                 <td class="col-number">{{ formatNumber(item.unlockedUserCount) }}</td>
                 <td class="col-number">{{ formatNumber(item.unlockedPercent, 1) }}%</td>
                 <td class="col-time muted-text">

@@ -70,6 +70,7 @@ curl "https://api.raillog.top/api/users/USER_ID"
 | `achievements` | `array<object>` | 公开成就定义及该用户状态数组。隐藏成就仅在未解锁时返回，且信息以“？？？”隐藏。 |
 | `achievements[].id` | string | 成就稳定标识，例如 `"midnightBoarding"`。 |
 | `achievements[].category` | string | 成就分类：`milestones`、`extremeChallenges`、`railwayCatalog`、`touring` 或 `funJourneys`。 |
+| `achievements[].categoryTag` | string | 详细分类标签（如「行程记录」「车次席位」），用于按取得条件类型筛选；隐藏成就统一为「隐藏成就」。 |
 | `achievements[].icon` | string | Material Icons 图标 key，例如 `"nightlight_outlined"`。 |
 | `achievements[].title` | string | 成就的中文标题。 |
 | `achievements[].description` | string | 成就解锁条件的文字说明。 |
@@ -86,6 +87,9 @@ curl "https://api.raillog.top/api/users/USER_ID"
 | `achievements[].requirements[].label` | string | 要求项的中文展示名称。 |
 | `achievements[].requirements[].completed` | boolean | 该要求项是否已经完成。 |
 | `achievements[].requirements[].trip` | `object \| null` | 首次完成该要求项的行程摘要；尚未完成时为 `null`。 |
+| `achievements[].highlights` | `array<object> \| null` | 「符合要求的行程」清单，说明当前进度由哪些行程构成；无此类明细或隐藏成就时为 `null`。 |
+| `achievements[].highlights[].label` | string | 这条行程在清单中的说明，例如「第 3 站 · 西安北」「路线 2 · 京沪线」「G1 · 第 5 次」「第 2 程」。 |
+| `achievements[].highlights[].trip` | `object` | 对应行程的摘要，字段与 `requirements[].trip` 相同。 |
 
 ## 用户等级门槛
 

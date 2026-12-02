@@ -27,7 +27,7 @@ public static class TrainModelParser
     private static readonly string[] SortedPrefixes =
     [
         "SYZ", "SYW", "SRZ", "SRW", "GRW", "RZT", "RZ1", "RZ2",
-        "YZ", "YW", "RZ", "RW", "KD", "WX"
+        "YZ", "YW", "RZ", "RW", "KD", "WX", "CA"
     ];
 
     // "RZ2" is also the beginning of the standard 25-type coach models (RZ25G,

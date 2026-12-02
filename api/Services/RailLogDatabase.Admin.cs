@@ -1500,6 +1500,7 @@ public sealed partial class RailLogDatabase
                 return new AdminAchievement(
                     definition.Id,
                     definition.Category,
+                    definition.CategoryTag,
                     definition.Icon,
                     definition.Title,
                     definition.Description,

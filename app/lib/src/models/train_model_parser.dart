@@ -48,6 +48,7 @@ class TrainModelParser {
     'RW',
     'KD',
     'WX',
+    'CA',
   ];
 
   // 'RZ2' is also the beginning of the standard 25-type coach models (RZ25G,

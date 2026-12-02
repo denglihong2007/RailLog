@@ -32,12 +32,51 @@ class AchievementRequirementsPage extends StatelessWidget {
         (requirement) => !requirement.completed,
       ),
     ];
+    final highlights = achievement.highlights;
+    final detailLabel = achievement.hasRequirements
+        ? '达成要求'
+        : achievement.hasHighlights
+        ? '行程详情'
+        : '成就进度';
+    final items = <Widget>[
+      Padding(
+        padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+        child: _RequirementsHeader(achievement: achievement),
+      ),
+      for (final requirement in requirements)
+        Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+          child: AchievementRequirementRow(
+            requirement: requirement,
+            ownerUserId: ownerUserId,
+          ),
+        ),
+      if (highlights.isNotEmpty) ...[
+        const _DetailSectionTitle(
+          title: '符合要求的行程',
+          subtitle: '这些行程构成了当前进度',
+        ),
+        for (final highlight in highlights)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+            child: AchievementRequirementRow(
+              requirement: DashboardAchievementRequirement(
+                key: '${highlight.trip.ticketId}-${highlight.label}',
+                label: highlight.label,
+                completed: true,
+                trip: highlight.trip,
+              ),
+              ownerUserId: ownerUserId,
+            ),
+          ),
+      ],
+    ];
     final ownerName = this.ownerName;
     return Scaffold(
       appBar: AppBar(
         title: Text(
           ownerName == null
-              ? '${achievement.title} · 达成要求'
+              ? '${achievement.title} · $detailLabel'
               : '$ownerName 的成就进度',
         ),
         actions: [
@@ -62,24 +101,46 @@ class AchievementRequirementsPage extends StatelessWidget {
           ),
           child: ListView.builder(
             padding: AppSpacing.page,
-            itemCount: requirements.length + 1,
-            itemBuilder: (context, index) {
-              if (index == 0) {
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: AppSpacing.lg),
-                  child: _RequirementsHeader(achievement: achievement),
-                );
-              }
-              return Padding(
-                padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                child: AchievementRequirementRow(
-                  requirement: requirements[index - 1],
-                  ownerUserId: ownerUserId,
-                ),
-              );
-            },
+            itemCount: items.length,
+            itemBuilder: (context, index) => items[index],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _DetailSectionTitle extends StatelessWidget {
+  const _DetailSectionTitle({required this.title, required this.subtitle});
+
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(
+        top: AppSpacing.md,
+        bottom: AppSpacing.sm,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            subtitle,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+          ),
+        ],
       ),
     );
   }
@@ -93,9 +154,21 @@ class _RequirementsHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final hasRequirementProgress = achievement.requirements.isNotEmpty;
     final completed = achievement.completedRequirementCount;
     final total = achievement.requirements.length;
-    final progress = total == 0 ? 0.0 : completed / total;
+    final progress = hasRequirementProgress
+        ? completed / total
+        : achievement.hasProgress
+        ? achievement.progressValue
+        : 0.0;
+    final progressLabel = hasRequirementProgress
+        ? '已完成 $completed / $total'
+        : achievement.hasProgress
+        ? '当前进度 ${_formatMetric(achievement.progressCurrent!)} / '
+              '${_formatMetric(achievement.progressTarget!)}'
+        : '';
+    final showProgress = hasRequirementProgress || achievement.hasProgress;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -141,35 +214,37 @@ class _RequirementsHeader extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: AppSpacing.lg),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '已完成 $completed / $total',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+        if (showProgress) ...[
+          const SizedBox(height: AppSpacing.lg),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  progressLabel,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
               ),
-            ),
-            Text(
-              '${(progress * 100).round()}%',
-              style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                color: colors.primary,
-                fontWeight: FontWeight.w700,
+              Text(
+                '${(progress * 100).round()}%',
+                style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                  color: colors.primary,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        LinearProgressIndicator(
-          value: progress,
-          minHeight: 8,
-          borderRadius: BorderRadius.circular(AppRadius.small),
-          color: colors.primary,
-          backgroundColor: colors.primary.withValues(alpha: 0.14),
-          semanticsLabel: '${achievement.title}达成要求进度',
-        ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          LinearProgressIndicator(
+            value: progress,
+            minHeight: 8,
+            borderRadius: BorderRadius.circular(AppRadius.small),
+            color: colors.primary,
+            backgroundColor: colors.primary.withValues(alpha: 0.14),
+            semanticsLabel: '${achievement.title}进度',
+          ),
+        ],
       ],
     );
   }
@@ -263,6 +338,9 @@ class AchievementRequirementRow extends StatelessWidget {
     );
   }
 }
+
+String _formatMetric(double value) =>
+    value == value.roundToDouble() ? value.toInt().toString() : value.toStringAsFixed(1);
 
 String _date(DateTime value) =>
     '${value.year.toString().padLeft(4, '0')}-'

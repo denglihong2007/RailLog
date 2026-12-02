@@ -2734,8 +2734,8 @@ public sealed partial class RailLogDatabase
                 publicTrip, user, FromDb(reader.GetString(3)), ParseRouteNames(reader.GetString(11))));
         }
 
-        var chinaNow = DateTime.Now.AddHours(8);
-        var today = chinaNow.Date;
+        // 服务器固定为北京时间，DateTime.Today 就是北京的日历日。
+        var today = DateTime.Today;
         var weekStart = today.AddDays(-((7 + (int)today.DayOfWeek - (int)DayOfWeek.Monday) % 7));
         var yearTrips = trips
             .Where(trip => ChinaTravelDay(trip).Year == today.Year)
@@ -3080,8 +3080,14 @@ public sealed partial class RailLogDatabase
             reader.GetInt32(offset + 15) == 1);
     }
 
+    // 行程时间按北京时间墙钟存储（不带偏移）；2026-07 之前的旧数据带 Z，
+    // FromDb 的 DateTime.Parse 已把它换算成服务器本地时间（北京），这里再
+    // 兜底一次，然后统一取日历日。
     private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
-        (trip.Trip.DepartureTime ?? trip.TravelDate).AddHours(8).Date;
+        ToBeijingWallClock(trip.Trip.DepartureTime ?? trip.TravelDate).Date;
+
+    private static DateTime ToBeijingWallClock(DateTime value) =>
+        value.Kind == DateTimeKind.Utc ? value.ToLocalTime() : value;
 
     private static double? ValidDurationSeconds(PublicTrip trip)
     {
@@ -3598,6 +3604,7 @@ public sealed partial class RailLogDatabase
                 return new AchievementResponse(
                     item.Definition.Id,
                     item.Definition.Category,
+                    item.Definition.CategoryTag,
                     hiddenLocked ? "help_outline" : item.Definition.Icon,
                     hiddenLocked ? "？？？" : item.Definition.Title,
                     hiddenLocked ? "隐藏成就，取得后显示" : item.Definition.Description,
@@ -3624,6 +3631,13 @@ public sealed partial class RailLogDatabase
                                 requirement.Trip is null
                                     ? null
                                     : ToSummary(requirement.Trip)))
+                            .ToList(),
+                    item.Definition.Highlights is null
+                        ? null
+                        : item.Definition.Highlights
+                            .Select(highlight => new AchievementTripHighlightResponse(
+                                highlight.Label,
+                                ToSummary(highlight.Trip)))
                             .ToList());
             })
             .ToList();

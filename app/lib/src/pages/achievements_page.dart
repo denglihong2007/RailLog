@@ -13,6 +13,27 @@ import 'package:raillog/src/widgets/engagement_prompt.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/user_level_badge.dart';
 
+/// 26w51 成就规格的详细分类标签顺序；接口新增的标签排在已知标签之后。
+const _achievementTagOrder = [
+  '行程记录',
+  '乘车里程',
+  '乘车时长',
+  '购票出票',
+  '评论回复',
+  '成就收集',
+  '旅行速度',
+  '中转换乘',
+  '耐力挑战',
+  '车次席位',
+  '动车型号',
+  '机辆型号',
+  '车站乘降',
+  '区间经由',
+  '乘车日期',
+  '偶然事件',
+  '隐藏成就',
+];
+
 class AchievementsPage extends StatefulWidget {
   const AchievementsPage({super.key, required this.achievements});
 
@@ -45,6 +66,9 @@ class _AchievementsPageState extends State<AchievementsPage>
 
   /// 网格在布局期算出的目标偏移，见 [_GridTargetOffset]。
   final _GridTargetOffset _gridTargetOffset = _GridTargetOffset();
+
+  /// 当前选中的详细标签；切换分类时尽量沿用，null 表示「全部」。
+  String? _selectedTag;
 
   /// 本次进入页面要**按页面出现顺序**逐个庆祝的成就。
   final List<DashboardAchievement> _targets = [];
@@ -320,9 +344,21 @@ class _AchievementsPageState extends State<AchievementsPage>
     required int unlocked,
     required int totalExperience,
   }) {
-    final achievements = widget.achievements
+    final all = widget.achievements
         .where((item) => item.category == category)
         .toList(growable: false);
+    final tags = _tagsFor(all);
+    // 切到没有这个标签的分类时退回「全部」；切回来仍能恢复原选择。
+    final selectedTag = tags.contains(_selectedTag) ? _selectedTag : null;
+    final achievements = selectedTag == null
+        ? all
+        : all
+              .where((item) => item.categoryTag == selectedTag)
+              .toList(growable: false);
+    final tagCounts = <String, int>{
+      for (final tag in tags)
+        tag: all.where((item) => item.categoryTag == tag).length,
+    };
     final target = _target;
     final targetIndex = target == null || target.category != category
         ? -1
@@ -330,6 +366,12 @@ class _AchievementsPageState extends State<AchievementsPage>
     return _AchievementCategoryView(
       category: category,
       achievements: achievements,
+      categoryUnlocked: all.where((item) => item.isUnlocked).length,
+      categoryTotal: all.length,
+      tags: tags,
+      tagCounts: tagCounts,
+      selectedTag: selectedTag,
+      onTagSelected: (tag) => setState(() => _selectedTag = tag),
       totalUnlocked: unlocked,
       totalAchievements: widget.achievements.length,
       totalExperience: totalExperience,
@@ -345,6 +387,20 @@ class _AchievementsPageState extends State<AchievementsPage>
               offsetSink: _gridTargetOffset,
             ),
     );
+  }
+
+  /// 该分类下出现过的详细标签，按规格顺序排列；未知标签追加在末尾。
+  List<String> _tagsFor(List<DashboardAchievement> achievements) {
+    final present = {
+      for (final item in achievements)
+        if (item.categoryTag.isNotEmpty) item.categoryTag,
+    };
+    final ordered = <String>[
+      for (final tag in _achievementTagOrder)
+        if (present.remove(tag)) tag,
+    ];
+    final remaining = present.toList()..sort();
+    return [...ordered, ...remaining];
   }
 
   void _openProposal() {
@@ -418,10 +474,16 @@ class _LocateRequest {
   final _GridTargetOffset offsetSink;
 }
 
-class _AchievementCategoryView extends StatelessWidget {
+class _AchievementCategoryView extends StatefulWidget {
   const _AchievementCategoryView({
     required this.category,
     required this.achievements,
+    required this.categoryUnlocked,
+    required this.categoryTotal,
+    required this.tags,
+    required this.tagCounts,
+    required this.selectedTag,
+    required this.onTagSelected,
     required this.totalUnlocked,
     required this.totalAchievements,
     required this.totalExperience,
@@ -431,7 +493,19 @@ class _AchievementCategoryView extends StatelessWidget {
   });
 
   final AchievementCategory category;
+
+  /// 已按详细标签筛选后的成就列表。
   final List<DashboardAchievement> achievements;
+  final int categoryUnlocked;
+  final int categoryTotal;
+
+  /// 本分类下可选的详细标签；不含「全部」。
+  final List<String> tags;
+
+  /// 每个标签在本分类里的成就总数。
+  final Map<String, int> tagCounts;
+  final String? selectedTag;
+  final ValueChanged<String?> onTagSelected;
   final int totalUnlocked;
   final int totalAchievements;
   final int totalExperience;
@@ -444,9 +518,56 @@ class _AchievementCategoryView extends StatelessWidget {
   final _LocateRequest? locate;
 
   @override
+  State<_AchievementCategoryView> createState() =>
+      _AchievementCategoryViewState();
+}
+
+class _AchievementCategoryViewState extends State<_AchievementCategoryView>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _gridAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _gridAnimation = AnimationController(
+      vsync: this,
+      duration: m3MotionDuration,
+      value: 1,
+    );
+  }
+
+  @override
+  void didUpdateWidget(_AchievementCategoryView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedTag != widget.selectedTag) {
+      _gridAnimation.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _gridAnimation.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final unlocked = achievements.where((item) => item.isUnlocked).length;
-    final total = achievements.length;
+    final category = widget.category;
+    final achievements = widget.achievements;
+    final categoryUnlocked = widget.categoryUnlocked;
+    final categoryTotal = widget.categoryTotal;
+    final tags = widget.tags;
+    final tagCounts = widget.tagCounts;
+    final selectedTag = widget.selectedTag;
+    final onTagSelected = widget.onTagSelected;
+    final totalUnlocked = widget.totalUnlocked;
+    final totalAchievements = widget.totalAchievements;
+    final totalExperience = widget.totalExperience;
+    final openAchievement = widget.openAchievement;
+    final openRequirements = widget.openRequirements;
+    final locate = widget.locate;
+    final unlocked = categoryUnlocked;
+    final total = categoryTotal;
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = switch (constraints.maxWidth) {
@@ -456,7 +577,7 @@ class _AchievementCategoryView extends StatelessWidget {
         };
         final horizontalPadding = constraints.maxWidth < 600 ? 16.0 : 24.0;
         return CustomScrollView(
-          key: PageStorageKey(category.apiKey),
+          key: PageStorageKey('${category.apiKey}:${selectedTag ?? 'all'}'),
           controller: locate?.scrollController,
           slivers: [
             SliverToBoxAdapter(
@@ -482,6 +603,48 @@ class _AchievementCategoryView extends StatelessWidget {
                 ),
               ),
             ),
+            if (tags.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    horizontalPadding,
+                    0,
+                    horizontalPadding,
+                    12,
+                  ),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: AppLayout.dashboardMaxWidth,
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Wrap(
+                          key: const ValueKey('achievement-tag-filter'),
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final tag in <String?>[null, ...tags])
+                              ChoiceChip(
+                                key: ValueKey(
+                                  'achievement-tag-${tag ?? 'all'}',
+                                ),
+                                label: Text(
+                                  '${tag ?? '全部'} '
+                                  '${tag == null ? categoryTotal : tagCounts[tag] ?? 0}',
+                                ),
+                                selected: selectedTag == tag,
+                                onSelected: (_) => onTagSelected(
+                                  selectedTag == tag ? null : tag,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
                 horizontalPadding,
@@ -504,7 +667,6 @@ class _AchievementCategoryView extends StatelessWidget {
                         crossAxisSpacing: 12,
                         mainAxisExtent: 132,
                       );
-                  final locate = this.locate;
                   final preceding = sliverConstraints.precedingScrollExtent;
                   if (locate != null && preceding.isFinite) {
                     // precedingScrollExtent 是表头（前面那些 sliver）已经吃掉的高度，
@@ -523,27 +685,30 @@ class _AchievementCategoryView extends StatelessWidget {
                   }
                   return SliverPadding(
                     padding: EdgeInsets.symmetric(horizontal: sideInset),
-                    sliver: SliverGrid(
-                      gridDelegate: gridDelegate,
-                      delegate: SliverChildBuilderDelegate((context, index) {
-                        final achievement = achievements[index];
-                        final isTarget =
-                            locate != null && locate.index == index;
-                        return DashboardAchievementCard(
-                          key: isTarget
-                              ? locate.cardKey
-                              : ValueKey(achievement.id),
-                          justUnlocked: isTarget,
-                          achievement: achievement,
-                          // 有子项就先看子项（达成要求页右上角可进解锁行程）；
-                          // 没有子项的已解锁成就才直接进解锁行程。
-                          onTap: achievement.hasRequirements
-                              ? () => openRequirements(context, achievement)
-                              : achievement.unlockedBy != null
-                              ? () => openAchievement(context, achievement)
-                              : null,
-                        );
-                      }, childCount: achievements.length),
+                    sliver: SliverFadeTransition(
+                      opacity: _gridAnimation,
+                      sliver: SliverGrid(
+                        gridDelegate: gridDelegate,
+                        delegate: SliverChildBuilderDelegate((context, index) {
+                          final achievement = achievements[index];
+                          final isTarget =
+                              locate != null && locate.index == index;
+                          return DashboardAchievementCard(
+                            key: isTarget
+                                ? locate.cardKey
+                                : ValueKey(achievement.id),
+                            justUnlocked: isTarget,
+                            achievement: achievement,
+                            // 有子项就先看子项（达成要求页右上角可进解锁行程）；
+                            // 没有子项的已解锁成就才直接进解锁行程。
+                            onTap: achievement.hasDetails
+                                ? () => openRequirements(context, achievement)
+                                : achievement.unlockedBy != null
+                                ? () => openAchievement(context, achievement)
+                                : null,
+                          );
+                        }, childCount: achievements.length),
+                      ),
                     ),
                   );
                 },

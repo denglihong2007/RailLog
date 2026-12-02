@@ -8,23 +8,46 @@ import 'package:raillog/src/widgets/app_card.dart';
 typedef TripListOpener =
     Future<void> Function(String title, List<DashboardTripEntry> trips);
 
+/// 当前用户自己的均值，用来在全站分布图上再画一条「你的平均」竖线。
+/// 单位与 [TripMetricsSection.metrics] 里对应指标一致；某项没有样本时为空。
+class TripMetricPersonalAverages {
+  const TripMetricPersonalAverages({
+    this.speedKmh,
+    this.mileageKm,
+    this.unitPriceYuanPerKm,
+    this.ticketPrice,
+    this.durationMinutes,
+  });
+
+  final double? speedKmh;
+  final double? mileageKm;
+  final double? unitPriceYuanPerKm;
+  final double? ticketPrice;
+  final double? durationMinutes;
+}
+
 /// 出行指标：平均值 + 按固定组距分箱的分布。
 ///
 /// [onOpenTrips] 为空时只展示分布（例如全站视角拿不到全站行程明细），
 /// 平均值与直方图柱都不再可点击。
 ///
 /// [showHeader] 为 false 时只留卡片，不显示「出行指标」标题、行程数与口径说明。
+///
+/// [personalAverages] 不为空时，在每张分布图上额外画一条「你的平均」竖线，
+/// 与代表全站平均的细线并列。
 class TripMetricsSection extends StatelessWidget {
   const TripMetricsSection({
     super.key,
     required this.metrics,
     this.onOpenTrips,
     this.showHeader = true,
+    this.personalAverages,
   });
 
   final TripMetricsStatistics metrics;
   final TripListOpener? onOpenTrips;
   final bool showHeader;
+  final TripMetricPersonalAverages? personalAverages;
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +61,11 @@ class TripMetricsSection extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.md),
         ],
-        _TripMetricsGrid(metrics: metrics, onOpenTrips: onOpenTrips),
+        _TripMetricsGrid(
+          metrics: metrics,
+          onOpenTrips: onOpenTrips,
+          personalAverages: personalAverages,
+        ),
       ],
     );
   }
@@ -76,10 +103,15 @@ class _MetricsHeader extends StatelessWidget {
 }
 
 class _TripMetricsGrid extends StatelessWidget {
-  const _TripMetricsGrid({required this.metrics, required this.onOpenTrips});
+  const _TripMetricsGrid({
+    required this.metrics,
+    required this.onOpenTrips,
+    this.personalAverages,
+  });
 
   final TripMetricsStatistics metrics;
   final TripListOpener? onOpenTrips;
+  final TripMetricPersonalAverages? personalAverages;
 
   @override
   Widget build(BuildContext context) {
@@ -109,6 +141,7 @@ class _TripMetricsGrid extends StatelessWidget {
                     : '${_trimNumber(bin.lower, 0)}–${_trimNumber(bin.upper, 0)} km/h',
                 formatBinWidth: (value) => '${_trimNumber(value, 0)} km/h',
                 onOpenTrips: onOpenTrips,
+                personalAverage: personalAverages?.speedKmh,
               ),
             ),
             SizedBox(
@@ -124,6 +157,7 @@ class _TripMetricsGrid extends StatelessWidget {
                     : '${_groupNumber(bin.lower, 0)}–${_groupNumber(bin.upper, 0)} km',
                 formatBinWidth: (value) => '${_groupNumber(value, 0)} km',
                 onOpenTrips: onOpenTrips,
+                personalAverage: personalAverages?.mileageKm,
               ),
             ),
             SizedBox(
@@ -139,6 +173,7 @@ class _TripMetricsGrid extends StatelessWidget {
                     : '${_trimNumber(bin.lower, 2)}–${_trimNumber(bin.upper, 2)} 元/km',
                 formatBinWidth: (value) => '${_trimNumber(value, 2)} 元/km',
                 onOpenTrips: onOpenTrips,
+                personalAverage: personalAverages?.unitPriceYuanPerKm,
               ),
             ),
             SizedBox(
@@ -154,6 +189,7 @@ class _TripMetricsGrid extends StatelessWidget {
                     : '¥${_groupNumber(bin.lower, 0)}–¥${_groupNumber(bin.upper, 0)}',
                 formatBinWidth: (value) => '¥${_groupNumber(value, 0)}',
                 onOpenTrips: onOpenTrips,
+                personalAverage: personalAverages?.ticketPrice,
               ),
             ),
             SizedBox(
@@ -169,6 +205,7 @@ class _TripMetricsGrid extends StatelessWidget {
                     : '${_formatDurationTick(bin.lower)}–${_formatDurationTick(bin.upper)}',
                 formatBinWidth: _formatDurationTick,
                 onOpenTrips: onOpenTrips,
+                personalAverage: personalAverages?.durationMinutes,
               ),
             ),
           ],
@@ -188,6 +225,7 @@ class _MetricDistributionCard extends StatelessWidget {
     required this.formatRange,
     required this.formatBinWidth,
     required this.onOpenTrips,
+    this.personalAverage,
   });
 
   final String title;
@@ -198,6 +236,9 @@ class _MetricDistributionCard extends StatelessWidget {
   final String Function(TripMetricBin bin) formatRange;
   final String Function(double value) formatBinWidth;
   final TripListOpener? onOpenTrips;
+
+  /// 当前用户在这项指标上的均值；为空时只画全站平均线。
+  final double? personalAverage;
 
   @override
   Widget build(BuildContext context) {
@@ -230,6 +271,7 @@ class _MetricDistributionCard extends StatelessWidget {
                   bins: distribution.bins,
                   maxBinCount: distribution.maxBinCount,
                   average: average,
+                  personalAverage: personalAverage,
                   formatAverage: formatAverage,
                   formatTick: formatTick,
                   formatRange: formatRange,
@@ -237,7 +279,10 @@ class _MetricDistributionCard extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
-                  '组距 ${formatBinWidth(distribution.binWidth)} · 竖线为平均值',
+                  personalAverage == null
+                      ? '组距 ${formatBinWidth(distribution.binWidth)} · 竖线为平均值'
+                      : '组距 ${formatBinWidth(distribution.binWidth)} · '
+                            '细线为全站平均，粗线为你的平均',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: colors.onSurfaceVariant,
                   ),
@@ -310,11 +355,15 @@ class _Histogram extends StatelessWidget {
     required this.formatTick,
     required this.formatRange,
     required this.onOpenTrips,
+    this.personalAverage,
   });
 
   final List<TripMetricBin> bins;
   final int maxBinCount;
   final double average;
+
+  /// 当前用户的均值；为空时只画全站平均线。
+  final double? personalAverage;
   final String Function(double value) formatAverage;
   final String Function(double value) formatTick;
   final String Function(TripMetricBin bin) formatRange;
@@ -331,9 +380,11 @@ class _Histogram extends StatelessWidget {
     final closedCount = hasOpenBin ? bins.length - 1 : bins.length;
     final upper = bins.isEmpty ? 0.0 : bins.last.upper;
     // 开区间那一格也占一个槽位，闭区间刻度只铺满前面几格，竖线要按槽位换算。
-    final markerFraction = upper > 0
-        ? (average / upper * closedCount / bins.length).clamp(0.0, 1.0)
-        : null;
+    double? markerFraction(double? value) => value == null || upper <= 0
+        ? null
+        : (value / upper * closedCount / bins.length).clamp(0.0, 1.0);
+    final averageFraction = markerFraction(average);
+    final personalFraction = markerFraction(personalAverage);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -358,21 +409,21 @@ class _Histogram extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (markerFraction != null)
-                  Positioned(
-                    left: (constraints.maxWidth - 1.5) * markerFraction,
-                    top: _countLabelHeight,
-                    bottom: 0,
-                    child: Tooltip(
-                      message: '平均值 ${formatAverage(average)}',
-                      child: Container(
-                        width: 1.5,
-                        decoration: BoxDecoration(
-                          color: colors.tertiary,
-                          borderRadius: BorderRadius.circular(1),
-                        ),
-                      ),
-                    ),
+                if (averageFraction != null)
+                  _markerLine(
+                    maxWidth: constraints.maxWidth,
+                    fraction: averageFraction,
+                    width: 1.5,
+                    color: colors.tertiary,
+                    message: '全站平均 ${formatAverage(average)}',
+                  ),
+                if (personalFraction != null)
+                  _markerLine(
+                    maxWidth: constraints.maxWidth,
+                    fraction: personalFraction,
+                    width: 2,
+                    color: colors.onSurface,
+                    message: '你的平均 ${formatAverage(personalAverage!)}',
                   ),
               ],
             ),
@@ -382,6 +433,31 @@ class _Histogram extends StatelessWidget {
         const SizedBox(height: AppSpacing.xs),
         _HistogramTicks(bins: bins, formatTick: formatTick),
       ],
+    );
+  }
+
+  /// 平均值竖线：细线是全站平均，粗线是「你的平均」。
+  Widget _markerLine({
+    required double maxWidth,
+    required double fraction,
+    required double width,
+    required Color color,
+    required String message,
+  }) {
+    return Positioned(
+      left: (maxWidth - width) * fraction,
+      top: _countLabelHeight,
+      bottom: 0,
+      child: Tooltip(
+        message: message,
+        child: Container(
+          width: width,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(width / 2),
+          ),
+        ),
+      ),
     );
   }
 }

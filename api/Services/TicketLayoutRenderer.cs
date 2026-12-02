@@ -17,10 +17,14 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
     private readonly Lazy<PrivateFontResource?> _liSuFont;
     private readonly Lazy<PrivateFontResource?> _trainCodeFont;
     private readonly Lazy<PrivateFontResource?> _idCodeFont;
+    private readonly Lazy<PrivateFontResource?> _shangguFont;
+    private readonly Lazy<PrivateFontResource?> _gothicFont;
+    private readonly Lazy<PrivateFontResource?> _kingHwaFont;
     private readonly Dictionary<(string Text, string Family, FontStyle Style, float Size), TicketTextInk> _inks = new();
     private Image? _background;
     private Image? _codeImage;
     private Graphics? _graphics;
+    private float _textScale = TicketLayout.TextScale;
 
     public TicketLayoutRenderer(TicketAssetStore assets)
     {
@@ -31,13 +35,19 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
         _liSuFont = new(() => LoadPrivateFont(_assets.FontPath("SIMLI.TTF")));
         _trainCodeFont = new(() => LoadPrivateFont(_assets.FontPath("CODE1.OTF")));
         _idCodeFont = new(() => LoadPrivateFont(_assets.FontPath("PAPERTICKETS.OTF")));
+        _shangguFont = new(() => LoadPrivateFont(_assets.FontPath("ShangguSansHWSC-Bold.otf")));
+        _gothicFont = new(() => LoadPrivateFont(_assets.FontPath("GothicMB101Pr6DeBold.otf")));
+        _kingHwaFont = new(() => LoadPrivateFont(_assets.FontPath("KingHwaOldSong.ttf")));
     }
 
-    public bool TrySetBackground(TicketStyle style, out string? error)
+    public bool TrySetBackground(TicketRenderData ticket, out string? error)
     {
         try
         {
-            using var source = Image.FromFile(_assets.BackgroundPath(style));
+            var path = ticket.Style == TicketStyle.Cardboard
+                ? _assets.CardboardBackgroundPath(ticket.Cardboard?.Tint ?? CardboardTint.Yellow)
+                : _assets.BackgroundPath(ticket.Style);
+            using var source = Image.FromFile(path);
             using var sourceBitmap = new Bitmap(source);
             var clone = new Bitmap(sourceBitmap.Width, sourceBitmap.Height, PixelFormat.Format32bppPArgb);
             using (var graphics = Graphics.FromImage(clone))
@@ -82,7 +92,9 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
 
     public Bitmap Render(TicketRenderData ticket)
     {
-        var bitmap = new Bitmap(CanvasWidth, CanvasHeight, PixelFormat.Format32bppPArgb);
+        var (width, height) = TicketLayout.CanvasSize(ticket.Style);
+        _textScale = TicketLayout.TextScaleFor(ticket.Style);
+        var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
         bitmap.SetResolution(144, 144);
         using var graphics = Graphics.FromImage(bitmap);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -90,7 +102,7 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
         graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
         graphics.Clear(Color.Transparent);
         if (_background is not null)
-            graphics.DrawImage(_background, new Rectangle(0, 0, CanvasWidth, CanvasHeight),
+            graphics.DrawImage(_background, new Rectangle(0, 0, width, height),
                 new Rectangle(0, 0, _background.Width, _background.Height), GraphicsUnit.Pixel);
         _graphics = graphics;
         try { TicketLayout.Draw(this, ticket, "png"); }
@@ -186,6 +198,9 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
             TicketFontFamily.LiSu => LiSuFamily,
             TicketFontFamily.TrainCode => _trainCodeFont.Value?.Family,
             TicketFontFamily.IdCode => _idCodeFont.Value?.Family,
+            TicketFontFamily.Shanggu => ShangguFamily,
+            TicketFontFamily.Gothic => GothicFamily,
+            TicketFontFamily.KingHwa => KingHwaFamily,
             _ => null
         };
         var name = spec.Family switch
@@ -200,13 +215,13 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
             if (family is not null)
             {
                 var available = family.IsStyleAvailable(style) ? style : FontStyle.Regular;
-                return new Font(family, spec.Size * TicketLayout.TextScale, available, GraphicsUnit.Pixel);
+                return new Font(family, spec.Size * _textScale, available, GraphicsUnit.Pixel);
             }
-            return new Font(name, spec.Size * TicketLayout.TextScale, style, GraphicsUnit.Pixel);
+            return new Font(name, spec.Size * _textScale, style, GraphicsUnit.Pixel);
         }
         catch
         {
-            return new Font(FontFamily.GenericSansSerif, spec.Size * TicketLayout.TextScale, style,
+            return new Font(FontFamily.GenericSansSerif, spec.Size * _textScale, style,
                 GraphicsUnit.Pixel);
         }
     }
@@ -287,6 +302,15 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
     private FontFamily YouYuanFamily => _youYuanFont.Value?.Family
         ?? throw new TicketAssetException("无法读取幼圆");
 
+    private FontFamily ShangguFamily => _shangguFont.Value?.Family
+        ?? throw new TicketAssetException("无法读取尚古黑体");
+
+    private FontFamily GothicFamily => _gothicFont.Value?.Family
+        ?? throw new TicketAssetException("无法读取ゴシックMB101");
+
+    private FontFamily KingHwaFamily => _kingHwaFont.Value?.Family
+        ?? throw new TicketAssetException("无法读取京华老宋体");
+
     private static PrivateFontResource? LoadPrivateFont(string path)
     {
         try
@@ -310,5 +334,8 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
         if (_liSuFont.IsValueCreated) _liSuFont.Value?.Collection.Dispose();
         if (_trainCodeFont.IsValueCreated) _trainCodeFont.Value?.Collection.Dispose();
         if (_idCodeFont.IsValueCreated) _idCodeFont.Value?.Collection.Dispose();
+        if (_shangguFont.IsValueCreated) _shangguFont.Value?.Collection.Dispose();
+        if (_gothicFont.IsValueCreated) _gothicFont.Value?.Collection.Dispose();
+        if (_kingHwaFont.IsValueCreated) _kingHwaFont.Value?.Collection.Dispose();
     }
 }

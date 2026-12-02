@@ -111,7 +111,9 @@ public sealed record GenerateTicketRequest(
     string Passenger,
     string MaskedId,
     string SerialPrefix,
-    bool ShowNewAirConditioned);
+    bool ShowHalfPrice = true,
+    string ValidityBasis = "actual",
+    string AirConditioning = "auto");
 
 public sealed record CreateTicketPdfKeyRequest(
     IReadOnlyList<long> TripIds,
@@ -119,7 +121,9 @@ public sealed record CreateTicketPdfKeyRequest(
     string Passenger,
     string MaskedId,
     string SerialPrefix,
-    bool ShowNewAirConditioned);
+    bool ShowHalfPrice = true,
+    string ValidityBasis = "actual",
+    string AirConditioning = "auto");
 
 public sealed record CreateTicketPdfKeyResponse(string Key, DateTime ExpiresAt);
 
@@ -237,6 +241,7 @@ public sealed record PublicUserDashboardResponse(
 public sealed record AchievementResponse(
     string Id,
     string Category,
+    string CategoryTag,
     string Icon,
     string Title,
     string Description,
@@ -253,13 +258,18 @@ public sealed record AchievementResponse(
     bool Hidden,
     string? Note,
     string? NarrativeNote,
-    IReadOnlyList<AchievementRequirementResponse>? Requirements = null);
+    IReadOnlyList<AchievementRequirementResponse>? Requirements = null,
+    IReadOnlyList<AchievementTripHighlightResponse>? Highlights = null);
 
 public sealed record AchievementRequirementResponse(
     string Key,
     string Label,
     bool Completed,
     PublicTripSummary? Trip);
+
+public sealed record AchievementTripHighlightResponse(
+    string Label,
+    PublicTripSummary Trip);
 
 public sealed record AchievementsResponse(
     int TotalUserCount,

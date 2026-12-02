@@ -104,7 +104,7 @@ class _StatusScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final onRetry = this.onRetry;
     return Scaffold(
-      appBar: AppBar(title: Text('$title · 达成要求')),
+      appBar: AppBar(title: Text('$title · 成就进度')),
       body: Center(
         child: isLoading
             ? const CircularProgressIndicator()
