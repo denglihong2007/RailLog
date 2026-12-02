@@ -263,6 +263,10 @@ class _SiteStatisticsView extends StatelessWidget {
                     children: [
                       GridView.builder(
                         shrinkWrap: true,
+                        // 页面内边距已由外层 ListView 处理；这里不写死会继承
+                        // MediaQuery 的底部安全区（窄屏下是悬浮胶囊底栏的高度），
+                        // 在网格和下方「出行指标」之间撑出一大块空白。
+                        padding: EdgeInsets.zero,
                         physics: const NeverScrollableScrollPhysics(),
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: columns,
