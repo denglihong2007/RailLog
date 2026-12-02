@@ -49,6 +49,7 @@ void main() {
     required TripMetricsStatistics metrics,
     TripListOpener? onOpenTrips,
     bool showHeader = true,
+    TripMetricPersonalAverages? personalAverages,
   }) async {
     tester.view.physicalSize = const Size(390, 1600);
     tester.view.devicePixelRatio = 1;
@@ -65,6 +66,7 @@ void main() {
               metrics: metrics,
               onOpenTrips: onOpenTrips,
               showHeader: showHeader,
+              personalAverages: personalAverages,
             ),
           ),
         ),
@@ -85,6 +87,22 @@ void main() {
     }
     expect(find.text('200 km/h'), findsOneWidget);
     expect(find.text('组距 25 km/h · 竖线为平均值'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets('传入个人均值时多画一条「你的平均」竖线', (tester) async {
+    await pumpSection(
+      tester,
+      metrics: TripMetricsStatistics.fromTrips(trips),
+      personalAverages: const TripMetricPersonalAverages(speedKmh: 150),
+    );
+
+    expect(find.byTooltip('全站平均 200 km/h'), findsOneWidget);
+    expect(find.byTooltip('你的平均 150 km/h'), findsOneWidget);
+    expect(
+      find.text('组距 25 km/h · 细线为全站平均，粗线为你的平均'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   }, timeout: const Timeout(Duration(seconds: 30)));
 

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/global_statistics.dart';
 import 'package:raillog/src/models/public_user_dashboard.dart';
 import 'package:raillog/src/models/trip_metrics_statistics.dart';
@@ -6,6 +7,7 @@ import 'package:raillog/src/pages/home_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/pages/search_page.dart';
+import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/statistics_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
@@ -38,13 +40,19 @@ class StatisticsPage extends StatefulWidget {
 
 class _StatisticsPageState extends State<StatisticsPage> {
   Future<GlobalStatistics>? _statisticsFuture;
+
+  /// 分布图上「你的平均」：直接算本地行程，不占服务端算力。
+  TripMetricPersonalAverages? _personalAverages;
   late bool _wasSignedIn;
 
   @override
   void initState() {
     super.initState();
     _wasSignedIn = SessionService.instance.isSignedIn;
-    if (_wasSignedIn) _statisticsFuture = StatisticsService.fetch();
+    if (_wasSignedIn) {
+      _statisticsFuture = StatisticsService.fetch();
+      _loadPersonalAverages();
+    }
     SessionService.instance.addListener(_handleSessionChanged);
   }
 
@@ -61,14 +69,37 @@ class _StatisticsPageState extends State<StatisticsPage> {
     _wasSignedIn = isSignedIn;
     setState(() {
       _statisticsFuture = isSignedIn ? StatisticsService.fetch() : null;
+      if (!isSignedIn) _personalAverages = null;
     });
+    if (isSignedIn) _loadPersonalAverages();
   }
 
   Future<void> _refresh() async {
     if (!SessionService.instance.isSignedIn) return;
     final future = StatisticsService.fetch();
     setState(() => _statisticsFuture = future);
-    await future;
+    await Future.wait([future, _loadPersonalAverages()]);
+  }
+
+  /// 「你的平均」读本地行程，口径与行程趋势页同源（`TripMetricsStatistics.fromTrips`）。
+  /// 只取铁路行程，才能和只统计铁路的全站分布放在同一张图上比较。
+  Future<void> _loadPersonalAverages() async {
+    TripMetricPersonalAverages? averages;
+    try {
+      final records = await DbHelper.instance.getAllTrips();
+      averages = _personalAveragesOf(
+        TripMetricsStatistics.fromTrips(
+          records
+              .where((record) => record.isRailTrip)
+              .map(DashboardTripEntry.fromTrip),
+        ),
+      );
+    } catch (_) {
+      // 本地库读不出来时退化成只画全站平均线，不打断页面。
+      averages = null;
+    }
+    if (!mounted) return;
+    setState(() => _personalAverages = averages);
   }
 
   @override
@@ -100,6 +131,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
             children: [
               _SiteStatisticsView(
                 statistics: statistics.site,
+                personalAverages: _personalAverages,
                 onRefresh: _refresh,
               ),
               _UserLeaderboardView(
@@ -206,10 +238,14 @@ class _SiteStatisticsView extends StatelessWidget {
   const _SiteStatisticsView({
     required this.statistics,
     required this.onRefresh,
+    this.personalAverages,
   });
 
   final SiteStatistics statistics;
   final RefreshCallback onRefresh;
+
+  /// 本地行程算出的「你的平均」，用来在分布图上叠加第二条竖线。
+  final TripMetricPersonalAverages? personalAverages;
 
   @override
   Widget build(BuildContext context) {
@@ -297,6 +333,7 @@ class _SiteStatisticsView extends StatelessWidget {
                         TripMetricsSection(
                           metrics: _siteTripMetrics(statistics.metrics),
                           showHeader: false,
+                          personalAverages: personalAverages,
                         ),
                       ],
                     ],
@@ -844,6 +881,26 @@ String _formatSeconds(double value) {
   final minutes = duration.inMinutes.remainder(60);
   if (hours == 0) return '$minutes 分';
   return minutes == 0 ? '$hours 时' : '$hours 时 $minutes 分';
+}
+
+/// 从本地行程的均值里挑出分布图要用的五项；全为 null 时返回 null，
+/// 卡片就只画全站平均线。
+TripMetricPersonalAverages? _personalAveragesOf(TripMetricsStatistics metrics) {
+  final averages = TripMetricPersonalAverages(
+    speedKmh: metrics.speed.average,
+    mileageKm: metrics.mileage.average,
+    unitPriceYuanPerKm: metrics.unitPrice.average,
+    ticketPrice: metrics.ticketPrice.average,
+    durationMinutes: metrics.durationMinutes.average,
+  );
+  if (averages.speedKmh == null &&
+      averages.mileageKm == null &&
+      averages.unitPriceYuanPerKm == null &&
+      averages.ticketPrice == null &&
+      averages.durationMinutes == null) {
+    return null;
+  }
+  return averages;
 }
 
 /// 把服务端算好的全站分布适配成行程趋势页同款指标模型。
