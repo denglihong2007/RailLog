@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/dashboard_achievement.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/dashboard_unlock_entry.dart';
@@ -13,6 +13,8 @@ import 'package:raillog/src/pages/achievement_requirements_page.dart';
 import 'package:raillog/src/pages/achievement_unlock_trips_page.dart';
 import 'package:raillog/src/pages/auth_page.dart';
 import 'package:raillog/src/pages/dashboard_unlocks_page.dart';
+import 'package:raillog/src/pages/more_statistics_page.dart';
+import 'package:raillog/src/pages/notifications_page.dart';
 import 'package:raillog/src/pages/partner_applications_page.dart';
 import 'package:raillog/src/pages/travel_guide_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
@@ -23,12 +25,14 @@ import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/achievement_service.dart';
 import 'package:raillog/src/services/entity_review_navigation.dart';
 import 'package:raillog/src/services/entity_review_service.dart';
+import 'package:raillog/src/services/notification_service.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/services/partner_application_service.dart';
 import 'package:raillog/src/services/public_user_service.dart';
 import 'package:raillog/src/services/route_service.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/train_service.dart';
+import 'package:raillog/src/services/trip_map_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/cached_avatar.dart';
 import 'package:raillog/src/widgets/dashboard_achievement_card.dart';
@@ -89,6 +93,7 @@ class _HomePageState extends State<HomePage> {
   Future<List<DashboardAchievement>>? _achievementsFuture;
   TripDashboardStats? _lastStats;
   bool _isResetting = false;
+  int _unreadNotifications = 0;
 
   /// 主页只展示出行指南的少量预览，完整列表在 [TravelGuidePage]。
   final List<EntityReview> _travelGuidePreview = [];
@@ -104,7 +109,30 @@ class _HomePageState extends State<HomePage> {
     if (SessionService.instance.isSignedIn) {
       _achievementsFuture = AchievementService.fetchCurrent();
       _loadTravelGuidePreview();
+      _loadUnreadNotifications();
     }
+  }
+
+  Future<void> _loadUnreadNotifications() async {
+    if (!SessionService.instance.isSignedIn) {
+      if (mounted && _unreadNotifications != 0) {
+        setState(() => _unreadNotifications = 0);
+      }
+      return;
+    }
+    try {
+      final count = await NotificationService.fetchUnreadCount();
+      if (mounted) setState(() => _unreadNotifications = count);
+    } catch (_) {
+      // 角标读取失败不影响主页其它内容。
+    }
+  }
+
+  Future<void> _openNotifications() async {
+    await Navigator.of(
+      context,
+    ).push(m3PageRoute(builder: (_) => const NotificationsPage()));
+    if (mounted) await _loadUnreadNotifications();
   }
 
   @override
@@ -125,7 +153,7 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  /// 取「出行指南」的第一页，只留前几条做预览。完整列表在 [TravelGuidePage]。
+  /// 取首页「出行指南」的混排预览（热门 + 相关），只留前几条。
   Future<void> _loadTravelGuidePreview() async {
     final requestId = ++_travelGuideRequestId;
     if (!SessionService.instance.isSignedIn) {
@@ -141,9 +169,7 @@ class _HomePageState extends State<HomePage> {
       _travelGuideError = null;
     });
     try {
-      final page = await EntityReviewService.fetchTravelGuidePage(
-        mode: TravelGuideMode.hot,
-      );
+      final page = await EntityReviewService.fetchHomeTravelGuide();
       if (!mounted || requestId != _travelGuideRequestId) return;
       setState(() {
         _travelGuidePreview
@@ -177,6 +203,15 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  /// 地图弹窗里点自己的行程：打开本地详情页，自己可以编辑/删除。
+  Future<bool?> _openTripFromMap(BuildContext context, TripMapTripRef trip) {
+    final tripId = trip.tripId;
+    if (tripId == null) return Future.value(null);
+    return Navigator.of(context).push<bool>(
+      m3PageRoute(builder: (_) => TripRecordDetailsPage(tripId: tripId)),
+    );
+  }
+
   Future<void> _refresh() async {
     final statsFuture = DbHelper.instance.getDashboardStats();
     final advertisementFuture = _loadAdvertisement();
@@ -202,6 +237,7 @@ class _HomePageState extends State<HomePage> {
       }
     }
     await travelGuideFuture;
+    if (signedIn) await _loadUnreadNotifications();
   }
 
   Future<void> _confirmResetDatabase() async {
@@ -350,7 +386,10 @@ class _HomePageState extends State<HomePage> {
             builder: (context, constraints) {
               return _DashboardScrollView(
                 physics: const AlwaysScrollableScrollPhysics(),
-                padding: _dashboardPadding(constraints),
+                padding: _dashboardPadding(
+                  constraints,
+                  MediaQuery.paddingOf(context).bottom,
+                ),
                 slivers: [
                   SliverToBoxAdapter(
                     child: Column(
@@ -371,6 +410,13 @@ class _HomePageState extends State<HomePage> {
                             child: _OverviewSection(
                               stats: stats,
                               onChanged: _refresh,
+                              openMapTrip: _openTripFromMap,
+                              onOpenNotifications: signedIn
+                                  ? _openNotifications
+                                  : null,
+                              unreadNotifications: signedIn
+                                  ? _unreadNotifications
+                                  : 0,
                             ),
                           ),
                           const SizedBox(height: 24),
@@ -627,6 +673,17 @@ class _PublicUserPageState extends State<PublicUserPage> {
     await future;
   }
 
+  /// 地图弹窗里点 TA 的行程：只读的公开详情，不能编辑/删除。
+  Future<bool?> _openTripFromMap(BuildContext context, TripMapTripRef trip) {
+    final ticketId = trip.ticketId;
+    if (ticketId == null) return Future.value(null);
+    return Navigator.of(context).push<bool>(
+      m3PageRoute(
+        builder: (_) => TripRecordDetailsPage.public(ticketId: ticketId),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -658,7 +715,10 @@ class _PublicUserPageState extends State<PublicUserPage> {
               builder: (context, constraints) {
                 return _DashboardScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: _dashboardPadding(constraints),
+                  padding: _dashboardPadding(
+                    constraints,
+                    MediaQuery.paddingOf(context).bottom,
+                  ),
                   slivers: [
                     SliverToBoxAdapter(
                       child: Column(
@@ -669,6 +729,7 @@ class _PublicUserPageState extends State<PublicUserPage> {
                             stats: stats,
                             onChanged: _refresh,
                             openTrip: openTrip,
+                            openMapTrip: _openTripFromMap,
                             mapTrips: dashboard.trips,
                             subject: 'TA',
                             enableTripManagement: false,
@@ -720,7 +781,7 @@ class _PublicUserPageState extends State<PublicUserPage> {
 /// 页面内容的左右内边距：窄屏按断点留白，宽屏把内容限制在 [_dashboardMaxWidth]
 /// 以内并居中。原来靠 `Center + ConstrainedBox` 做，改成 sliver 列表后只能把
 /// 「多出来的宽度」折算进内边距，否则每个条目都要单独包一层居中。
-EdgeInsets _dashboardPadding(BoxConstraints constraints) {
+EdgeInsets _dashboardPadding(BoxConstraints constraints, double bottomInset) {
   final pagePadding = switch (constraints.maxWidth) {
     < _homeCompactBreakpoint => 16.0,
     < _homeMediumBreakpoint => 24.0,
@@ -729,7 +790,7 @@ EdgeInsets _dashboardPadding(BoxConstraints constraints) {
   final horizontal = constraints.maxWidth - pagePadding * 2 > _dashboardMaxWidth
       ? (constraints.maxWidth - _dashboardMaxWidth) / 2
       : pagePadding;
-  return EdgeInsets.fromLTRB(horizontal, 24, horizontal, 32);
+  return EdgeInsets.fromLTRB(horizontal, 24, horizontal, 32 + bottomInset);
 }
 
 class _DashboardScrollView extends StatelessWidget {
@@ -955,11 +1016,9 @@ class _AchievementsSection extends StatelessWidget {
         Row(
           children: [
             const Expanded(child: _SectionHeading(title: '成就')),
-            TextButton.icon(
+            _SectionLink(
+              label: '查看全部',
               onPressed: () => _openAllAchievements(context),
-              icon: const Icon(Icons.arrow_forward, size: 18),
-              iconAlignment: IconAlignment.end,
-              label: const Text('查看全部'),
             ),
           ],
         ),
@@ -1017,10 +1076,7 @@ class _AchievementsSection extends StatelessWidget {
   ) async {
     await Navigator.of(context).push(
       m3PageRoute(
-        builder: (_) => AchievementUnlockTripsPage(
-          achievementId: achievement.id,
-          title: achievement.title,
-        ),
+        builder: (_) => AchievementUnlockTripsPage(achievement: achievement),
       ),
     );
   }
@@ -1064,9 +1120,9 @@ class _HomeTravelGuideSection extends StatelessWidget {
         Row(
           children: [
             const Expanded(child: _SectionHeading(title: '出行指南')),
-            TextButton(
+            _SectionLink(
+              label: '查看全部',
               onPressed: reviews.isEmpty ? null : onOpenAll,
-              child: const Text('查看全部'),
             ),
           ],
         ),
@@ -1199,17 +1255,23 @@ class _OverviewSection extends StatelessWidget {
     required this.stats,
     required this.onChanged,
     this.openTrip,
+    this.openMapTrip,
     this.mapTrips,
     this.subject = '你',
     this.enableTripManagement = true,
+    this.onOpenNotifications,
+    this.unreadNotifications = 0,
   });
 
   final TripDashboardStats stats;
   final Future<void> Function() onChanged;
   final TripEntryOpener? openTrip;
+  final TripMapTripOpener? openMapTrip;
   final List<TripRecord>? mapTrips;
   final String subject;
   final bool enableTripManagement;
+  final VoidCallback? onOpenNotifications;
+  final int unreadNotifications;
 
   @override
   Widget build(BuildContext context) {
@@ -1263,7 +1325,10 @@ class _OverviewSection extends StatelessWidget {
                         ? null
                         : () => Navigator.of(context).push<void>(
                             m3PageRoute(
-                              builder: (_) => TripMapPage(trips: mapTrips),
+                              builder: (_) => TripMapPage(
+                                trips: mapTrips,
+                                openTrip: openMapTrip,
+                              ),
                             ),
                           ),
                   ),
@@ -1274,6 +1339,17 @@ class _OverviewSection extends StatelessWidget {
                   tooltip: '全部行程',
                   onPressed: stats.allTrips.isEmpty ? null : openAllTrips,
                 ),
+                if (onOpenNotifications != null)
+                  _SectionAction(
+                    compact: compact,
+                    icon: Icons.notifications_outlined,
+                    label: '通知',
+                    tooltip: unreadNotifications > 0
+                        ? '通知（$unreadNotifications 条未读）'
+                        : '通知',
+                    badgeCount: unreadNotifications,
+                    onPressed: onOpenNotifications,
+                  ),
               ],
             );
           },
@@ -1586,6 +1662,13 @@ class _StatsGrid extends StatelessWidget {
           entries: stats.rollingStockUnlocks,
           allTrips: stats.allTrips,
           entityType: EntityType.rollingStock,
+          primaryViewLabel: '车型',
+          otherViews: [
+            DashboardUnlockView(
+              label: '车号',
+              entries: stats.rollingStockNumberUnlocks,
+            ),
+          ],
         ),
       ),
       _Metric(
@@ -1605,6 +1688,16 @@ class _StatsGrid extends StatelessWidget {
                 .toList(growable: false),
           ),
           entityType: EntityType.company,
+          primaryViewLabel: '单位',
+          otherViews: [
+            DashboardUnlockView(
+              label: '路局',
+              entries: stats.bureauUnlocks,
+              progressCatalog: Future.value(
+                railwayBureauSegments.keys.toList(growable: false),
+              ),
+            ),
+          ],
         ),
       ),
       _Metric(
@@ -1653,7 +1746,27 @@ class _StatsGrid extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const _SectionHeading(title: '铁路足迹'),
+        Row(
+          children: [
+            const Expanded(child: _SectionHeading(title: '铁路足迹')),
+            _SectionLink(
+              label: '更多统计',
+              onPressed: stats.tripCount == 0
+                  ? null
+                  : () async {
+                      final changed = await Navigator.of(context).push<bool>(
+                        m3PageRoute(
+                          builder: (_) => MoreStatisticsPage(
+                            trips: stats.allTrips,
+                            openTrip: openTrip,
+                          ),
+                        ),
+                      );
+                      if (changed == true) await onChanged();
+                    },
+            ),
+          ],
+        ),
         const SizedBox(height: 12),
         _MetricGrid(cards: footprintCards),
       ],
@@ -1669,6 +1782,8 @@ class _StatsGrid extends StatelessWidget {
     Future<List<String>>? progressCatalog,
     bool showTrainNumber = true,
     EntityType? entityType,
+    String? primaryViewLabel,
+    List<DashboardUnlockView> otherViews = const [],
   }) async {
     final changed = await _openUnlocks(
       context,
@@ -1680,6 +1795,8 @@ class _StatsGrid extends StatelessWidget {
       showTrainNumber: showTrainNumber,
       openTrip: openTrip,
       entityType: entityType,
+      primaryViewLabel: primaryViewLabel,
+      otherViews: otherViews,
     );
     if (changed == true) await onChanged();
   }
@@ -1699,6 +1816,25 @@ class _SectionHeading extends StatelessWidget {
   }
 }
 
+/// 区块标题行右侧的单个入口：文字在前、箭头在后，成就、出行指南与更多统计
+/// 共用同一种写法，视觉上保持一致。
+class _SectionLink extends StatelessWidget {
+  const _SectionLink({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return TextButton.icon(
+      onPressed: onPressed,
+      icon: const Icon(Icons.arrow_forward, size: 18),
+      iconAlignment: IconAlignment.end,
+      label: Text(label),
+    );
+  }
+}
+
 /// 区块标题行右侧的入口。放得下时是「图标 + 文字」，放不下时只留图标，
 /// 含义交给 tooltip —— 三个带文字的按钮在 360 宽的屏上会把标题行挤爆。
 class _SectionAction extends StatelessWidget {
@@ -1708,6 +1844,7 @@ class _SectionAction extends StatelessWidget {
     required this.label,
     required this.tooltip,
     required this.onPressed,
+    this.badgeCount = 0,
   });
 
   final bool compact;
@@ -1715,19 +1852,23 @@ class _SectionAction extends StatelessWidget {
   final String label;
   final String tooltip;
   final VoidCallback? onPressed;
+  final int badgeCount;
 
   @override
   Widget build(BuildContext context) {
+    final iconWidget = badgeCount > 0
+        ? Badge.count(count: badgeCount, child: Icon(icon, size: 18))
+        : Icon(icon, size: 18);
     if (compact) {
       return IconButton(
         tooltip: tooltip,
         onPressed: onPressed,
-        icon: Icon(icon, size: 18),
+        icon: iconWidget,
       );
     }
     return TextButton.icon(
       onPressed: onPressed,
-      icon: Icon(icon, size: 18),
+      icon: iconWidget,
       label: Text(label),
     );
   }
@@ -2039,6 +2180,8 @@ Future<bool?> _openUnlocks(
   bool showTrainNumber = true,
   TripEntryOpener? openTrip,
   EntityType? entityType,
+  String? primaryViewLabel,
+  List<DashboardUnlockView> otherViews = const [],
 }) {
   return Navigator.of(context).push<bool>(
     m3PageRoute(
@@ -2051,6 +2194,8 @@ Future<bool?> _openUnlocks(
         showTrainNumber: showTrainNumber,
         openTrip: openTrip,
         entityType: entityType,
+        primaryViewLabel: primaryViewLabel,
+        otherViews: otherViews,
       ),
     ),
   );

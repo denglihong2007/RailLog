@@ -41,11 +41,39 @@ public sealed record DownloadLinksResponse(
     string? AndroidDomesticDownloadUrl);
 
 public sealed record EntityReviewReactionSummary(string Emoji, int Count, bool ReactedByCurrentUser);
-public sealed record EntityReviewResponse(long Id, string EntityType, string EntityKey, string ReviewType, string UserId, string DisplayName, string? AvatarUrl, int Rating, string Comment, long? TripId, long? SecondTripId, int? TransferMinutes, string? RouteFromStation, string? RouteToStation, string? Dish, decimal? Price, DateTime CreatedAt, PublicTrip? Trip, PublicTrip? SecondTrip, IReadOnlyList<EntityReviewReactionSummary> Reactions, int AchievementExperience = 0);
-public sealed record CreateEntityReviewRequest(string EntityType, string EntityKey, string ReviewType, int Rating, string Comment, long? TripId, long? SecondTripId, int? TransferMinutes, string? RouteFromStation, string? RouteToStation, string? Dish, decimal? Price);
-public sealed record UpdateEntityReviewRequest(int Rating, string Comment, long? TripId, long? SecondTripId, int? TransferMinutes, string? RouteFromStation, string? RouteToStation, string? Dish, decimal? Price);
+/// <summary>评价正文里被 @ 的用户。MentionedName 是发表时正文中写的名字，
+/// 用于在正文中定位；DisplayName 是当前名字，前端按它渲染。</summary>
+public sealed record EntityReviewMention(string UserId, string DisplayName, string MentionedName);
+public sealed record EntityReviewResponse(long Id, string EntityType, string EntityKey, string ReviewType, string UserId, string DisplayName, string? AvatarUrl, int Rating, string Comment, long? TripId, long? SecondTripId, int? TransferMinutes, string? RouteFromStation, string? RouteToStation, string? Dish, decimal? Price, DateTime CreatedAt, PublicTrip? Trip, PublicTrip? SecondTrip, IReadOnlyList<EntityReviewReactionSummary> Reactions, int AchievementExperience = 0, IReadOnlyList<EntityReviewMention>? Mentions = null);
+public sealed record CreateEntityReviewRequest(string EntityType, string EntityKey, string ReviewType, int Rating, string Comment, long? TripId, long? SecondTripId, int? TransferMinutes, string? RouteFromStation, string? RouteToStation, string? Dish, decimal? Price, IReadOnlyList<string>? MentionUserIds = null);
+public sealed record UpdateEntityReviewRequest(int Rating, string Comment, long? TripId, long? SecondTripId, int? TransferMinutes, string? RouteFromStation, string? RouteToStation, string? Dish, decimal? Price, IReadOnlyList<string>? MentionUserIds = null);
 public sealed record SetEntityReviewReactionRequest(string Emoji);
+public sealed record NotificationResponse(
+    long Id,
+    string Type,
+    string ActorName,
+    string Message,
+    long? TripId,
+    long? ReviewId,
+    string? EntityType,
+    string? EntityKey,
+    DateTime CreatedAt,
+    DateTime? ReadAt);
+public sealed record NotificationPageResponse(
+    IReadOnlyList<NotificationResponse> Items,
+    int UnreadCount,
+    long Total);
+public sealed record NotificationUnreadCountResponse(int UnreadCount);
+public sealed record MarkNotificationsReadRequest(IReadOnlyList<long>? Ids);
 public sealed record EntityCountResponse(string EntityType, string EntityKey, long TotalCount);
+/// <summary>实体综合星级。AverageRating 按评价新鲜度加权、同一用户只算一张
+/// 选票；没有评价时为 null。</summary>
+public sealed record EntityRatingResponse(
+    string EntityType,
+    string EntityKey,
+    double? AverageRating,
+    int ReviewCount,
+    int RaterCount);
 public sealed record EntitySearchResult(string EntityType, string EntityKey, long TripCount);
 public sealed record UserSearchResult(
     string Id,
@@ -147,7 +175,9 @@ public sealed record IntersectionTrip(
     string? AvatarUrl,
     DateTime OccurredAt,
     bool IsStrict,
-    string TrainNumber);
+    string TrainNumber,
+    string FromStation,
+    string ToStation);
 
 public sealed record IntersectionGroup(
     string Kind,
@@ -215,7 +245,11 @@ public sealed record AchievementResponse(
     int UnlockedUserCount,
     double? ProgressCurrent,
     double? ProgressTarget,
+    double? MaxProgressCurrent,
+    double? MaxProgressTarget,
     int Experience,
+    int BaseExperience,
+    bool MaxExperienceReached,
     bool Hidden,
     string? Note,
     string? NarrativeNote,
@@ -240,10 +274,12 @@ public sealed record AchievementUnlockTrip(
     string TrainNumber,
     string FromStation,
     string ToStation,
-    bool IsCurrentUser);
+    bool IsCurrentUser,
+    int Experience);
 
 public sealed record AchievementUnlockTripsResponse(
     string AchievementId,
+    bool HasExperienceVariation,
     IReadOnlyList<AchievementUnlockTrip> Trips);
 
 public sealed record SiteStatistics(
@@ -254,13 +290,36 @@ public sealed record SiteStatistics(
     SitePeriodStatistics TotalMetrics,
     SitePeriodStatistics ThisYearMetrics,
     SitePeriodStatistics ThisMonthMetrics,
-    SitePeriodStatistics ThisWeekMetrics);
+    SitePeriodStatistics ThisWeekMetrics,
+    // 全站出行指标：取值口径与 App「行程趋势」页一致；分箱用固定刻度、末格为开区间，
+    // 只给分布不给行程明细。
+    SiteTripMetrics Metrics);
 
 public sealed record SitePeriodStatistics(
     int TripCount,
     double MileageKm,
     double DurationSeconds,
     double Spending);
+
+/// 直方图的一格，[Lower, Upper) 左闭右开；最后一格是开区间 [Lower, +∞)，Upper 为 null。
+public sealed record SiteMetricBin(
+    double Lower,
+    double? Upper,
+    int Count);
+
+public sealed record SiteMetricDistribution(
+    double? Average,
+    int SampleCount,
+    double BinWidth,
+    IReadOnlyList<SiteMetricBin> Bins);
+
+public sealed record SiteTripMetrics(
+    int TripCount,
+    SiteMetricDistribution SpeedKmh,
+    SiteMetricDistribution MileageKm,
+    SiteMetricDistribution UnitPriceYuanPerKm,
+    SiteMetricDistribution TicketPrice,
+    SiteMetricDistribution DurationMinutes);
 
 public sealed record UserRankingEntry(
     int Rank,

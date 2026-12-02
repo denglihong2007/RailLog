@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:raillog/src/services/api_client.dart';
 import 'package:raillog/src/services/update_service.dart';
@@ -245,12 +245,7 @@ class _AboutPageState extends State<AboutPage> {
                         const _InfoTile(
                           icon: Icons.emoji_events_outlined,
                           title: '西行寺启动子',
-                          subtitle: '提供部分成就',
-                        ),
-                        const _InfoTile(
-                          icon: Icons.cloud_outlined,
-                          title: 'SS7D',
-                          subtitle: '提供下载服务器',
+                          subtitle: '提供部分成就、计算经验梯度',
                         ),
                         const _InfoTile(
                           icon: Icons.data_object_outlined,

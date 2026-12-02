@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:raillog/src/models/train_schedule_stop.dart';
@@ -575,7 +575,7 @@ class _AddTripPageState extends State<AddTripPage> {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: AppSpacing.page,
+      padding: AppSpacing.pageFor(context),
       children: [
         Text('添加行程', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 4),
@@ -633,7 +633,7 @@ class _AddTripPageState extends State<AddTripPage> {
         EntryMethodCard(
           icon: Icons.download_for_offline_outlined,
           title: '从 12306 导入',
-          description: '核验电子发票，导入近 180 天行程并逐条确认',
+          description: '使用设置中保存的登录与核验凭证，导入近 180 天行程并逐条确认',
           onTap: _open12306Import,
         ),
         const SizedBox(height: 12),

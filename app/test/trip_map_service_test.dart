@@ -227,6 +227,33 @@ void main() {
       expect(data.routes.single.points, hasLength(3));
     });
 
+    test('keeps trip ids on the segment entries', () {
+      final index = StationCoordinateIndex.fromCsv(csv);
+      final local = _trip(id: 11, date: DateTime(2026, 1, 1));
+      final synced = _trip(id: 12, date: DateTime(2026, 1, 2), ticketId: 77);
+
+      final data = TripMapService.buildData(
+        [local, synced],
+        index,
+        journeyStations: {
+          local.clientId: const JourneyStations.of(['北京站', '济南西站']),
+          synced.clientId: const JourneyStations.of(['北京站', '济南西站']),
+        },
+      );
+
+      // 同一段路上的两趟车并成一条轨迹，弹窗里的每一行仍要带着自己的行程 id，
+      // 否则点击后无法区分是哪一趟。
+      final route = data.routes.single;
+      expect(route.entries, hasLength(2));
+      final byTrain = {
+        for (final entry in route.entries) entry.trainNumber: entry,
+      };
+      expect(byTrain['G11']!.tripId, 11);
+      expect(byTrain['G11']!.ticketId, isNull);
+      expect(byTrain['G12']!.tripId, 12);
+      expect(byTrain['G12']!.ticketId, 77);
+    });
+
     test('reports missing stations while retaining a drawable route', () {
       final index = StationCoordinateIndex.fromCsv(csv);
       final trip = _trip(
@@ -267,11 +294,7 @@ void main() {
         [trip],
         index,
         journeyStations: {
-          trip.clientId: const JourneyStations.of([
-            '未知站',
-            '济南西站',
-            '上海虹桥站',
-          ]),
+          trip.clientId: const JourneyStations.of(['未知站', '济南西站', '上海虹桥站']),
         },
       );
 
@@ -342,11 +365,7 @@ void main() {
       [longTrip, shortTrip],
       index,
       journeyStations: {
-        longTrip.clientId: const JourneyStations.of([
-          '北京站',
-          '济南西站',
-          '上海虹桥站',
-        ]),
+        longTrip.clientId: const JourneyStations.of(['北京站', '济南西站', '上海虹桥站']),
         shortTrip.clientId: const JourneyStations.of(['北京站', '济南西站']),
       },
     );
@@ -427,8 +446,9 @@ void main() {
       ],
     );
 
-    final journey = (await RouteService.resolveTripStations([trip]))[trip
-        .clientId]!;
+    final journey = (await RouteService.resolveTripStations([
+      trip,
+    ]))[trip.clientId]!;
 
     expect(journey.legRouteNames, hasLength(journey.stations.length - 1));
     expect(journey.legRouteNames, everyElement('京沪高速线'));
@@ -445,19 +465,13 @@ void main() {
     // 这些期望值取自 tools/osm_update/rail_track_geometry.py 的 track_key()，
     // 两边必须逐字一致，否则管线生成的折线一条都查不到。
     test('matches the Python side key format', () {
-      expect(
-        trackKeyOf('京沪高速线', '北京南', '廊坊'),
-        '京沪高速|北京南|廊坊',
-      );
+      expect(trackKeyOf('京沪高速线', '北京南', '廊坊'), '京沪高速|北京南|廊坊');
       expect(
         trackKeyOf('京沪高速铁路', '北京南站', '廊坊站'),
         trackKeyOf('京沪高速线', '北京南', '廊坊'),
       );
       // 站名去「站」后缀、去尾部括号注释、去空白、转小写；线路名只去「线/铁路」后缀。
-      expect(
-        trackKeyOf('宝成线', ' 宝鸡站 (中国铁路) ', '凤州站'),
-        '宝成|宝鸡|凤州',
-      );
+      expect(trackKeyOf('宝成线', ' 宝鸡站 (中国铁路) ', '凤州站'), '宝成|宝鸡|凤州');
       expect(trackKeyOf('Z99次', 'A站', 'B站'), 'z99次|a|b');
     });
   });
@@ -480,7 +494,11 @@ void main() {
     });
 
     test('empty index reports no tracks', () {
-      final track = const RailTrackIndex.empty().findOriented('京沪高速线', '北京南', '廊坊');
+      final track = const RailTrackIndex.empty().findOriented(
+        '京沪高速线',
+        '北京南',
+        '廊坊',
+      );
       expect(track, isNull);
     });
   });
@@ -665,49 +683,90 @@ void main() {
       expect(points.map((point) => point.latitude), contains(34.0));
       // 交点只保留一次。
       expect(
-        points.where((point) => point.latitude == 36.67 && point.longitude == 116.89),
+        points.where(
+          (point) => point.latitude == 36.67 && point.longitude == 116.89,
+        ),
         hasLength(1),
       );
     });
 
-    test('resolves a leg from a later train when the first has no route name', () {
+    test('按线路拆开时不同线路各画一条折线', () {
       final index = StationCoordinateIndex.fromCsv(csv);
-      final unlabeled = _trip(id: 44, date: DateTime(2026, 1, 1));
-      final labeled = _trip(id: 45, date: DateTime(2026, 1, 2));
+      final trip = _trip(id: 43, date: DateTime(2026, 1, 1));
       final tracks = _indexWith({
         '京沪高速线|北京|济南西': [
           [39.9022, 116.4211],
           [38.5, 116.6],
           [36.67, 116.89],
         ],
+        '胶济客专线|济南西|上海虹桥': [
+          [36.67, 116.89],
+          [34.0, 118.5],
+          [31.196, 121.316],
+        ],
       });
 
       final data = TripMapService.buildData(
-        [unlabeled, labeled],
+        [trip],
         index,
         journeyStations: {
-          // 先来的这趟没标线路名，建组时只能给它画直线。
-          unlabeled.clientId: const JourneyStations.of(['北京站', '济南西站']),
-          labeled.clientId: const JourneyStations(
-            stations: ['北京站', '济南西站'],
-            legRouteNames: ['京沪高速铁路'],
+          trip.clientId: const JourneyStations(
+            stations: ['北京站', '济南西站', '上海虹桥站'],
+            legRouteNames: ['京沪高速铁路', '胶济客专线'],
           ),
         },
         tracks: tracks,
+        mergeAcrossLines: false,
       );
 
-      // 后一趟的线路名必须能把整组救回折线，否则这段就白白画成直线了。
-      expect(data.routes, hasLength(1));
-      expect(data.routes.single.points, hasLength(3));
-      expect(
-        data.routes.single.points.map((point) => point.latitude),
-        contains(38.5),
-      );
-      expect(
-        data.routes.single.entries.map((entry) => entry.trainNumber),
-        containsAll(['G44', 'G45']),
-      );
+      // 跨线路合并会让两段变成同一条折线，地图上只能取一种颜色；详情页要按线路
+      // 分色，所以必须拆开。
+      expect(data.routes, hasLength(2));
+      expect(data.routes.map((route) => route.lineName), ['京沪高速铁路', '胶济客专线']);
+      expect(data.routes.map((route) => route.points.length), [3, 3]);
     });
+
+    test(
+      'resolves a leg from a later train when the first has no route name',
+      () {
+        final index = StationCoordinateIndex.fromCsv(csv);
+        final unlabeled = _trip(id: 44, date: DateTime(2026, 1, 1));
+        final labeled = _trip(id: 45, date: DateTime(2026, 1, 2));
+        final tracks = _indexWith({
+          '京沪高速线|北京|济南西': [
+            [39.9022, 116.4211],
+            [38.5, 116.6],
+            [36.67, 116.89],
+          ],
+        });
+
+        final data = TripMapService.buildData(
+          [unlabeled, labeled],
+          index,
+          journeyStations: {
+            // 先来的这趟没标线路名，建组时只能给它画直线。
+            unlabeled.clientId: const JourneyStations.of(['北京站', '济南西站']),
+            labeled.clientId: const JourneyStations(
+              stations: ['北京站', '济南西站'],
+              legRouteNames: ['京沪高速铁路'],
+            ),
+          },
+          tracks: tracks,
+        );
+
+        // 后一趟的线路名必须能把整组救回折线，否则这段就白白画成直线了。
+        expect(data.routes, hasLength(1));
+        expect(data.routes.single.points, hasLength(3));
+        expect(
+          data.routes.single.points.map((point) => point.latitude),
+          contains(38.5),
+        );
+        expect(
+          data.routes.single.entries.map((entry) => entry.trainNumber),
+          containsAll(['G44', 'G45']),
+        );
+      },
+    );
 
     test('两条线路共用同一对坐标时各画各的折线', () {
       // 客专线与普速线在同一个城市各有一个坐标接近的车站，客里表把它们并到一处，
@@ -845,22 +904,25 @@ void main() {
       expect(data.routes.single.direction, TripMapDirection.direction1);
     });
 
-    test('flips an absorbed train when the covering polyline runs the other way', () {
-      final data = buildShadowed(
-        expandedStations: const ['济南西站', '德州东站', '北京站'],
-      );
+    test(
+      'flips an absorbed train when the covering polyline runs the other way',
+      () {
+        final data = buildShadowed(
+          expandedStations: const ['济南西站', '德州东站', '北京站'],
+        );
 
-      final route = data.routes.single;
-      expect(data.routes, hasLength(1));
-      // 折线是 济南西→北京，直线的车次是 北京→济南西，并进去要翻成反向。
-      expect(route.points.first.latitude, 36.67);
-      final byTrain = {
-        for (final entry in route.entries) entry.trainNumber: entry.direction,
-      };
-      expect(byTrain['G70'], TripMapDirection.direction2);
-      expect(byTrain['G71'], TripMapDirection.direction1);
-      expect(route.direction, TripMapDirection.bidirectional);
-    });
+        final route = data.routes.single;
+        expect(data.routes, hasLength(1));
+        // 折线是 济南西→北京，直线的车次是 北京→济南西，并进去要翻成反向。
+        expect(route.points.first.latitude, 36.67);
+        final byTrain = {
+          for (final entry in route.entries) entry.trainNumber: entry.direction,
+        };
+        expect(byTrain['G70'], TripMapDirection.direction2);
+        expect(byTrain['G71'], TripMapDirection.direction1);
+        expect(route.direction, TripMapDirection.bidirectional);
+      },
+    );
   });
 
   test('map HTML uses API proxies and script-safe route data', () {
@@ -896,7 +958,12 @@ void main() {
     expect(html, isNot(contains('/api/amap/service')));
     expect(html, isNot(contains('key=')));
     expect(html, contains("mapStyle: 'amap://styles/dark'"));
-    expect(html, contains("headColor: '#ECFFB1'"));
+    // 频率样式：线宽与颜色都按每段轨迹的经过次数取值（Loca 的属性级样式）。
+    expect(html, contains("'rgba(236,255,177,'"));
+    expect(html, contains("'rgba(255,178,6,'"));
+    expect(html, contains('lineWidth: lineWidthOf'));
+    expect(html, contains('frequency: line.frequency'));
+    expect(html, contains('map-legend-sample'));
     expect(html, isNot(contains('const routes = [{"name":"</script>')));
     expect(html, contains(r'\u003c/script>'));
     expect(html, contains(r'G1\u003cscript>'));
@@ -910,7 +977,13 @@ void main() {
     expect(html, contains('touchZoomCenter: 1'));
     expect(html, contains("hitLine.on('click'"));
     expect(html, contains('route-popup-row'));
+    expect(html, contains('route-popup-summary'));
     expect(html, contains('entry.departureDate'));
+    // 弹窗行把行程 id 送回宿主：移动端走 JavaScriptChannel，Windows 走
+    // WebView2 的 chrome.webview。
+    expect(html, contains("type: 'openTrip'"));
+    expect(html, contains('window.TripMapBridge'));
+    expect(html, contains('window.chrome.webview'));
     expect(
       html,
       contains('train.style.color = directionColor(entry.direction)'),
@@ -931,9 +1004,39 @@ void main() {
       showStationMarkers: false,
     );
     expect(lightHtml, contains("mapStyle: 'amap://styles/whitesmoke'"));
-    expect(lightHtml, contains("headColor: '#7A4B00'"));
-    expect(lightHtml, contains("trailColor: 'rgba(180,72,0,0.68)'"));
+    expect(lightHtml, contains("'rgba(122,75,0,'"));
+    expect(lightHtml, contains("'rgba(180,72,0,'"));
     expect(lightHtml, isNot(contains('new AMap.Marker')));
+  });
+
+  test('按线路着色时用实线折线，不用脉冲图层', () {
+    final route = TripMapRoute(
+      name: '北京站 - 上海虹桥站',
+      lineName: '京沪高速线',
+      color: '#FF0000',
+      entries: const [],
+      fromStation: '北京站',
+      toStation: '上海虹桥站',
+      fromCoordinate: StationCoordinate(latitude: 39.9, longitude: 116.4),
+      toCoordinate: StationCoordinate(latitude: 31.2, longitude: 121.3),
+      points: [
+        StationCoordinate(latitude: 39.9, longitude: 116.4),
+        StationCoordinate(latitude: 31.2, longitude: 121.3),
+      ],
+    );
+
+    final html = buildAmapHtml(
+      [route],
+      darkMode: false,
+      backgroundColor: '#FFFFFF',
+      showStationMarkers: false,
+      colorByRoute: true,
+    );
+
+    expect(html, contains('const colorByRoute = true;'));
+    expect(html, contains('"color":"#FF0000"'));
+    expect(html, contains('strokeColor: route.color'));
+    expect(html, contains("route.color || directionColor(route.direction)"));
   });
 
   group('buildAmapHtml 生成的脚本', () {
@@ -970,9 +1073,8 @@ void main() {
         ],
       );
 
-      final match = RegExp(
-        r'<script>\n([\s\S]*?)\n\s*</script>',
-      ).firstMatch(html);
+      final match = RegExp(r'<script>\n([\s\S]*?)\n\s*</script>')
+          .firstMatch(html);
       expect(match, isNotNull, reason: '没找到内联的 <script> 块');
       expectBalancedBrackets(match!.group(1)!);
     });
@@ -997,6 +1099,8 @@ void main() {
       );
       expect(defaultHtml, contains('features: ["bg","point","road"]'));
       expect(defaultHtml, contains('showLabel: true'));
+      // 样式异步加载后补设一次，文字标注不会「时有时无」。
+      expect(defaultHtml, contains('map.setStatus({ showLabel: true })'));
 
       // 底图地名/POI 不该有悬停高亮——点了没有任何反应，看着能点是骗人的。
       expect(defaultHtml, contains('isHotspot: false'));
@@ -1010,7 +1114,514 @@ void main() {
         contains('features: ["bg","road"]'),
       );
       expect(htmlFor(MapDetailLevel.simplified), contains('showLabel: false'));
+      expect(
+        htmlFor(MapDetailLevel.simplified),
+        contains('map.setStatus({ showLabel: false })'),
+      );
       expect(htmlFor(MapDetailLevel.simplified), isNot(contains('"point"')));
+    });
+  });
+
+  group('buildAmapHtml 播放动画', () {
+    TripMapRoute route() => TripMapRoute(
+      name: '北京站 - 上海虹桥站',
+      entries: const [],
+      direction: TripMapDirection.direction1,
+      fromStation: '北京站',
+      toStation: '上海虹桥站',
+      fromCoordinate: StationCoordinate(latitude: 39.9, longitude: 116.4),
+      toCoordinate: StationCoordinate(latitude: 31.2, longitude: 121.3),
+      points: [
+        StationCoordinate(latitude: 39.9, longitude: 116.4),
+        StationCoordinate(latitude: 31.2, longitude: 121.3),
+      ],
+    );
+
+    TripAnimationPlan plan() {
+      final departure = DateTime(2026, 1, 1, 8);
+      final middle = DateTime(2026, 1, 1, 10, 30);
+      final arrival = DateTime(2026, 1, 1, 13);
+      const beijing = StationCoordinate(latitude: 39.9022, longitude: 116.4211);
+      const shanghai = StationCoordinate(latitude: 31.196, longitude: 121.316);
+      return TripAnimationPlan(
+        departure: departure,
+        arrival: arrival,
+        utcOffsetMinutes: 480,
+        sourceLabel: '历史时刻表',
+        stops: [
+          TripAnimationStop(
+            name: '北京站',
+            coordinate: beijing,
+            time: departure,
+            departure: departure,
+            lineName: '京沪高速线',
+          ),
+          TripAnimationStop(
+            name: '济南西站',
+            coordinate: const StationCoordinate(
+              latitude: 36.67,
+              longitude: 116.89,
+            ),
+            time: middle,
+            arrival: middle,
+            departure: middle,
+            estimated: true,
+            lineName: '京沪高速线',
+          ),
+          TripAnimationStop(
+            name: '上海虹桥站',
+            coordinate: shanghai,
+            time: arrival,
+            arrival: arrival,
+            lineName: '京沪高速线',
+          ),
+        ],
+        moves: [
+          TripAnimationMove(
+            fromIndex: 0,
+            toIndex: 1,
+            start: departure,
+            end: middle,
+            color: '#FF0000',
+            lineName: '京沪高速线',
+            points: const [
+              beijing,
+              StationCoordinate(latitude: 36.67, longitude: 116.89),
+            ],
+          ),
+          TripAnimationMove(
+            fromIndex: 1,
+            toIndex: 2,
+            start: middle,
+            end: arrival,
+            color: '#FF0000',
+            lineName: '京沪高速线',
+            points: const [
+              StationCoordinate(latitude: 36.67, longitude: 116.89),
+              shanghai,
+            ],
+          ),
+        ],
+      );
+    }
+
+    String animatedHtml({
+      NonStopStationDisplay nonStopDisplay = NonStopStationDisplay.normal,
+    }) => buildAmapHtml(
+      [route()],
+      darkMode: false,
+      backgroundColor: '#FFFFFF',
+      // 有动画时站点标记由动画脚本画，底图不再叠一套。
+      showStationMarkers: false,
+      colorByRoute: true,
+      // 详情页的单趟行程地图：不再从线上点出车次。
+      tripLinks: false,
+      animation: plan(),
+      nonStopDisplay: nonStopDisplay,
+    );
+
+    // 不传动画时整段播放代码都不该出现：全量地图用的是脉冲图层，多出播放条
+    // 既没数据可放，还会改变已有的 HTML 行为。
+    test('不传动画时不插入播放条', () {
+      final html = buildAmapHtml(
+        [route()],
+        darkMode: false,
+        backgroundColor: '#FFFFFF',
+        showStationMarkers: true,
+        colorByRoute: true,
+      );
+      expect(html, isNot(contains('const animation =')));
+      expect(html, isNot(contains('id="pb"')));
+      expect(
+        html,
+        contains('map.setFitView(hitLines, false, [48, 48, 48, 48])'),
+      );
+    });
+
+    // 静态地图沿用同一份动画数据，但不播放：不建播放条、不动摄像机，
+    // 也就不能替一条不存在的播放条留出底部空白或抬高比例尺。
+    test('静态地图不为播放条留白，也不生成摄像机', () {
+      final html = buildAmapHtml(
+        [route()],
+        darkMode: false,
+        backgroundColor: '#FFFFFF',
+        showStationMarkers: false,
+        colorByRoute: true,
+        tripLinks: false,
+        animation: plan(),
+        playback: false,
+      );
+      expect(html, contains('const playbackEnabled = false;'));
+      expect(
+        html,
+        contains('map.setFitView(hitLines, false, [48, 48, 48, 48])'),
+      );
+      expect(html, isNot(contains("new AMap.Scale({ position: 'LB'")));
+      // 摄像机代码仍然生成，但整段包在 if (playbackEnabled) 里，静态地图不执行。
+      expect(html, contains('if (playbackEnabled) {'));
+      // 站点圆点仍由动画脚本画，静态地图也看得到整条线路的车站。
+      expect(html, contains('pb-station-dot'));
+    });
+
+    test('传入动画后带上播放条、时间轴与折线色', () {
+      final html = animatedHtml();
+      expect(html, contains('<div class="pb" id="pb" hidden>'));
+      expect(html, contains('id="pb-range"'));
+      expect(html, contains('id="pb-toggle"'));
+      expect(html, contains('const animation = {"departure":'));
+      expect(html, contains('"sourceLabel":"历史时刻表"'));
+      expect(html, contains('"utcOffsetMinutes":480'));
+      // 时刻统一走「时间戳 + 时区偏移」再读 UTC 字段，才会和 App 里显示的一致。
+      expect(html, contains('new Date(value + offsetMs)'));
+      expect(html, contains("date.getUTCHours()"));
+      // 默认倍速与可切换的档位：第一档是真实时间，默认档位从 1 分起步。
+      expect(html, contains('const speeds = [1, 60, 300, 900, 1800];'));
+      expect(html, contains("'1x（1秒=1秒）'"));
+      expect(html, contains("'1秒=30分'"));
+      // 动画地图才建播放器与摄像机，静态地图传 playback:false 整段跳过。
+      expect(html, contains('const playbackEnabled = true;'));
+      expect(html, contains('map.setZoomAndCenter'));
+      // 按线路着色的折线要收进 routePolylines，动画才能把它们压暗。
+      expect(
+        html,
+        contains('polylines.forEach((line) => routePolylines.push(line));'),
+      );
+      expect(html, contains('strokeColor: route.color'));
+      // 底部留出播放条的高度；比例尺和工具栏也要抬到播放条上面。
+      expect(
+        html,
+        contains('map.setFitView(hitLines, false, [48, 150, 48, 48])'),
+      );
+      expect(
+        html,
+        contains("new AMap.Scale({ position: 'LB', offset: [15, 130] })"),
+      );
+      expect(
+        html,
+        contains("new AMap.ToolBar({ position: 'RB', offset: [15, 130] })"),
+      );
+      // 站点圆点按简图的样式画：办客站带中心点、通过站是小空心圈。
+      expect(html, contains('pb-station-dot is-pass'));
+      expect(html, contains('pb-station-dot-core'));
+      expect(html, contains('stop.kind === \'pass\''));
+      // 换线 / 通过 / 停靠三种站点都有类型提示：悬停出冒泡，点击弹窗也写一遍。
+      expect(html, contains('pb-station-tip'));
+      expect(html, contains("'通过站' : '停靠站'"));
+      expect(html, contains("tags.push('换线')"));
+      expect(html, contains('lineChangeAt(index)'));
+      expect(html, contains('stationPopup(stop, index)'));
+      // 换线写明上一条线与下一条线；气泡靠 marker 事件开关，不靠 DOM 悬停。
+      expect(html, contains("' → '"));
+      expect(html, contains('pb-station-tip-line'));
+      expect(html, contains("marker.on('mouseover'"));
+      expect(html, contains("marker.on('mouseout'"));
+      // 播放时列车经过站点自动冒泡，按停靠 / 通过 / 到达区分。
+      expect(html, contains('pb-announce'));
+      expect(html, contains('announceStation(boundary)'));
+      expect(html, contains("'停靠 ' + stop.name"));
+      // 停靠气泡和播放条状态一样，到点后面接「-停N分」，没有时长就不拼。
+      expect(html, contains("'-停' + dwell + '分'"));
+      expect(html, contains("'通过 ' + stop.name"));
+      expect(html, contains("'到达 ' + stop.name"));
+      // 进度条轨道按线路分段着色，滑块圆点跟随当前线路颜色。
+      expect(html, contains("'--track'"));
+      expect(html, contains("'linear-gradient(to right, '"));
+      expect(html, contains("'--thumb', color"));
+      expect(html, contains('var(--track'));
+      expect(html, contains('var(--thumb'));
+      // 地图上站点只是参照，圆点要小一点，别把线路盖住。
+      expect(html, contains('width: 10px; height: 10px; border: 1.5px solid'));
+      expect(html, contains('width: 4.5px; height: 4.5px; margin: -2.25px'));
+      expect(html, contains('width: 7px; height: 7px; border-width: 1.5px'));
+      // 播放条的文本/滑杆按值去重：滑杆用 0–1000 的细档单独判，百分比文字只在
+      // 整数变化时重排，动画不会因为每帧改 DOM 而卡顿。
+      expect(html, contains('bottom: 12px; z-index: 300;'));
+      expect(html, contains('const sliderPos = Math.max(0, Math.min(1000,'));
+      expect(html, contains('if (sliderPos !== lastSliderPos)'));
+      expect(html, contains('if (percent !== lastPercent)'));
+      // 摄像机不再靠「过渡没做完就锁住」和冷却时间：每帧把级别和中心一次写入，
+      // 级别指数逼近，跟随锚点用更短的时间常数。旧的 camBusy / 冷却 / 死区
+      // 会把跟随切成 6Hz 且缩放期间不跟车，正是「一卡一卡」的来源。
+      expect(html, contains('map.setZoomAndCenter(zoom, center, true)'));
+      expect(html, isNot(contains('camBusy')));
+      expect(html, isNot(contains('camCoolUntil')));
+      // 级别稳定时纯跟随只平移，不走缩放通道。
+      expect(html, contains('map.setCenter(center);'));
+      expect(html, contains('Math.exp(-dt / Math.max(60, camDuration() / 3))'));
+      expect(html, contains('Math.exp(-dt / 90)'));
+      // 倍率如实换算成级别，不再额外乘增益：设置里写 2x 画面就是 2 倍。
+      expect(html, isNot(contains('camZoomGain')));
+      expect(
+        html,
+        contains(
+          'const camZoomLevels = (mult) => Math.log(camScale(mult)) / Math.LN2;',
+        ),
+      );
+      // 到站视角按站类型夹住可见高度：倍率相对「铺满整条行程」，1974km 的
+      // 行程算出来约 166km，站和线都看不清；长短行程要落在同一尺度上。
+      expect(html, contains('const CAM_STOP_SPAN_KM = 30;'));
+      expect(html, contains('const CAM_TERMINAL_SPAN_KM = 18;'));
+      expect(html, contains('const CAM_JUNCTION_SPAN_KM = 22;'));
+      expect(html, contains('const CAM_MIN_SPAN_KM = 4;'));
+      expect(html, contains('const camSpanLevel = (spanKm) =>'));
+      expect(html, contains('const camSpanCapOf = (index) =>'));
+      expect(
+        html,
+        contains(
+          'target = Math.max(target, camSpanLevel(camSpanCapOf(focus)));',
+        ),
+      );
+      expect(
+        html,
+        contains('target = Math.min(target, camSpanLevel(CAM_MIN_SPAN_KM));'),
+      );
+      // 放大区按实时秒数折算：固定里程时，长区间在高速档下几秒就冲过上限，
+      // 整趟只在最开始缩放一次。按秒数折算后每个站都能在到站前放大。
+      expect(html, contains('const CAM_ZONE_SECONDS = 4;'));
+      expect(html, contains('const camKmPerSecond = (moveIndex) =>'));
+      expect(
+        html,
+        contains('const byTime = camKmPerSecond(approach) * CAM_ZONE_SECONDS;'),
+      );
+      expect(
+        html,
+        contains(
+          'const byGap = Number.isFinite(gap) && gap > 0 ? gap * share : Infinity;',
+        ),
+      );
+      // 高速档下放大区域只停留一两秒就不放大，避免到站前后反复抽动；阈值跟着
+      // 过渡时长走，用户把过渡调慢后不会刚放大就缩回。
+      expect(
+        html,
+        contains('let realMsLeft = edge / simSpeed / speeds[speedIndex];'),
+      );
+      expect(
+        html,
+        contains('realMsLeft < Math.max(500, camDuration() * 0.8)) {'),
+      );
+      // 剩余时间要算到放大区另一端的边缘：按「离最近边界多远」会在站心取最大、
+      // 两端归零，门槛只在贴着站的瞬间成立，镜头永远来不及动。
+      expect(
+        html,
+        contains('camRadius(focus) + camStopDistance[focus] - distance'),
+      );
+      // 始发/终到只有一侧，放大区可以用满整段，否则可用时间只剩半段。
+      expect(
+        html,
+        contains(
+          'const share = index === 0 || index === stops.length - 1 ? 1 : 0.5;',
+        ),
+      );
+      // 停站时里程不变、时间照走：把剩余停站时间算进来，列车停着镜头不会缩回去；
+      // 终到之后保持终到视角，不再回到普通区间。
+      expect(html, contains('state.stop === focus && state.phase !=='));
+      expect(
+        html,
+        contains(
+          'const dwellFrom = Math.max(currentMs, stopArrival(stops[focus]));',
+        ),
+      );
+      expect(html, contains("if (state.phase !== 'end' &&"));
+      // 连续停站/连续换线：两次放大之间至少要隔「冷却时间」，冷却期内被跳过
+      // 的站之后不再补放大。
+      expect(
+        html,
+        contains(
+          'const CAM_COOLDOWN_MS = Math.max(0, Number(view.cooldownMs) || 0);',
+        ),
+      );
+      expect(html, contains('let camLastZoomAt = -Infinity;'));
+      expect(
+        html,
+        contains('if (Date.now() - camLastZoomAt < CAM_COOLDOWN_MS) {'),
+      );
+      expect(html, contains('"cooldownMs":1500'));
+      // 两站放大区域重叠时离得近的优先，换线/起终到只在同样近时压过经停站，
+      // 远方的换线站不会抢掉脚下经停站的放大。
+      expect(
+        html,
+        contains(
+          'if (gap < bestGap || (gap === bestGap && priority > bestPriority)) {',
+        ),
+      );
+      // 基准缩放要等底图 fitView 生效后再读，否则自动缩放会拿初始的 4.5 级做
+      // 基准，到站时反而越缩越远。
+      expect(html, contains('let camBaseZoom = map.getZoom();'));
+      expect(html, contains('const camCalibrate'));
+      expect(html, contains('const CAM_MAX_ZOOM = 17.5;'));
+      // 跟随模式只剩图标居中，智能跟随的分支已经删掉。
+      expect(html, contains("const following = view.follow === 'centered';"));
+      expect(html, isNot(contains('smart')));
+      // 初始倍率要真正作用到基准级别上：整条行程铺满视野太小，普通区间
+      // 的默认视角按用户设置的初始倍率放大。
+      expect(html, contains('camZoomLevels(view.initialZoom)'));
+      // 地图 API 返回 LngLat 对象、路径点是数组；插值前要统一成数组，
+      // 否则按下标取到 undefined，锚点变 NaN，镜头只缩放不平移
+      // （表现为「居中跟随没生效」）。
+      expect(html, contains('const camToPoint = (value) =>'));
+      expect(html, contains("if (typeof value.getLng === 'function')"));
+      expect(html, contains('return camToPoint(map.containerToLngLat('));
+      // 播放条压在底部：可见区域的高度按实测的播放条高度扣掉，不能用画布中心。
+      expect(html, contains('let camPadBottom = 0;'));
+      expect(html, contains('const camVisibleCenter = () =>'));
+      // 播放条高度只有运行起来才量得到：先按实测值重新 fitView，再把整条线路
+      // 的可见区域中心缩放后放回可见区域中心，初始视角不会被条子吃掉一截。
+      expect(
+        html,
+        contains(
+          'const camFitTargets = routePolylines.length ? routePolylines : null;',
+        ),
+      );
+      expect(
+        html,
+        contains(
+          'map.setFitView(camFitTargets, true, [48, camPadBottom, 48, 48])',
+        ),
+      );
+      // 播放前是整条线路铺满可见区域，初始倍率不在这里生效；点播放后
+      // 由 camUpdate 从 camFitZoom 平滑拉到 camBaseZoom。
+      expect(html, contains('const camApplyInitial = () =>'));
+      expect(
+        html,
+        contains('camApply(camFitZoom, camLift(anchor, camFitZoom), null)'),
+      );
+      expect(html, contains('let camFitZoom = camBaseZoom;'));
+      // 镜头出错只停镜头，不能把播放循环一起带走。
+      expect(html, contains('camFailed = true;'));
+      expect(html, contains('if (!camFailed) {'));
+      // 播放键按下即切换：内嵌 WebView 的第一次点击有时只用于聚焦。
+      expect(
+        html,
+        contains("pbToggle.addEventListener('pointerdown', (event) => {"),
+      );
+      expect(html, contains('let skipNextClick = false;'));
+      // 缩放与跟随时中心要抬到可见区域正中，所以 lift 要按缩放后的级别折算。
+      expect(html, contains('const camLift = (point, nextZoom) =>'));
+      expect(
+        html,
+        contains('camApply(camZoom, camLift(camAnchor, camZoom), camAnchor)'),
+      );
+      expect(html, contains('if (!camStarted) return;'));
+      expect(html, contains('camStarted = true;'));
+      expect(html, contains("window.addEventListener('resize'"));
+      expect(html, contains('"initialZoom":'));
+      // 列车图标：圆点按 border-box 算尺寸，圆心才落在锚点上；箭头停站时
+      // 朝下一段而不是拨回正北，圆点和箭头不会看起来错开。
+      expect(
+        html,
+        contains(
+          'box-sizing: border-box; width: 12px; height: 12px; border: 2px solid',
+        ),
+      );
+      expect(html, contains('angle: bearingAt(moves[0], 0)'));
+      expect(html, contains('angle: index < moves.length - 1'));
+    });
+
+    test('隐藏不停靠站时始终保留接算站，不再有独立开关', () {
+      final html = animatedHtml(nonStopDisplay: NonStopStationDisplay.hidden);
+      expect(html, contains('"nonStopDisplay":"hidden"'));
+      expect(html, isNot(contains('showJunction')));
+      expect(html, contains("view.nonStopDisplay === 'hidden'"));
+      expect(html, contains('!junction'));
+    });
+
+    // 浅色模式下播放条、冒泡和车站弹窗要整体翻成白底深字，深色模式保持原样。
+    test('播放条跟随深浅色主题', () {
+      final light = animatedHtml();
+      expect(light, contains('.pb { background: rgba(255,255,255,.96)'));
+      expect(
+        light,
+        contains('.pb-station-tip { border-color: rgba(22,24,28,.12)'),
+      );
+      expect(
+        light,
+        contains('.pb-announce { border-color: rgba(22,24,28,.12)'),
+      );
+
+      final dark = buildAmapHtml(
+        [route()],
+        darkMode: true,
+        backgroundColor: '#0B1220',
+        showStationMarkers: false,
+        colorByRoute: true,
+        tripLinks: false,
+        animation: plan(),
+      );
+      expect(dark, isNot(contains('rgba(255,255,255,.96)')));
+      expect(dark, contains('.pb { position: absolute'));
+    });
+
+    // 单趟行程的详情地图不需要从线上点出车次与日期：透明命中线只留给
+    // fitView 用，点击一律不挂。
+    test('tripLinks 为假时不挂线路点击弹窗', () {
+      final html = animatedHtml();
+      expect(html, contains('const tripLinks = false;'));
+      expect(
+        html,
+        contains("if (tripLinks) hitLine.on('click', openRoutePopup);"),
+      );
+      expect(html, contains("cursor: tripLinks ? 'pointer' : 'default'"));
+    });
+
+    // 往回拖进度条时，画到后面的「已走过」折线必须收回去；否则轨迹只增不减，
+    // 往回拖剩下一条残线。高德 2.0 的 Polyline#setPath([]) 会走 error 分支、
+    // 保留旧几何，清空只能把折线从地图上摘掉。
+    test('未走过的区间把折线从地图上摘掉，而不是 setPath 空数组', () {
+      final html = animatedHtml();
+      expect(html, isNot(contains('setPath([])')));
+      expect(html, isNot(contains('clearDrawn')));
+      expect(html, contains('map.remove([entry.casing, entry.line]);'));
+      expect(html, contains('map.add([entry.casing, entry.line]);'));
+      // 一开始不入图：没走过的区间不该有折线对象占着渲染层。
+      expect(html, contains('shown: false'));
+    });
+
+    // 停站跨过下一段发车时刻时，以前只按「下一段是否已发车」判断停站，列车
+    // 位置留在上一站，轨迹却把下一段整段画满——每个停站后面都拖着一截残线。
+    test('停站按本段到点判断，不依赖下一段的发车时刻', () {
+      final html = animatedHtml();
+      expect(
+        html,
+        contains("phase: index === moves.length - 1 ? 'end' : 'dwell',"),
+      );
+      expect(html, isNot(contains('timeMs < moves[index + 1].start')));
+    });
+
+    // 已经走完、当前时刻又不在它这段里的区间要整段画满；还没走到的区间里程为
+    // 0，由 applyDrawn 摘掉折线。停在站上过一会儿才发车时也不会多出一截。
+    test('走完的区间整段画满，没到的区间摘掉折线', () {
+      final html = animatedHtml();
+      expect(html, contains('distance = moves[index].length + 0.001;'));
+      expect(html, contains("(index === state.move && state.phase !== 'run')"));
+      expect(html, contains('if (distance <= 0) {'));
+    });
+
+    test('带动画的脚本括号同样配平', () {
+      final match = RegExp(r'<script>\n([\s\S]*?)\n\s*</script>')
+          .firstMatch(animatedHtml());
+      expect(match, isNotNull, reason: '没找到内联的 <script> 块');
+      expectBalancedBrackets(match!.group(1)!);
+    });
+
+    // 站名是用户录入的，可能带尖括号；动画 JSON 同样要按 \u003c 转义，否则
+    // 站名里的 `</script>` 会提前截断脚本。
+    test('动画 JSON 也做尖括号转义', () {
+      final hostile = TripAnimationPlan(
+        departure: plan().departure,
+        arrival: plan().arrival,
+        utcOffsetMinutes: 480,
+        sourceLabel: '</script>',
+        stops: plan().stops,
+        moves: plan().moves,
+      );
+      final escaped = buildAmapHtml(
+        [route()],
+        darkMode: false,
+        backgroundColor: '#FFFFFF',
+        showStationMarkers: false,
+        animation: hostile,
+      );
+      expect(escaped, contains(r'\u003c/script>'));
     });
   });
 
@@ -1129,9 +1740,7 @@ void expectBalancedBrackets(String source) {
       }
       continue;
     }
-    if (char == '/' &&
-        index + 1 < source.length &&
-        source[index + 1] == '/') {
+    if (char == '/' && index + 1 < source.length && source[index + 1] == '/') {
       while (index < source.length && source[index] != '\n') {
         index++;
       }
@@ -1142,11 +1751,7 @@ void expectBalancedBrackets(String source) {
       continue;
     }
     if (closers.contains(char)) {
-      expect(
-        stack,
-        isNotEmpty,
-        reason: '第 $line 行多出一个 $char（前面没有对应的开括号）',
-      );
+      expect(stack, isNotEmpty, reason: '第 $line 行多出一个 $char（前面没有对应的开括号）');
       final (opened, openedLine) = stack.removeLast();
       expect(
         matching[opened],
@@ -1158,7 +1763,8 @@ void expectBalancedBrackets(String source) {
   expect(
     stack,
     isEmpty,
-    reason: '这些括号没闭合：'
+    reason:
+        '这些括号没闭合：'
         '${stack.map((entry) => '第 ${entry.$2} 行的 ${entry.$1}').join('、')}',
   );
 }
@@ -1188,8 +1794,10 @@ TripRecord _trip({
   String fromStation = '北京站',
   String toStation = '上海虹桥站',
   List<ViaRouteSegment>? segments,
+  int? ticketId,
 }) => TripRecord(
   id: id,
+  ticketId: ticketId,
   trainNumber: 'G$id',
   fromStation: fromStation,
   toStation: toStation,

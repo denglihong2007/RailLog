@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:raillog/src/models/ticket_12306_order.dart';
 import 'package:raillog/src/pages/import_email_page.dart';
@@ -73,7 +73,10 @@ void main() {
       ],
     );
 
-    await pumpNarrow(tester, ImportEmailPage(service: service));
+    await pumpNarrow(
+      tester,
+      ImportEmailPage(service: service, existingOrderLookup: _noExistingTrips),
+    );
 
     expect(find.text('选择待导入车票'), findsOneWidget);
     expect(find.text('已读取 1 封邮件，找到 2 张车票'), findsOneWidget);
@@ -95,13 +98,68 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('改签、候补兑现的车票可以勾选，并保留状态标签', (tester) async {
+    final service = _FakeMailImportService(
+      messages: [
+        MailMessageSummary(
+          uid: 2,
+          remoteId: '2',
+          subject: '网上购票系统-用户改签通知',
+          from: '12306@rails.com.cn',
+          date: DateTime(2026, 5, 2, 10, 6),
+          messageId: 'm2@example.com',
+        ),
+      ],
+      batches: [
+        MailTicketBatch(
+          uid: 2,
+          orders: [
+            _order(
+              id: 'reschedule',
+              trainCode: 'D2286',
+              fromStation: '天津站',
+              toStation: '北京南',
+              startTime: DateTime(2026, 5, 2, 10, 34),
+              statusText: '改签',
+            ),
+            _order(
+              id: 'waitlist',
+              trainCode: 'C2201',
+              fromStation: '北京西站',
+              toStation: '保定东站',
+              startTime: DateTime(2026, 5, 3, 8, 12),
+              statusText: '候补兑现',
+            ),
+          ],
+        ),
+      ],
+    );
+
+    await pumpNarrow(
+      tester,
+      ImportEmailPage(service: service, existingOrderLookup: _noExistingTrips),
+    );
+
+    // 两张都是可以导入的新车票，但状态要留在卡片上提醒用户。
+    expect(find.text('改签'), findsOneWidget);
+    expect(find.text('候补兑现'), findsOneWidget);
+
+    await tester.tap(find.text('D2286'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择 1 / 2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('没有 12306 邮件时显示空状态', (tester) async {
     final service = _FakeMailImportService(
       messages: const [],
       batches: const [],
     );
 
-    await pumpNarrow(tester, ImportEmailPage(service: service));
+    await pumpNarrow(
+      tester,
+      ImportEmailPage(service: service, existingOrderLookup: _noExistingTrips),
+    );
 
     expect(find.text('近两年没有找到 12306 购票通知邮件'), findsOneWidget);
     expect(find.text('暂无可导入车票'), findsOneWidget);
@@ -154,3 +212,6 @@ class _FakeMailImportService extends MailImportService {
     List<MailMessageSummary> messages,
   ) async => batches;
 }
+
+Future<Set<String>> _noExistingTrips(Iterable<Ticket12306Order> orders) async =>
+    const {};

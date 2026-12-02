@@ -16,10 +16,19 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 2.7.2+1
+#
+# 构建号（+ 后面那个数）只增不减。Android 用 --split-per-abi 打包时，
+# Flutter 会把 versionCode 覆盖为「ABI 编号 × 1000 + 构建号」
+# （armeabi-v7a = 1、arm64-v8a = 2、x86_64 = 4），minor 和 patch 不参与计算：
+# 2.8.1+1 相对 2.8.0+3 仍然是降级。构建号回退后，已安装旧版的用户会报
+# 「无法降级安装」（INSTALL_FAILED_VERSION_DOWNGRADE）。
+#
+# 2.8.0 实际发出去的是 +3：当时 +1 比 2.7.3+2 小，装不上，用
+# --build-number=3 重编后覆盖了产物，没有回写本文件。所以下一个版本至少 +4。
+version: 2.11.0+6
 
 environment:
-  sdk: ^3.12.2
+  sdk: ^3.14.0
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -30,16 +39,14 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_localizations:
-    sdk: flutter
   flutter_svg: ^2.2.1
   flutter_markdown_plus: ^1.0.5
-  dynamic_color: ^1.8.1
+  dynamic_color: ^2.1.0
   shared_preferences: ^2.5.4
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
+  cupertino_icons: ^2.0.0
   json_annotation: ^4.9.0
   path: ^1.9.1
   path_provider: ^2.1.5
@@ -53,7 +60,7 @@ dependencies:
   url_launcher: ^6.3.2
   image_picker: ^1.2.1
   fl_chart: ^1.1.1
-  cached_network_image: ^3.4.1
+  cached_network_image: ^4.0.7
   excel: ^4.0.6
   # 电子发票导入：OFD 是 ZIP 包，PDF 内嵌的 XBRL 附件需要解压后按 XML 读取。
   archive: ^3.6.1
@@ -62,11 +69,12 @@ dependencies:
   # 而 excel 4.0.6 要求 xml >=5.0.0 <7.0.0，两者区间无交集。
   pdf: ^3.12.0
   file_selector: ^1.0.4
-  file_saver: ^0.4.0
+  file_saver: ^0.7.0
   webview_flutter: ^4.14.1
   webview_windows: ^0.4.0
   confetti: ^0.8.0
   enough_convert: ^1.7.1
+  material_ui: ^1.11.0
 
 dev_dependencies:
   flutter_test:
@@ -91,8 +99,13 @@ flutter:
     - assets/db/routes.db
     - assets/db/coordinates.csv
     - assets/db/rail_tracks.db
+    # 12306 车站字典的内置副本，网络拿不到时兜底。重新生成用
+    # tools/fetch_station_names.py。
+    - assets/db/station_name.js
     - assets/icon/icon.png
     - assets/level/
+    # 设置页「展示样式」的示例票面，由 api 端渲染后压成 webp。
+    - assets/images/ticket_samples/
     # 手账字体只声明这两个子集文件，不要写 assets/fonts/ 目录：
     # HVCB.TTF 已由下方 fonts: 段声明，目录写法会让它被打包两次。
     # 重新生成用 tools/build_journal_fonts.py。

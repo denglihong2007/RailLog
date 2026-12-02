@@ -53,6 +53,10 @@ export interface AnnouncementInput {
   sortOrder: number
 }
 
+export interface AdminNotificationResult {
+  recipientCount: number
+}
+
 export interface AdminUserSummary {
   id: string
   email: string
@@ -256,6 +260,57 @@ export interface AdminReviewPage {
   total: number
 }
 
+export interface AdminReviewReaction {
+  reviewId: number
+  userId: string
+  displayName: string
+  email: string | null
+  avatarUrl: string | null
+  emoji: string
+  createdAt: string
+}
+
+export interface AdminReaction {
+  reviewId: number
+  entityType: string
+  entityKey: string
+  reviewType: string
+  reviewRating: number
+  reviewComment: string
+  reviewCreatedAt: string
+  reviewAuthorId: string
+  reviewAuthorName: string
+  reviewAuthorEmail: string | null
+  userId: string
+  displayName: string
+  email: string | null
+  avatarUrl: string | null
+  emoji: string
+  createdAt: string
+}
+
+export interface AdminReactionPage {
+  total: number
+  items: AdminReaction[]
+}
+
+export interface AdminReviewUser {
+  userId: string
+  displayName: string
+  email: string | null
+  avatarUrl: string | null
+  reviewCount: number
+  receivedReactionCount: number
+  givenReactionCount: number
+  averageRating: number | null
+  latestReviewAt: string | null
+}
+
+export interface AdminReviewUserPage {
+  total: number
+  items: AdminReviewUser[]
+}
+
 export interface AdminOverviewCounts {
   users: number
   newUsers: number
@@ -335,6 +390,47 @@ export interface AdminDuplicateResolveResult {
   groups: number
   deletedTrips: number
   affectedUsers: number
+}
+
+export interface AdminRollingStockItem {
+  value: string
+  tripCount: number
+  userCount: number
+  deletedTripCount: number
+}
+
+export interface AdminRollingStockPage {
+  totalValues: number
+  totalTrips: number
+  totalUsers: number
+  items: AdminRollingStockItem[]
+}
+
+export interface AdminRollingStockReplaceValue {
+  value: string
+  resultValue: string | null
+  tripCount: number
+  userCount: number
+  deletedTripCount: number
+}
+
+export interface AdminRollingStockReplaceResult {
+  applied: boolean
+  totalValues: number
+  totalTrips: number
+  totalUsers: number
+  deletedTrips: number
+  notifiedUsers: number
+  truncated: boolean
+  items: AdminRollingStockReplaceValue[]
+}
+
+export interface AdminRollingStockReplaceInput {
+  find: string
+  replace: string
+  caseSensitive: boolean
+  dryRun: boolean
+  notifyUsers: boolean
 }
 
 export interface AdminOverview {
@@ -459,7 +555,6 @@ export interface AdminBackupOverview {
   intervalDays: number
   keepCount: number
   items: AdminBackupFile[]
-  encrypted: boolean
 }
 
 export interface AdminTimetableVersion {
@@ -644,6 +739,12 @@ export const api = {
       method: 'DELETE',
     })
   },
+  sendNotification(message: string, allUsers: boolean, userIds: string[]) {
+    return request<AdminNotificationResult>('/api/admin/notifications', {
+      method: 'POST',
+      body: JSON.stringify({ message, allUsers, userIds }),
+    })
+  },
   users(
     query: string,
     level: number | null,
@@ -715,6 +816,20 @@ export const api = {
       method: 'POST',
     })
   },
+  rollingStocks(query: string, offset: number, limit: number) {
+    const params = new URLSearchParams({
+      offset: String(offset),
+      limit: String(limit),
+    })
+    if (query) params.set('query', query)
+    return request<AdminRollingStockPage>(`/api/admin/rolling-stocks?${params}`)
+  },
+  replaceRollingStocks(input: AdminRollingStockReplaceInput) {
+    return request<AdminRollingStockReplaceResult>('/api/admin/rolling-stocks/replace', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
   ticketPasswordStatus() {
     return request<AdminTicketPasswordStatus>('/api/admin/ticket-password')
   },
@@ -734,6 +849,7 @@ export const api = {
     query: string
     entityType: string
     reviewType: string
+    userId?: string
     offset: number
     limit: number
     sort?: SortState | null
@@ -743,6 +859,7 @@ export const api = {
         query: filters.query,
         entityType: filters.entityType,
         reviewType: filters.reviewType,
+        userId: filters.userId ?? '',
         offset: String(filters.offset),
         limit: String(filters.limit),
       }),
@@ -752,6 +869,61 @@ export const api = {
   },
   deleteReview(id: number) {
     return request<void>(`/api/admin/reviews/${id}`, { method: 'DELETE' })
+  },
+  updateReview(id: number, rating: number, comment: string) {
+    return request<void>(`/api/admin/reviews/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ rating, comment }),
+    })
+  },
+  reviewReactions(reviewId: number) {
+    return request<AdminReviewReaction[]>(`/api/admin/reviews/${reviewId}/reactions`)
+  },
+  deleteReviewReaction(reviewId: number, userId: string) {
+    return request<void>(
+      `/api/admin/reviews/${reviewId}/reactions/${encodeURIComponent(userId)}`,
+      { method: 'DELETE' },
+    )
+  },
+  reactions(filters: {
+    query: string
+    emoji: string
+    entityType: string
+    reactorId?: string
+    authorId?: string
+    offset: number
+    limit: number
+    sort?: SortState | null
+  }) {
+    const params = withSort(
+      new URLSearchParams({
+        query: filters.query,
+        emoji: filters.emoji,
+        entityType: filters.entityType,
+        reactorId: filters.reactorId ?? '',
+        authorId: filters.authorId ?? '',
+        offset: String(filters.offset),
+        limit: String(filters.limit),
+      }),
+      filters.sort ?? null,
+    )
+    return request<AdminReactionPage>(`/api/admin/reactions?${params}`)
+  },
+  reviewUsers(filters: {
+    query: string
+    offset: number
+    limit: number
+    sort?: SortState | null
+  }) {
+    const params = withSort(
+      new URLSearchParams({
+        query: filters.query,
+        offset: String(filters.offset),
+        limit: String(filters.limit),
+      }),
+      filters.sort ?? null,
+    )
+    return request<AdminReviewUserPage>(`/api/admin/review-users?${params}`)
   },
   achievements() {
     return request<AdminAchievementOverview>('/api/admin/achievements')
@@ -834,4 +1006,47 @@ export const api = {
   timetableUpstream() {
     return request<AdminTimetableUpstream>('/api/admin/timetable-sync/upstream')
   },
+  oauthClients() {
+    return request<OAuthClientSummary[]>('/api/admin/oauth/clients')
+  },
+  createOAuthClient(input: CreateOAuthClientInput) {
+    return request<CreateOAuthClientResult>('/api/admin/oauth/clients', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+  revokeOAuthClient(clientId: string) {
+    return request<void>(
+      `/api/admin/oauth/clients/${encodeURIComponent(clientId)}/revoke`,
+      { method: 'POST' },
+    )
+  },
+}
+
+export interface OAuthClientSummary {
+  clientId: string
+  name: string
+  logoUrl: string | null
+  redirectUris: string[]
+  scopes: string[]
+  publicClient: boolean
+  createdAt: string
+  revokedAt: string | null
+}
+
+export interface CreateOAuthClientInput {
+  name: string
+  logoUrl: string | null
+  redirectUris: string[]
+  scopes: string[]
+  publicClient: boolean
+}
+
+export interface CreateOAuthClientResult {
+  clientId: string
+  clientSecret: string | null
+  name: string
+  redirectUris: string[]
+  scopes: string[]
+  publicClient: boolean
 }

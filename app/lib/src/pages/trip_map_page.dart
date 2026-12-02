@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/journey_stations.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/services/db_helper.dart';
@@ -10,10 +10,21 @@ import 'package:raillog/src/widgets/trip_map_webview.dart';
 
 enum _DatePreset { all, thisYear, recentYear, custom }
 
+/// 打开地图弹窗里的某趟行程。返回 `true` 表示行程被改动过（例如删除），
+/// 地图需要重新读取数据。
+typedef TripMapTripOpener = Future<bool?> Function(
+  BuildContext context,
+  TripMapTripRef trip,
+);
+
 class TripMapPage extends StatefulWidget {
-  const TripMapPage({super.key, this.trips});
+  const TripMapPage({super.key, this.trips, this.openTrip});
 
   final List<TripRecord>? trips;
+
+  /// 弹窗行点击后的跳转方式。自己的地图打开本地详情，他人主页的地图打开
+  /// 只读的公开详情——要不要区分的决定权在调用方。为空时弹窗行不可点。
+  final TripMapTripOpener? openTrip;
 
   @override
   State<TripMapPage> createState() => _TripMapPageState();
@@ -29,6 +40,19 @@ class _TripMapPageState extends State<TripMapPage> {
   void initState() {
     super.initState();
     _sourceFuture = _loadSource();
+    // 底图显示层级（文字标注、POI）改在设置里，回到地图要立刻生效，
+    // 不能等下次重新打开页面。
+    MapSettings.instance.addListener(_onMapSettingsChanged);
+  }
+
+  @override
+  void dispose() {
+    MapSettings.instance.removeListener(_onMapSettingsChanged);
+    super.dispose();
+  }
+
+  void _onMapSettingsChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<_MapSourceData> _loadSource() async {
@@ -60,6 +84,15 @@ class _TripMapPageState extends State<TripMapPage> {
     final future = _loadSource();
     setState(() => _sourceFuture = future);
     await future;
+  }
+
+  Future<void> _openTrip(TripMapTripRef trip) async {
+    final opener = widget.openTrip;
+    if (opener == null || !mounted) return;
+    final changed = await opener(context, trip);
+    // 行程被删掉后地图还拿着旧数据，重新读一遍；只是看了一眼就不用刷新，
+    // 免得每次返回都闪一次加载态。
+    if (changed == true && mounted) await _retry();
   }
 
   @override
@@ -119,6 +152,7 @@ class _TripMapPageState extends State<TripMapPage> {
                     )
                   : TripMapWebView(
                       backgroundColor: theme.colorScheme.surface,
+                      onOpenTrip: _openTrip,
                       html: buildAmapHtml(
                         data.routes,
                         darkMode: isDark,
@@ -259,9 +293,8 @@ class _FilterBar extends StatelessWidget {
             const SizedBox(width: 12),
             Text(
               '${data.mappedTripCount}/${data.tripCount} 段轨迹',
-              style: Theme.of(
-                context,
-              ).textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant),
+              style: Theme.of(context).textTheme.labelMedium
+                  ?.copyWith(color: colors.onSurfaceVariant),
             ),
             if (data.missingStations.isNotEmpty) ...[
               const SizedBox(width: 6),

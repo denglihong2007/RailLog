@@ -2,32 +2,40 @@ import 'dart:io';
 
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:raillog/src/models/public_user_dashboard.dart';
 import 'package:raillog/src/models/route_station.dart';
 import 'package:raillog/src/models/train_model_parser.dart';
+import 'package:raillog/src/models/timetable_version.dart';
 import 'package:raillog/src/models/trip_record.dart';
+import 'package:raillog/src/models/trip_schedule_times.dart';
+import 'package:raillog/src/models/via_route_reversal.dart';
 import 'package:raillog/src/pages/manual_trip_page.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
-import 'package:raillog/src/pages/trip_map_page.dart';
+import 'package:raillog/src/pages/settings/ticket_generator_settings_page.dart';
 import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/engagement_prompt_service.dart';
 import 'package:raillog/src/services/entity_review_service.dart';
 import 'package:raillog/src/services/entity_review_navigation.dart';
+import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/public_trip_service.dart';
 import 'package:raillog/src/services/route_service.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/ticket_generator_service.dart';
 import 'package:raillog/src/services/ticket_generator_settings.dart';
 import 'package:raillog/src/services/ticket_display_policy.dart';
-import 'package:raillog/src/services/trip_detail_settings.dart';
+import 'package:raillog/src/services/trip_pass_time_store.dart';
+import 'package:raillog/src/services/trip_schedule_time_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/cached_avatar.dart';
 import 'package:raillog/src/widgets/engagement_prompt.dart';
 import 'package:raillog/src/widgets/entity_review_card.dart';
 import 'package:raillog/src/widgets/login_required_view.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
+import 'package:raillog/src/widgets/trip_details/timetable_correction_dialog.dart';
+import 'package:raillog/src/widgets/trip_details/trip_via_route_map.dart';
+import 'package:raillog/src/widgets/trip_details/via_route_style.dart';
 import 'package:raillog/src/widgets/user_level_badge.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -36,6 +44,15 @@ const _tripLoginRequiredMessage = '登录后查看';
 class TripRecordDetailsPage extends StatefulWidget {
   const TripRecordDetailsPage({super.key, required this.tripId})
     : publicTicketId = null,
+      lookupTicketId = null,
+      onOwnerTap = null;
+
+  /// 按服务端行程 ID 打开自己的行程。通知里记录的是 `ticketId`，
+  /// 本地行主键与它并不相同，不能直接当成 [tripId] 用。
+  const TripRecordDetailsPage.forTicket({super.key, required int ticketId})
+    : tripId = null,
+      publicTicketId = null,
+      lookupTicketId = ticketId,
       onOwnerTap = null;
 
   const TripRecordDetailsPage.public({
@@ -43,10 +60,12 @@ class TripRecordDetailsPage extends StatefulWidget {
     required int ticketId,
     this.onOwnerTap,
   }) : tripId = null,
-       publicTicketId = ticketId;
+       publicTicketId = ticketId,
+       lookupTicketId = null;
 
   final int? tripId;
   final int? publicTicketId;
+  final int? lookupTicketId;
   final VoidCallback? onOwnerTap;
 
   bool get isReadOnly => publicTicketId != null;
@@ -70,6 +89,11 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
     if (publicTicketId != null) {
       final details = await PublicTripService.fetch(publicTicketId);
       return _LoadedTrip.public(details);
+    }
+    final lookupTicketId = widget.lookupTicketId;
+    if (lookupTicketId != null) {
+      final trip = await DbHelper.instance.getTripByTicketId(lookupTicketId);
+      return trip == null ? null : _LoadedTrip.local(trip);
     }
     final trip = await DbHelper.instance.getTripById(widget.tripId!);
     return trip == null ? null : _LoadedTrip.local(trip);
@@ -122,9 +146,8 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _isDeleting = false);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('删除失败：$error')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('删除失败：$error')));
     }
   }
 
@@ -267,7 +290,7 @@ class _TripDetailsContent extends StatelessWidget {
                     settings.displayStyle,
                   );
                   if (displayStyle == TicketDisplayStyle.md3) {
-                    return M3Reveal(child: _DetailsTicket(trip: trip));
+                    return M3Reveal(child: DetailsTicketCard(trip: trip));
                   }
                   if (!SessionService.instance.isSignedIn) {
                     return const M3Reveal(child: _TripLoginRequired());
@@ -410,20 +433,9 @@ class _TripDetailsContent extends StatelessWidget {
                 _DetailsSection(
                   icon: Icons.alt_route,
                   title: '经由线路 · ${trip.viaRouteSegments.length} 段',
-                  trailing: trip.viaRouteSegments.isEmpty
-                      ? null
-                      : IconButton(
-                          tooltip: '查看单次行程轨迹',
-                          onPressed: () => Navigator.of(context).push(
-                            m3PageRoute(
-                              builder: (_) => TripMapPage(trips: [trip]),
-                            ),
-                          ),
-                          icon: const Icon(Icons.map_outlined),
-                        ),
                   child: trip.viaRouteSegments.isEmpty
                       ? const Text('未记录')
-                      : _ViaRouteDiagram(trip: trip),
+                      : _ViaRouteDisplay(trip: trip),
                 ),
               _DetailsSection(
                 icon: Icons.notes_outlined,
@@ -660,9 +672,8 @@ class _PublicOwnerBanner extends StatelessWidget {
                   displayBio,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(color: colors.onSurfaceVariant),
                 ),
               ],
             ),
@@ -768,15 +779,13 @@ class _GeneratedTicketPanelState extends State<_GeneratedTicketPanel>
         bytes: bytes,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('车票图片已保存\n保存位置：$path')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('车票图片已保存\n保存位置：$path')));
       saved = true;
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('保存失败：$error')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('保存失败：$error')));
     } finally {
       if (mounted) setState(() => _savingImage = false);
     }
@@ -838,9 +847,8 @@ class _GeneratedTicketPanelState extends State<_GeneratedTicketPanel>
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: download.key));
                 if (!mounted) return;
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(const SnackBar(content: Text('Key 已复制')));
+                ScaffoldMessenger.of(context)
+                    .showSnackBar(const SnackBar(content: Text('Key 已复制')));
               },
               icon: const Icon(Icons.copy_outlined),
               label: const Text('复制 Key'),
@@ -883,20 +891,17 @@ class _GeneratedTicketPanelState extends State<_GeneratedTicketPanel>
         }
       }
       if (!opened && mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('无法打开购买链接')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('无法打开购买链接')));
       }
     } on TicketGeneratorException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message)));
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('创建下载 Key 失败：$error')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('创建下载 Key 失败：$error')));
     } finally {
       if (mounted) setState(() => _buying = false);
     }
@@ -914,7 +919,8 @@ class _GeneratedTicketPanelState extends State<_GeneratedTicketPanel>
         : 'ready';
     final image = bytes == null
         ? AspectRatio(aspectRatio: 1800 / 1120, child: _buildState(colors))
-        : Stack(
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Image.memory(
                 bytes,
@@ -924,44 +930,7 @@ class _GeneratedTicketPanelState extends State<_GeneratedTicketPanel>
                 gaplessPlayback: true,
                 filterQuality: FilterQuality.high,
               ),
-              Positioned(
-                top: 10,
-                right: 10,
-                child: Material(
-                  elevation: 3,
-                  color: colors.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(AppRadius.small),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: '下载车票图片',
-                        onPressed: _savingImage ? null : _saveImage,
-                        icon: _savingImage
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.download_outlined),
-                      ),
-                      IconButton(
-                        tooltip: '购买实体纪念票',
-                        onPressed: _buying ? null : _buy,
-                        icon: _buying
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.shopping_bag_outlined),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              _buildActions(),
             ],
           );
     return Material(
@@ -977,6 +946,74 @@ class _GeneratedTicketPanelState extends State<_GeneratedTicketPanel>
         ),
       ),
     );
+  }
+
+  /// 车票图片下方的动作控制条：下载、打印、设置三等分。
+  ///
+  /// 贴住图片下沿、上方直角、只给底部圆角，读起来像车票自带的一条控制栏；
+  /// 离图片留一点小间距，但不至于断开。
+  Widget _buildActions() {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.xs),
+      child: Material(
+        color: colors.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            bottom: Radius.circular(AppRadius.card),
+          ),
+        ),
+        child: SizedBox(
+          height: 48,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _TicketAction(
+                  icon: Icons.download_outlined,
+                  label: '下载',
+                  busy: _savingImage,
+                  onPressed: _saveImage,
+                ),
+              ),
+              _actionDivider(colors),
+              Expanded(
+                child: _TicketAction(
+                  icon: Icons.shopping_bag_outlined,
+                  label: '打印',
+                  busy: _buying,
+                  onPressed: _buy,
+                ),
+              ),
+              _actionDivider(colors),
+              Expanded(
+                child: _TicketAction(
+                  icon: Icons.settings_outlined,
+                  label: '设置',
+                  onPressed: _openSettings,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionDivider(ColorScheme colors) => Container(
+    width: 1,
+    margin: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+    color: colors.outlineVariant,
+  );
+
+  /// 打开车票生成器设置。返回后不必手动刷新：设置一改，
+  /// [TicketGeneratorSettings.cacheKey] 就会变，父级据此用新 key 重建
+  /// 本组件，新实例在 initState 里按新设置重新请求车票图片。
+  Future<void> _openSettings() async {
+    await Navigator.of(context)
+        .push(m3PageRoute(builder: (_) => const TicketGeneratorSettingsPage()));
   }
 
   Widget _buildState(ColorScheme colors) {
@@ -1011,8 +1048,60 @@ class _GeneratedTicketPanelState extends State<_GeneratedTicketPanel>
   }
 }
 
-class _DetailsTicket extends StatelessWidget {
-  const _DetailsTicket({required this.trip});
+/// 动作板块里的单个动作：图标在上、标签在下，等分占位。
+class _TicketAction extends StatelessWidget {
+  const _TicketAction({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.busy = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onPressed;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return TextButton(
+      onPressed: busy ? null : onPressed,
+      style: TextButton.styleFrom(
+        padding: EdgeInsets.zero,
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: const RoundedRectangleBorder(),
+        foregroundColor: colors.primary,
+      ),
+      child: Builder(
+        builder: (context) {
+          // 取按钮自己的 DefaultTextStyle：标签会连同图标一起变成禁用色。
+          final labelStyle = DefaultTextStyle.of(context).style
+              .copyWith(fontSize: 12);
+          return Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              busy
+                  ? const SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(icon, size: 20),
+              const SizedBox(height: AppSpacing.xxs),
+              Text(label, maxLines: 1, style: labelStyle),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 卡片式（MD3）票面，设置页的样式示例也复用它。
+class DetailsTicketCard extends StatelessWidget {
+  const DetailsTicketCard({super.key, required this.trip});
 
   final TripRecord trip;
 
@@ -1141,13 +1230,11 @@ class _DetailsSection extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.child,
-    this.trailing,
   });
 
   final IconData icon;
   final String title;
   final Widget child;
-  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -1155,12 +1242,7 @@ class _DetailsSection extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 12),
       child: M3Reveal(
         distance: 6,
-        child: AppCard.filled(
-          title: title,
-          icon: icon,
-          trailing: trailing,
-          child: child,
-        ),
+        child: AppCard.filled(title: title, icon: icon, child: child),
       ),
     );
   }
@@ -1213,9 +1295,8 @@ class _InfoItem extends StatelessWidget {
       children: [
         Text(
           label,
-          style: Theme.of(
-            context,
-          ).textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant),
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(color: colors.onSurfaceVariant),
         ),
         const SizedBox(height: 3),
         Row(
@@ -1281,9 +1362,8 @@ class _RollingStockInfoItem extends StatelessWidget {
       children: [
         Text(
           '车型',
-          style: Theme.of(
-            context,
-          ).textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant),
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(color: colors.onSurfaceVariant),
         ),
         const SizedBox(height: 3),
         if (entries.isEmpty)
@@ -1328,9 +1408,7 @@ class _RollingStockFormationSeparator extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 2),
       child: Text(
         '/',
-        style: Theme.of(
-          context,
-        ).textTheme.bodySmall?.copyWith(color: color),
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(color: color),
         semanticsLabel: '编组分隔',
       ),
     );
@@ -1440,10 +1518,335 @@ class _RollingStockEntityChip extends StatelessWidget {
   }
 }
 
-class _ViaRouteDiagram extends StatefulWidget {
-  const _ViaRouteDiagram({required this.trip});
+enum _ViaRouteDisplayMode { diagram, map }
+
+/// 经由线路的两种视图：简图与地图。
+///
+/// 两者共用 [ViaRouteLineStyle]：简图里的轨道颜色、地图上的折线颜色，以及
+/// 底部图例里的色块都是同一份配色。
+class _ViaRouteDisplay extends StatefulWidget {
+  const _ViaRouteDisplay({required this.trip});
 
   final TripRecord trip;
+
+  @override
+  State<_ViaRouteDisplay> createState() => _ViaRouteDisplayState();
+}
+
+class _ViaRouteDisplayState extends State<_ViaRouteDisplay> {
+  _ViaRouteDisplayMode _mode = _ViaRouteDisplayMode.diagram;
+  TripScheduleOverlay _overlay = const TripScheduleOverlay();
+  int _scheduleRequestId = 0;
+  List<TimetableVersionOption> _versions = const [];
+  String? _selectedVersion;
+  String? _scheduleMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    // 不停靠站显示模式改在设置页里，切回来要立刻按新设置重画。
+    MapSettings.instance.addListener(_onSettingsChanged);
+    _loadScheduleTimes();
+  }
+
+  @override
+  void dispose() {
+    MapSettings.instance.removeListener(_onSettingsChanged);
+    super.dispose();
+  }
+
+  void _onSettingsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant _ViaRouteDisplay oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.trip.clientId != widget.trip.clientId ||
+        oldWidget.trip.updatedAt != widget.trip.updatedAt) {
+      _selectedVersion = null;
+      _overlay = const TripScheduleOverlay();
+      _loadScheduleTimes();
+    }
+  }
+
+  /// 读历史时刻表：用户手选了版本就用那一版，否则按设置里的推荐规则选。
+  ///
+  /// 读不到或时刻对不上时把原因留给界面提示，简图照常画。
+  Future<void> _loadScheduleTimes() async {
+    final requestId = ++_scheduleRequestId;
+    final versions = await TripScheduleTimeService.suggestedVersions(
+      widget.trip,
+    );
+    final saved = await TripPassTimeStore.load(widget.trip);
+    final result = await TripScheduleTimeService.loadWithStatus(
+      widget.trip,
+      version: _selectedVersion,
+    );
+    if (!mounted || requestId != _scheduleRequestId) return;
+    setState(() {
+      _versions = versions;
+      _selectedVersion = result.version ?? _selectedVersion;
+      _scheduleMessage = result.message;
+      final times = result.times;
+      // 手动校准过的通过时刻压在历史时刻之上：它要参与动画时间轴。
+      _overlay = TripScheduleOverlay(
+        times: times?.withPassTimeOverrides(saved.passOverrides),
+        customTimes: saved.customTimes,
+      );
+    });
+  }
+
+  /// 换一个数据版本：缓存按版本隔离，先清一遍再读，避免新旧版本时刻混用。
+  Future<void> _selectVersion(String version) async {
+    if (version == _selectedVersion) return;
+    TripScheduleTimeService.clearCache();
+    setState(() {
+      _selectedVersion = version;
+      _scheduleMessage = null;
+    });
+    await _loadScheduleTimes();
+  }
+
+  Future<void> _openTimetableCorrection(
+    List<String> stationNames,
+    List<StationScheduleTime?> scheduleTimes,
+  ) async {
+    final corrected = await showTimetableCorrectionDialog(
+      context,
+      overlay: _overlay,
+      stationNames: stationNames,
+      scheduleTimes: scheduleTimes,
+      baseDate: widget.trip.departureTime,
+    );
+    if (!mounted || corrected == null) return;
+    setState(() => _overlay = corrected);
+    // 自定义通过时刻要参与动画时间轴，按行程存下来，再进详情页还在。
+    await TripPassTimeStore.save(widget.trip, corrected);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final lineStyles = buildViaRouteLineStyles(
+      widget.trip.viaRouteSegments,
+      colors,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: SegmentedButton<_ViaRouteDisplayMode>(
+            segments: const [
+              ButtonSegment(
+                value: _ViaRouteDisplayMode.diagram,
+                icon: Icon(Icons.account_tree_outlined, size: 18),
+                label: Text('简图'),
+              ),
+              ButtonSegment(
+                value: _ViaRouteDisplayMode.map,
+                icon: Icon(Icons.map_outlined, size: 18),
+                label: Text('地图'),
+              ),
+            ],
+            selected: {_mode},
+            showSelectedIcon: false,
+            onSelectionChanged: (selection) =>
+                setState(() => _mode = selection.first),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_mode == _ViaRouteDisplayMode.diagram)
+          _ViaRouteDiagram(
+            trip: widget.trip,
+            lineStyles: lineStyles,
+            overlay: _overlay,
+            nonStopDisplay: MapSettings.instance.nonStopDisplay,
+            onCorrectSchedule: _openTimetableCorrection,
+            // 版本切换只在简图里出现：地图自己不带播放条之外的控件。
+            header: _versions.isEmpty ? null : _buildVersionBar(context),
+          )
+        else
+          TripViaRouteMap(
+            trip: widget.trip,
+            lineStyles: lineStyles,
+            overlay: _overlay,
+          ),
+        _ViaRouteLegend(lines: lineStyles),
+      ],
+    );
+  }
+
+  /// 时刻表版本切换：列出出发日期当天生效的版本与之后的第一版，默认选前者。
+  Widget _buildVersionBar(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final selected =
+        _versions.any((option) => option.version == _selectedVersion)
+        ? _selectedVersion
+        : _versions.first.version;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Icon(
+              Icons.event_note_outlined,
+              size: 16,
+              color: colors.onSurfaceVariant,
+            ),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                '时刻表版本',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: textTheme.labelMedium,
+              ),
+            ),
+            const SizedBox(width: 10),
+            // 版本号不长，下拉框按最长选项收窄即可；撑满整行会让它看起来
+            // 像一个输入框，也把「时刻表版本」标签挤到最左边。
+            Flexible(
+              fit: FlexFit.loose,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 240),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: selected,
+                    isDense: true,
+                    borderRadius: BorderRadius.circular(8),
+                    style: textTheme.labelMedium?.copyWith(
+                      color: colors.onSurface,
+                    ),
+                    items: [
+                      for (final option in _versions)
+                        DropdownMenuItem<String>(
+                          value: option.version,
+                          child: Text(
+                            option.recommended
+                                ? '${option.label} · 推荐'
+                                : option.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) _selectVersion(value);
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (_scheduleMessage != null && _scheduleMessage!.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, left: 22),
+            child: Text(
+              _scheduleMessage!,
+              style: textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 两种视图底部共用的线路图例：颜色、线路名、本次行程的线路总里程。
+class _ViaRouteLegend extends StatelessWidget {
+  const _ViaRouteLegend({required this.lines});
+
+  final List<ViaRouteLineStyle> lines;
+
+  @override
+  Widget build(BuildContext context) {
+    if (lines.isEmpty) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.only(top: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Divider(height: 1, color: colors.outlineVariant),
+          const SizedBox(height: 8),
+          // 一行尽量多放几组「颜色 + 线路 + 里程」，放不下再自动换行。
+          Wrap(
+            spacing: 16,
+            runSpacing: 8,
+            children: [
+              for (final line in lines)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 18,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: line.color,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 180),
+                      child: Text(
+                        line.route,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: textTheme.labelMedium,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      line.mileageKm > 0
+                          ? '${_number(line.mileageKm)} km'
+                          : '里程未记录',
+                      style: textTheme.labelSmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ViaRouteDiagram extends StatefulWidget {
+  const _ViaRouteDiagram({
+    required this.trip,
+    required this.lineStyles,
+    required this.overlay,
+    this.nonStopDisplay = NonStopStationDisplay.normal,
+    this.onCorrectSchedule,
+    this.header,
+  });
+
+  final TripRecord trip;
+  final List<ViaRouteLineStyle> lineStyles;
+  final TripScheduleOverlay overlay;
+
+  /// 不停靠站的显示方式：正常显示，或整站隐藏。
+  final NonStopStationDisplay nonStopDisplay;
+
+  /// 放在「点击名称查看详情」上方的附加控件（时刻表版本切换）。
+  final Widget? header;
+  final Future<void> Function(
+    List<String> stationNames,
+    List<StationScheduleTime?> scheduleTimes,
+  )?
+  onCorrectSchedule;
 
   @override
   State<_ViaRouteDiagram> createState() => _ViaRouteDiagramState();
@@ -1451,11 +1854,15 @@ class _ViaRouteDiagram extends StatefulWidget {
 
 class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
     with AutomaticKeepAliveClientMixin<_ViaRouteDiagram> {
-  static const _rowHeight = 88.0;
   Map<int, List<RouteStation>> _routeStations = const {};
   final Set<int> _expandedRouteSections = {};
-  bool _isLoading = true;
+  final Set<int> _loadingRouteSections = {};
+  final Set<int> _nonExpandableRouteSections = {};
   int _stationRequestId = 0;
+  bool _pendingOpenCorrection = false;
+  // 「隐藏不停靠站」时简图默认全部展开：隐藏后只剩停靠站，展开也不会太挤，
+  // 反而更想一眼看全整条经由。只自动做一次，用户收起后不再强行展开。
+  bool _autoExpandedHidden = false;
 
   @override
   bool get wantKeepAlive => true;
@@ -1463,7 +1870,17 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
   @override
   void initState() {
     super.initState();
-    _loadRouteStations();
+    _scheduleHiddenExpand();
+  }
+
+  void _scheduleHiddenExpand() {
+    if (_autoExpandedHidden) return;
+    _autoExpandedHidden = true;
+    if (widget.nonStopDisplay != NonStopStationDisplay.hidden) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _allSectionsExpanded) return;
+      _toggleAllSections();
+    });
   }
 
   @override
@@ -1471,66 +1888,172 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.trip.clientId != widget.trip.clientId ||
         oldWidget.trip.updatedAt != widget.trip.updatedAt) {
-      _loadRouteStations();
+      // 换了一趟行程：之前读到的中间站和展开状态都不再适用，回到全部收起。
+      _stationRequestId++;
+      _routeStations = const {};
+      _expandedRouteSections.clear();
+      _loadingRouteSections.clear();
+      _nonExpandableRouteSections.clear();
+      _pendingOpenCorrection = false;
+      _autoExpandedHidden = false;
+      _scheduleHiddenExpand();
+    }
+    if (oldWidget.nonStopDisplay != widget.nonStopDisplay) {
+      _autoExpandedHidden = false;
+      _scheduleHiddenExpand();
     }
   }
 
-  Future<void> _loadRouteStations() async {
-    final requestId = ++_stationRequestId;
-    if (mounted && !_isLoading) {
-      setState(() {
-        _isLoading = true;
-        _routeStations = const {};
-        _expandedRouteSections.clear();
-      });
+  /// 编辑时刻需要中间站。线路还没展开时先展开读完站序，再由 build 触发编辑。
+  Future<void> _handleEditSchedule(
+    List<String> stationNames,
+    List<StationScheduleTime?> scheduleTimes,
+  ) async {
+    if (stationNames.length >= 3) {
+      await widget.onCorrectSchedule?.call(stationNames, scheduleTimes);
+      return;
     }
-    final results = <int, List<RouteStation>>{};
-    await Future.wait([
-      for (var index = 0; index < widget.trip.viaRouteSegments.length; index++)
-        _loadRouteSection(index, results),
-    ]);
-    if (!mounted || requestId != _stationRequestId) return;
-    setState(() {
-      _routeStations = results;
-      _isLoading = false;
-      if (TripDetailSettings.instance.expandRouteStationsByDefault) {
-        _expandedRouteSections.addAll(_expandableRouteSectionIds(results));
-      }
-    });
+    _pendingOpenCorrection = true;
+    await _toggleAllSections();
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !_pendingOpenCorrection) return;
+    _pendingOpenCorrection = false;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('本段没有可编辑的中间站')));
   }
 
-  /// 与 build 中的区间分组保持一致，找出可展开（含中间站）的线路区间。
-  Set<int> _expandableRouteSectionIds(Map<int, List<RouteStation>> stations) {
+  /// 与 build 中的区间分组保持一致，把每个线路区间映射到它覆盖的段序号。
+  Map<int, List<int>> _routeSectionSegments() {
     final segments = widget.trip.viaRouteSegments;
-    final ids = <int>{};
+    final sections = <int, List<int>>{};
     var routeSectionId = 0;
     String? previousRoute;
     for (var index = 0; index < segments.length; index++) {
-      final route = _routeLabel(segments[index].routeName);
+      final route = viaRouteLabel(segments[index].routeName);
       if (index == 0 || route != previousRoute) {
         routeSectionId = index;
       }
       previousRoute = route;
-      if ((stations[index]?.length ?? 0) > 2) ids.add(routeSectionId);
+      sections.putIfAbsent(routeSectionId, () => []).add(index);
     }
-    return ids;
+    return sections;
   }
+
+  Set<int> _routeSectionIds() => _routeSectionSegments().keys.toSet();
+
+  /// 线路名是空的区间（手写的自由线路）没有站序可读，不给展开箭头。
+  bool _isRouteSectionExpandable(int sectionId) {
+    if (_nonExpandableRouteSections.contains(sectionId)) return false;
+    final segmentIndexes = _routeSectionSegments()[sectionId];
+    if (segmentIndexes == null || segmentIndexes.isEmpty) return false;
+    final routeName =
+        widget.trip.viaRouteSegments[segmentIndexes.first].routeName;
+    return viaRouteLabel(routeName).trim().isNotEmpty;
+  }
+
+  bool get _allSectionsExpanded => _routeSectionIds().every(
+    (sectionId) =>
+        !_isRouteSectionExpandable(sectionId) ||
+        _expandedRouteSections.contains(sectionId),
+  );
+
+  /// 展开/收起单个线路区间。展开前先读这条线路的完整站序，读到才真正展开；
+  /// 线路上没有中间站（或读库失败）时收起箭头并保持收起。
+  Future<void> _toggleRouteSection(int sectionId) async {
+    if (_expandedRouteSections.contains(sectionId)) {
+      setState(() => _expandedRouteSections.remove(sectionId));
+      return;
+    }
+    final segmentIndexes = _routeSectionSegments()[sectionId] ?? const <int>[];
+    final missing = [
+      for (final index in segmentIndexes)
+        if (!_routeStations.containsKey(index)) index,
+    ];
+    if (missing.isEmpty) {
+      setState(() => _expandedRouteSections.add(sectionId));
+      return;
+    }
+    final requestId = _stationRequestId;
+    setState(() => _loadingRouteSections.add(sectionId));
+    final loaded = <int, List<RouteStation>>{};
+    await Future.wait([
+      for (final index in missing) _loadRouteSection(index, loaded),
+    ]);
+    if (!mounted || requestId != _stationRequestId) return;
+    setState(() {
+      _routeStations = {..._routeStations, ...loaded};
+      _loadingRouteSections.remove(sectionId);
+      if (_sectionHasIntermediateStations(segmentIndexes)) {
+        _expandedRouteSections.add(sectionId);
+      } else {
+        _nonExpandableRouteSections.add(sectionId);
+      }
+    });
+  }
+
+  /// 全部展开/收起。展开时只读还没读过的段，读完再一次性展开有中间站的区间。
+  Future<void> _toggleAllSections() async {
+    if (_loadingRouteSections.isNotEmpty) return;
+    if (_allSectionsExpanded) {
+      setState(_expandedRouteSections.clear);
+      return;
+    }
+    final sections = _routeSectionSegments();
+    final sectionIds = sections.keys.toSet();
+    final missing = [
+      for (final indexes in sections.values)
+        for (final index in indexes)
+          if (!_routeStations.containsKey(index)) index,
+    ];
+    final requestId = _stationRequestId;
+    if (missing.isNotEmpty) {
+      setState(() => _loadingRouteSections.addAll(sectionIds));
+      final loaded = <int, List<RouteStation>>{};
+      await Future.wait([
+        for (final index in missing) _loadRouteSection(index, loaded),
+      ]);
+      if (!mounted || requestId != _stationRequestId) return;
+      setState(() {
+        _routeStations = {..._routeStations, ...loaded};
+        _loadingRouteSections.removeAll(sectionIds);
+      });
+    }
+    if (!mounted) return;
+    setState(() {
+      for (final entry in sections.entries) {
+        if (_sectionHasIntermediateStations(entry.value)) {
+          _expandedRouteSections.add(entry.key);
+        } else {
+          _nonExpandableRouteSections.add(entry.key);
+        }
+      }
+    });
+  }
+
+  bool _sectionHasIntermediateStations(List<int> segmentIndexes) =>
+      segmentIndexes.any((index) => (_routeStations[index]?.length ?? 0) > 2);
 
   Future<void> _loadRouteSection(
     int index,
     Map<int, List<RouteStation>> results,
   ) async {
     final segment = widget.trip.viaRouteSegments[index];
-    if (segment.routeName.trim().isEmpty) return;
+    // 读不到站序也记一条空结果：这样「没有中间站」不会被当成「还没读过」，
+    // 每次点开都重新读一遍库。
+    if (segment.routeName.trim().isEmpty) {
+      results[index] = const [];
+      return;
+    }
     try {
       final stations = await RouteService.getStationsBetweenRoute(
         segment.routeName,
         segment.fromStation,
         segment.toStation,
       );
-      if (stations.length >= 2) results[index] = stations;
+      results[index] = stations.length >= 2 ? stations : const [];
     } catch (_) {
       // 手动线路或数据库读取失败时保留区间端点。
+      results[index] = const [];
     }
   }
 
@@ -1538,53 +2061,10 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
   Widget build(BuildContext context) {
     super.build(context);
     final colors = Theme.of(context).colorScheme;
-    if (_isLoading) {
-      return const SizedBox(
-        height: 112,
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 28,
-                height: 28,
-                child: CircularProgressIndicator(strokeWidth: 3),
-              ),
-              SizedBox(height: 12),
-              Text('正在读取经由线路'),
-            ],
-          ),
-        ),
-      );
-    }
     final segments = widget.trip.viaRouteSegments;
-    final routeColors = <String, Color>{};
-    const routeColorSeeds = [
-      Color(0xFF005AC1),
-      Color(0xFFC43E00),
-      Color(0xFF006B5E),
-      Color(0xFF8E24AA),
-      Color(0xFF7A5900),
-      Color(0xFFB0005A),
-    ];
-    final palette = [
-      for (final seed in routeColorSeeds)
-        ColorScheme.fromSeed(
-          seedColor: seed,
-          brightness: colors.brightness,
-        ).primary,
-    ];
-    for (final segment in segments) {
-      final route = _routeLabel(segment.routeName);
-      routeColors.putIfAbsent(
-        route,
-        () => palette[routeColors.length % palette.length],
-      );
-    }
     final segmentColors = <Color>[];
     final routeNames = <String>[];
     final routeSectionIds = <int>[];
-    final expandableRouteSectionIds = <int>{};
     final stations = <String>[widget.trip.fromStation];
     final stationReversals = <bool>[false];
     final cumulativeMileage = <double>[0];
@@ -1593,7 +2073,7 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
     var collapsedMileage = 0.0;
     for (var index = 0; index < segments.length; index++) {
       final segment = segments[index];
-      final route = _routeLabel(segment.routeName);
+      final route = viaRouteLabel(segment.routeName);
       final departsReversal = _isReversalDeparture(index);
       if (departsReversal &&
           stationReversals.isNotEmpty &&
@@ -1605,15 +2085,13 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
         collapsedMileage = 0;
       }
       previousRoute = route;
-      final color = routeColors[route]!;
+      final color =
+          findViaRouteColor(route, widget.lineStyles) ?? colors.primary;
       final routeStations = _routeStations[index];
-      if ((routeStations?.length ?? 0) > 2) {
-        expandableRouteSectionIds.add(routeSectionId);
-      }
       if (!_expandedRouteSections.contains(routeSectionId)) {
         collapsedMileage += segment.mileageKm;
         final nextRoute = index + 1 < segments.length
-            ? _routeLabel(segments[index + 1].routeName)
+            ? viaRouteLabel(segments[index + 1].routeName)
             : null;
         // 折返站即使在收起状态也要露出来，否则圆圈和折返图标会一起消失。
         final endsAtReversal =
@@ -1635,7 +2113,7 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
         if (endsAtReversal) collapsedMileage = 0;
         continue;
       }
-      if (routeStations == null) {
+      if (routeStations == null || routeStations.length < 2) {
         _appendStation(
           stations,
           stationReversals,
@@ -1685,26 +2163,129 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
       }
     }
 
+    final annotations = widget.overlay.annotate(
+      stationNames: stations,
+      mileage: cumulativeMileage,
+    );
+
+    // 简图上少画哪些站：隐藏不停靠站时只留停靠站与接算站，其余站照常。
+    // 线路里程、区间和动画数据都不受影响，这里只筛显示用的下标。
+    final hideNonStop = widget.nonStopDisplay == NonStopStationDisplay.hidden;
+    final shownIndexes = <int>[];
+    for (var index = 0; index < stations.length; index++) {
+      if (!hideNonStop) {
+        shownIndexes.add(index);
+        continue;
+      }
+      final schedule = annotations[index];
+      // 首末站、折返站和没有时刻数据的站必须留着，否则线路会断成两截。
+      final keep =
+          index == 0 ||
+          index == stations.length - 1 ||
+          stationReversals[index] ||
+          (schedule != null && schedule.isStop) ||
+          _isJunctionStation(index, routeNames);
+      if (keep) shownIndexes.add(index);
+    }
+    final shownStations = _pickIndexed(stations, shownIndexes);
+    final shownMileage = _pickIndexed(cumulativeMileage, shownIndexes);
+    final shownAnnotations = _pickIndexed(annotations, shownIndexes);
+    final shownReversals = _pickIndexed(stationReversals, shownIndexes);
+    final shownColors = _pickIndexed(segmentColors, shownIndexes);
+    final shownRouteNames = _pickIndexed(routeNames, shownIndexes);
+    final shownSectionIds = _pickIndexed(routeSectionIds, shownIndexes);
+
+    final canEditSchedule =
+        widget.onCorrectSchedule != null &&
+        (widget.overlay.hasData ||
+            _routeSectionIds().any(_isRouteSectionExpandable));
+
+    // 点编辑时线路还在收起状态：等站序读完、build 拿到中间站后再弹窗。
+    if (_pendingOpenCorrection && stations.length >= 3) {
+      _pendingOpenCorrection = false;
+      final names = List<String>.of(shownStations);
+      final values = List<StationScheduleTime?>.of(shownAnnotations);
+      final clientId = widget.trip.clientId;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.trip.clientId != clientId) return;
+        widget.onCorrectSchedule?.call(names, values);
+      });
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = stations.length == 1
+        final columns = shownStations.length == 1
             ? 1
             : math.max(2, math.min(7, (constraints.maxWidth / 80).floor()));
         final trackLayout = _ViaTrackLayout.build(
-          stationCount: stations.length,
-          routeSectionIds: routeSectionIds,
+          stationCount: shownStations.length,
+          routeSectionIds: shownSectionIds,
           columns: columns,
         );
         final rowCount = (trackLayout.slotCount + columns - 1) ~/ columns;
-        final height = rowCount * _rowHeight;
+        final rowLayout = _ViaRowLayout.build(
+          rowCount: rowCount,
+          labelRows: _routeLabelRows(
+            trackLayout: trackLayout,
+            routeSectionIds: shownSectionIds,
+            columns: columns,
+          ),
+          labelRowHeight: widget.overlay.hasData ? 116.0 : 96.0,
+          compactRowHeight: widget.overlay.hasData ? 96.0 : 76.0,
+        );
+        final height = rowLayout.totalHeight;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              '点击名称查看详情',
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (widget.header != null) widget.header!,
+                      Text(
+                        '点击名称查看详情',
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: colors.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                if (canEditSchedule)
+                  TextButton.icon(
+                    onPressed: _loadingRouteSections.isEmpty
+                        ? () => _handleEditSchedule(
+                            shownStations,
+                            shownAnnotations,
+                          )
+                        : null,
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.edit_calendar_outlined, size: 18),
+                    label: Text(widget.overlay.times == null ? '添加时刻' : '编辑时刻'),
+                  ),
+                TextButton.icon(
+                  onPressed: _loadingRouteSections.isEmpty
+                      ? _toggleAllSections
+                      : null,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: Icon(
+                    _allSectionsExpanded
+                        ? Icons.unfold_less
+                        : Icons.unfold_more,
+                    size: 18,
+                  ),
+                  label: Text(_allSectionsExpanded ? '全部收起' : '全部展开'),
+                ),
+              ],
             ),
             const SizedBox(height: 4),
             SizedBox(
@@ -1714,27 +2295,28 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
                   Positioned.fill(
                     child: CustomPaint(
                       painter: _ViaRoutePainter(
-                        segmentColors: segmentColors,
-                        routeSectionIds: routeSectionIds,
-                        rowHeight: _rowHeight,
-                        stationCount: stations.length,
+                        segmentColors: shownColors,
+                        routeSectionIds: shownSectionIds,
+                        rowLayout: rowLayout,
+                        stationCount: shownStations.length,
                         columns: columns,
                         trackUnderlayColor: colors.surfaceContainerHighest,
                         trackLayout: trackLayout,
                       ),
                     ),
                   ),
-                  for (var index = 0; index < stations.length; index++)
+                  for (var index = 0; index < shownStations.length; index++)
                     _buildStation(
                       context,
                       index: index,
-                      station: stations[index],
-                      mileage: cumulativeMileage[index],
-                      isReversal: stationReversals[index],
+                      station: shownStations[index],
+                      mileage: shownMileage[index],
+                      scheduleTime: shownAnnotations[index],
+                      isReversal: shownReversals[index],
                       leftColor: _stationSideColor(
                         index,
                         left: true,
-                        segmentColors: segmentColors,
+                        segmentColors: shownColors,
                         fallback: colors.primary,
                         columns: columns,
                         slot: trackLayout.stationSlots[index],
@@ -1742,7 +2324,7 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
                       rightColor: _stationSideColor(
                         index,
                         left: false,
-                        segmentColors: segmentColors,
+                        segmentColors: shownColors,
                         fallback: colors.primary,
                         columns: columns,
                         slot: trackLayout.stationSlots[index],
@@ -1750,16 +2332,17 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
                       width: constraints.maxWidth,
                       columns: columns,
                       slot: trackLayout.stationSlots[index],
+                      rowLayout: rowLayout,
                     ),
                   ..._buildRouteLabels(
                     context,
-                    routeNames: routeNames,
-                    routeSectionIds: routeSectionIds,
-                    expandableRouteSectionIds: expandableRouteSectionIds,
-                    segmentColors: segmentColors,
+                    routeNames: shownRouteNames,
+                    routeSectionIds: shownSectionIds,
+                    segmentColors: shownColors,
                     width: constraints.maxWidth,
                     columns: columns,
                     trackLayout: trackLayout,
+                    rowLayout: rowLayout,
                   ),
                 ],
               ),
@@ -1770,21 +2353,49 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
     );
   }
 
+  /// 哪些行放了线路标签。标签所在行要保留标签上方的空间，其余行可以压扁。
+  Set<int> _routeLabelRows({
+    required _ViaTrackLayout trackLayout,
+    required List<int> routeSectionIds,
+    required int columns,
+  }) {
+    final rows = <int>{};
+    var firstSegment = 0;
+    while (firstSegment < routeSectionIds.length) {
+      var lastSegment = firstSegment;
+      while (lastSegment + 1 < routeSectionIds.length &&
+          routeSectionIds[lastSegment + 1] == routeSectionIds[firstSegment]) {
+        lastSegment++;
+      }
+      if (trackLayout.hasVirtualAfter(firstSegment) &&
+          lastSegment == firstSegment) {
+        rows.add(trackLayout.stationSlots[firstSegment + 1] ~/ columns);
+      } else {
+        final firstSlot = trackLayout.stationSlots[firstSegment];
+        final firstRowSlot = firstSlot % columns == columns - 1
+            ? firstSlot + 1
+            : firstSlot;
+        rows.add(firstRowSlot ~/ columns);
+      }
+      firstSegment = lastSegment + 1;
+    }
+    return rows;
+  }
+
   List<Widget> _buildRouteLabels(
     BuildContext context, {
     required List<String> routeNames,
     required List<int> routeSectionIds,
-    required Set<int> expandableRouteSectionIds,
     required List<Color> segmentColors,
     required double width,
     required int columns,
     required _ViaTrackLayout trackLayout,
+    required _ViaRowLayout rowLayout,
   }) {
     final labels = <Widget>[];
     var firstSegment = 0;
     while (firstSegment < routeSectionIds.length) {
       final sectionId = routeSectionIds[firstSegment];
-      final canExpand = expandableRouteSectionIds.contains(sectionId);
       var lastSegment = firstSegment;
       while (lastSegment + 1 < routeSectionIds.length &&
           routeSectionIds[lastSegment + 1] == sectionId) {
@@ -1796,8 +2407,12 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
         width,
         columns,
         trackLayout,
+        rowLayout,
       );
       final routeName = routeNames[firstSegment];
+      // 中间站要读库才知道有没有，所以线路名存在就先给出展开箭头；
+      // 点开发现没有中间站（或读库失败）后再收掉。
+      final canExpand = _isRouteSectionExpandable(sectionId);
       final labelWidth = math.min(112.0, width);
       labels.add(
         Positioned(
@@ -1805,7 +2420,8 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
             0,
             math.min(width - labelWidth, center.dx - labelWidth / 2),
           ),
-          top: math.max(0, center.dy - 34),
+          // 原标签上移，给轨道留出更明显的间距。
+          top: math.max(0, center.dy - 37),
           width: labelWidth,
           height: 25,
           child: Center(
@@ -1814,16 +2430,9 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
               route: routeName,
               color: segmentColors[firstSegment],
               expanded: canExpand && _expandedRouteSections.contains(sectionId),
+              loading: _loadingRouteSections.contains(sectionId),
               onTap: () => openEntityPage(context, EntityType.route, routeName),
-              onToggle: canExpand
-                  ? () {
-                      setState(() {
-                        if (!_expandedRouteSections.add(sectionId)) {
-                          _expandedRouteSections.remove(sectionId);
-                        }
-                      });
-                    }
-                  : null,
+              onToggle: canExpand ? () => _toggleRouteSection(sectionId) : null,
             ),
           ),
         ),
@@ -1839,6 +2448,7 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
     double width,
     int columns,
     _ViaTrackLayout trackLayout,
+    _ViaRowLayout rowLayout,
   ) {
     final firstSlot = trackLayout.stationSlots[firstSegment];
     if (trackLayout.hasVirtualAfter(firstSegment) &&
@@ -1847,13 +2457,13 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
         trackLayout.virtualSlotAfter(firstSegment),
         width,
         columns,
-        _rowHeight,
+        rowLayout,
       );
       final nextStation = _viaSlotOffset(
         trackLayout.stationSlots[firstSegment + 1],
         width,
         columns,
-        _rowHeight,
+        rowLayout,
       );
       return Offset((virtual.dx + nextStation.dx) / 2, nextStation.dy);
     }
@@ -1862,15 +2472,15 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
     final firstRowSlot = startsAtTurn ? firstSlot + 1 : firstSlot;
     final firstRow = firstRowSlot ~/ columns;
     final endSlot = trackLayout.stationSlots[lastSegment + 1];
-    final rowStart = _viaSlotOffset(firstRowSlot, width, columns, _rowHeight);
+    final rowStart = _viaSlotOffset(firstRowSlot, width, columns, rowLayout);
     var endX = rowStart.dx;
     for (var slot = firstRowSlot; slot < endSlot; slot++) {
       if (slot ~/ columns != firstRow) break;
-      final end = _viaSlotOffset(slot + 1, width, columns, _rowHeight);
+      final end = _viaSlotOffset(slot + 1, width, columns, rowLayout);
       if (slot ~/ columns == (slot + 1) ~/ columns) {
         endX = end.dx;
       } else {
-        endX = _viaSlotOffset(slot, width, columns, _rowHeight).dx;
+        endX = _viaSlotOffset(slot, width, columns, rowLayout).dx;
         break;
       }
     }
@@ -1917,34 +2527,20 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
     routeSectionIds.add(routeSectionId);
   }
 
-  /// 第 [index] 段是否从上一段的终点原路折返（换向）。
-  ///
-  /// 折返不一定退回到上一段的起点，所以不能只看「首尾同名」：判据是折返后的
-  /// 第一站此前已经走过。数据库给了站序时按站序确认；查不到站序（手动线路或
-  /// 读库失败）时退回「线路名相同 + 首尾相接」——推断式合并只会在折返处把
-  /// 同一条线拆成两段。
+  /// 第 [index] 段是否从上一段的终点原路折返（换向）。判定见
+  /// [isReversalDeparture]：站序读得到时按站序确认，读不到时只认原路退回。
   bool _isReversalDeparture(int index) {
     final segments = widget.trip.viaRouteSegments;
     if (index <= 0 || index >= segments.length) return false;
-    final previous = segments[index - 1];
-    final current = segments[index];
-    final sameRoute =
-        _routeLabel(previous.routeName) == _routeLabel(current.routeName);
-    if (!_sameStation(previous.toStation, current.fromStation)) return false;
-
-    final previousStations = _routeStations[index - 1];
-    final currentStations = _routeStations[index];
-    if (previousStations != null &&
-        previousStations.length >= 2 &&
-        currentStations != null &&
-        currentStations.length >= 2) {
-      // 折返后的第一站就是上一段来时的前一站：原路退回，必然重复最近一跳。
-      return _sameStation(
-        previousStations[previousStations.length - 2].name,
-        currentStations[1].name,
-      );
-    }
-    return sameRoute && current.routeName.trim().isNotEmpty;
+    List<String>? stationNames(int segmentIndex) => _routeStations[segmentIndex]
+        ?.map((station) => station.name)
+        .toList(growable: false);
+    return isReversalDeparture(
+      previous: segments[index - 1],
+      current: segments[index],
+      previousStations: stationNames(index - 1),
+      currentStations: stationNames(index),
+    );
   }
 
   bool _sameStation(String first, String second) {
@@ -1955,26 +2551,46 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
         normalizedSecond.replaceFirst(RegExp(r'站$'), '');
   }
 
+  /// 按下标挑一组值，越界的直接丢掉，避免几组数据长度不一致时崩掉。
+  List<T> _pickIndexed<T>(List<T> source, List<int> indexes) => [
+    for (final index in indexes)
+      if (index < source.length) source[index],
+  ];
+
+  /// 接算站：这一站的进站线路和出站线路不是同一条，说明列车在这里换线。
+  ///
+  /// 单纯多条线路交汇、车次直接开过去的不算，免得整条干线上的大站全被当成换线站。
+  /// [routeNames] 与 [stations] 错开一位：routeNames[i] 是「开往 stations[i + 1]
+  /// 那一段」的线路名，所以第 index 站的进站线路是 routeNames[index - 1]、
+  /// 出站线路是 routeNames[index]。接算站一直显示，不随展开/收起变化。
+  bool _isJunctionStation(int index, List<String> routeNames) {
+    if (index <= 0 || index >= routeNames.length) return false;
+    return routeNames[index - 1] != routeNames[index];
+  }
+
   Widget _buildStation(
     BuildContext context, {
     required int index,
     required String station,
     required double mileage,
+    required StationScheduleTime? scheduleTime,
     required bool isReversal,
     required Color leftColor,
     required Color rightColor,
     required double width,
     required int columns,
     required int slot,
+    required _ViaRowLayout rowLayout,
   }) {
     final row = slot ~/ columns;
     final x = _viaSlotX(slot, width, columns);
     final labelWidth = math.min(104.0, width / columns);
+    final dotTop = rowLayout.trackY(row) - _ViaStationDot.size / 2;
     return Positioned(
-      top: row * _rowHeight + 25,
+      top: dotTop,
       left: 0,
       width: width,
-      height: _rowHeight - 25,
+      height: rowLayout.top(row + 1) - dotTop,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1984,6 +2600,8 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
               leftColor: leftColor,
               rightColor: rightColor,
               isReversal: isReversal,
+              isStop: scheduleTime?.isStop ?? false,
+              isPass: scheduleTime != null && !scheduleTime.isStop,
             ),
           ),
           Positioned(
@@ -1993,6 +2611,7 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
             child: _ViaStationLabel(
               station: station,
               mileage: mileage,
+              scheduleTime: scheduleTime,
               alignEnd: false,
               onTap: () => openEntityPage(context, EntityType.station, station),
             ),
@@ -2009,6 +2628,7 @@ class _ViaRouteLabel extends StatelessWidget {
     required this.route,
     required this.color,
     required this.expanded,
+    this.loading = false,
     this.onTap,
     this.onToggle,
   });
@@ -2016,6 +2636,7 @@ class _ViaRouteLabel extends StatelessWidget {
   final String route;
   final Color color;
   final bool expanded;
+  final bool loading;
   final VoidCallback? onTap;
   final VoidCallback? onToggle;
 
@@ -2047,9 +2668,8 @@ class _ViaRouteLabel extends StatelessWidget {
                       route,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                   ),
                 ),
@@ -2062,19 +2682,33 @@ class _ViaRouteLabel extends StatelessWidget {
                 color: color.withValues(alpha: 0.32),
               ),
               Tooltip(
-                message: expanded ? '收起$route' : '展开$route',
+                message: loading
+                    ? '正在读取$route'
+                    : expanded
+                    ? '收起$route'
+                    : '展开$route',
                 child: InkWell(
-                  onTap: onToggle,
+                  onTap: loading ? null : onToggle,
                   splashFactory: NoSplash.splashFactory,
                   highlightColor: Colors.transparent,
                   child: SizedBox(
                     width: 22,
                     height: 24,
-                    child: Icon(
-                      expanded ? Icons.expand_less : Icons.expand_more,
-                      size: 14,
-                      color: colors.onSurfaceVariant,
-                    ),
+                    child: loading
+                        ? Center(
+                            child: SizedBox.square(
+                              dimension: 12,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: color,
+                              ),
+                            ),
+                          )
+                        : Icon(
+                            expanded ? Icons.expand_less : Icons.expand_more,
+                            size: 14,
+                            color: colors.onSurfaceVariant,
+                          ),
                   ),
                 ),
               ),
@@ -2090,7 +2724,7 @@ class _ViaRoutePainter extends CustomPainter {
   const _ViaRoutePainter({
     required this.segmentColors,
     required this.routeSectionIds,
-    required this.rowHeight,
+    required this.rowLayout,
     required this.stationCount,
     required this.columns,
     required this.trackUnderlayColor,
@@ -2099,7 +2733,7 @@ class _ViaRoutePainter extends CustomPainter {
 
   final List<Color> segmentColors;
   final List<int> routeSectionIds;
-  final double rowHeight;
+  final _ViaRowLayout rowLayout;
   final int stationCount;
   final int columns;
   final Color trackUnderlayColor;
@@ -2135,7 +2769,7 @@ class _ViaRoutePainter extends CustomPainter {
             trackLayout.stationSlots[station],
             size.width,
             columns,
-            rowHeight,
+            rowLayout,
           ),
         );
         if (trackLayout.hasVirtualAfter(station)) {
@@ -2144,7 +2778,7 @@ class _ViaRoutePainter extends CustomPainter {
               trackLayout.virtualSlotAfter(station),
               size.width,
               columns,
-              rowHeight,
+              rowLayout,
             ),
           );
         }
@@ -2202,7 +2836,7 @@ class _ViaRoutePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ViaRoutePainter oldDelegate) =>
-      oldDelegate.rowHeight != rowHeight ||
+      oldDelegate.rowLayout != rowLayout ||
       oldDelegate.stationCount != stationCount ||
       oldDelegate.columns != columns ||
       oldDelegate.trackUnderlayColor != trackUnderlayColor ||
@@ -2284,15 +2918,91 @@ class _ViaTrackLayout {
   int virtualSlotAfter(int stationIndex) => stationSlots[stationIndex] + 1;
 }
 
-Offset _viaSlotOffset(int slot, double width, int columns, double rowHeight) {
+/// 每行的纵向布局：有线路标签的行保留标签上方的空间，没有标签的行可以压扁。
+class _ViaRowLayout {
+  const _ViaRowLayout({
+    required this.inset,
+    required this.heights,
+    required this.trackOffsets,
+  });
+
+  factory _ViaRowLayout.build({
+    required int rowCount,
+    required Set<int> labelRows,
+    required double labelRowHeight,
+    required double compactRowHeight,
+  }) {
+    final heights = List<double>.filled(rowCount, compactRowHeight);
+    final trackOffsets = List<double>.filled(rowCount, 14.0);
+    for (final row in labelRows) {
+      if (row < 0 || row >= rowCount) continue;
+      heights[row] = labelRowHeight;
+      trackOffsets[row] = 34.0;
+    }
+    return _ViaRowLayout(
+      inset: _diagramTopInset,
+      heights: List.unmodifiable(heights),
+      trackOffsets: List.unmodifiable(trackOffsets),
+    );
+  }
+
+  final double inset;
+  final List<double> heights;
+  final List<double> trackOffsets;
+
+  double top(int row) {
+    var y = inset;
+    final end = row < heights.length ? row : heights.length;
+    for (var index = 0; index < end; index++) {
+      y += heights[index];
+    }
+    return y;
+  }
+
+  double trackY(int row) => top(row) + trackOffsets[row];
+
+  double get totalHeight => top(heights.length);
+
+  @override
+  bool operator ==(Object other) =>
+      other is _ViaRowLayout &&
+      other.inset == inset &&
+      _sameDoubles(other.heights, heights) &&
+      _sameDoubles(other.trackOffsets, trackOffsets);
+
+  @override
+  int get hashCode =>
+      Object.hash(inset, Object.hashAll(heights), Object.hashAll(trackOffsets));
+
+  static bool _sameDoubles(List<double> first, List<double> second) {
+    if (first.length != second.length) return false;
+    for (var index = 0; index < first.length; index++) {
+      if (first[index] != second[index]) return false;
+    }
+    return true;
+  }
+}
+
+Offset _viaSlotOffset(
+  int slot,
+  double width,
+  int columns,
+  _ViaRowLayout rowLayout,
+) {
   return Offset(
     _viaSlotX(slot, width, columns),
-    slot ~/ columns * rowHeight + 34,
+    rowLayout.trackY(slot ~/ columns),
   );
 }
 
+/// 给第一排线路标签留出上移的空间；否则它会一直被钳在画布顶端。
+const _diagramTopInset = 8.0;
+
 double _viaSlotX(int slot, double width, int columns) {
-  final horizontalPadding = math.min(44.0, width / 4);
+  // 左右留白至少半个站名标签宽，边缘站的标签才不用被钳到画布边上，
+  // 可以真正居中在圆圈下方。宽屏下原来的 44px 会让标签整体偏 8px 左右。
+  final labelWidth = math.min(104.0, width / columns);
+  final horizontalPadding = math.min(math.max(44.0, labelWidth / 2), width / 4);
   final step = columns == 1
       ? 0.0
       : (width - horizontalPadding * 2) / (columns - 1);
@@ -2307,17 +3017,20 @@ class _ViaStationLabel extends StatelessWidget {
     required this.station,
     required this.mileage,
     required this.alignEnd,
+    this.scheduleTime,
     this.onTap,
   });
 
   final String station;
   final double mileage;
   final bool alignEnd;
+  final StationScheduleTime? scheduleTime;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final scheduleTime = this.scheduleTime;
     final content = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: alignEnd
@@ -2334,12 +3047,29 @@ class _ViaStationLabel extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: alignEnd ? TextAlign.end : TextAlign.center,
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
         ),
+        if (scheduleTime != null) ...[
+          const SizedBox(height: 2),
+          Tooltip(
+            message: stationScheduleTimeTooltip(scheduleTime),
+            child: Text(
+              stationScheduleTimeLabel(scheduleTime),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: alignEnd ? TextAlign.end : TextAlign.center,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: scheduleTime.isStop
+                    ? colors.primary
+                    : colors.onSurfaceVariant,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 3),
         Text(
           '${_number(mileage)} km',
@@ -2359,6 +3089,8 @@ class _ViaStationDot extends StatelessWidget {
     required this.leftColor,
     required this.rightColor,
     this.isReversal = false,
+    this.isStop = false,
+    this.isPass = false,
   });
 
   static const size = 18.0;
@@ -2366,17 +3098,22 @@ class _ViaStationDot extends StatelessWidget {
   final Color leftColor;
   final Color rightColor;
   final bool isReversal;
+  final bool isStop;
+  final bool isPass;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    // 折返站用实心圆承载图标：10px 的空心圆里描边箭头会糊成一团。
-    final solid = isReversal && leftColor == rightColor;
+    // 优先级：折返 > 停车 > 通过。折返用实心圆承载图标；停车画外圈加中心点；
+    // 通过画明显更小的空心圆，避免整块实心大圆显得笨重。
+    final solidReversal = isReversal && leftColor == rightColor;
+    final stopMarker = isStop && !isReversal;
+    final passing = isPass && !isReversal && !isStop;
     final dot = Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: solid ? leftColor : colors.surfaceContainerLowest,
+        color: solidReversal ? leftColor : colors.surfaceContainerLowest,
         shape: BoxShape.circle,
         boxShadow: [
           BoxShadow(
@@ -2394,6 +3131,8 @@ class _ViaStationDot extends StatelessWidget {
               painter: _ViaStationDotPainter(
                 leftColor: leftColor,
                 rightColor: rightColor,
+                stopMarker: stopMarker,
+                passing: passing,
               ),
             ),
           ),
@@ -2401,14 +3140,23 @@ class _ViaStationDot extends StatelessWidget {
             Icon(
               Icons.u_turn_left_rounded,
               size: 12,
-              color: solid
+              color: solidReversal
                   ? colors.surfaceContainerLowest
                   : colors.onSurfaceVariant,
             ),
         ],
       ),
     );
-    return isReversal ? Tooltip(message: '折返（换向）站', child: dot) : dot;
+    if (isReversal) {
+      return Tooltip(message: '折返（换向）站', child: dot);
+    }
+    if (isStop) {
+      return Tooltip(message: '本次行程停靠站', child: dot);
+    }
+    if (isPass) {
+      return Tooltip(message: '本次行程通过站', child: dot);
+    }
+    return dot;
   }
 }
 
@@ -2416,17 +3164,60 @@ class _ViaStationDotPainter extends CustomPainter {
   const _ViaStationDotPainter({
     required this.leftColor,
     required this.rightColor,
+    this.stopMarker = false,
+    this.passing = false,
   });
 
   final Color leftColor;
   final Color rightColor;
+  final bool stopMarker;
+  final bool passing;
 
   @override
   void paint(Canvas canvas, Size size) {
-    const strokeWidth = 4.0;
+    if (stopMarker) {
+      _paintStopMarker(canvas, size);
+      return;
+    }
+    if (passing) {
+      _paintRing(canvas, size, inset: 4.0, strokeWidth: 2.2);
+      return;
+    }
+    _paintRing(canvas, size, inset: 2.0, strokeWidth: 4.0);
+  }
+
+  /// 停站：一圈比原来细的外环，中间加一个小实心点，比整块实心圆轻得多。
+  void _paintStopMarker(Canvas canvas, Size size) {
+    _paintRing(canvas, size, inset: 1.5, strokeWidth: 2.2);
+    final center = Offset(size.width / 2, size.height / 2);
+    const radius = 4.0;
+    final paint = Paint()..isAntiAlias = true;
+    if (leftColor == rightColor) {
+      canvas.drawCircle(center, radius, paint..color = leftColor);
+      return;
+    }
     final rect =
-        Offset(strokeWidth / 2, strokeWidth / 2) &
-        Size(size.width - strokeWidth, size.height - strokeWidth);
+        Offset(center.dx - radius, center.dy - radius) &
+        Size(radius * 2, radius * 2);
+    canvas.drawArc(rect, math.pi / 2, math.pi, true, paint..color = leftColor);
+    canvas.drawArc(
+      rect,
+      -math.pi / 2,
+      math.pi,
+      true,
+      paint..color = rightColor,
+    );
+  }
+
+  void _paintRing(
+    Canvas canvas,
+    Size size, {
+    required double inset,
+    required double strokeWidth,
+  }) {
+    final rect =
+        Offset(inset, inset) &
+        Size(size.width - inset * 2, size.height - inset * 2);
     final paint = Paint()
       ..isAntiAlias = true
       ..style = PaintingStyle.stroke
@@ -2449,12 +3240,9 @@ class _ViaStationDotPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _ViaStationDotPainter oldDelegate) =>
       oldDelegate.leftColor != leftColor ||
-      oldDelegate.rightColor != rightColor;
-}
-
-String _routeLabel(String routeName) {
-  final value = routeName.trim();
-  return value.isEmpty ? '手动线路' : value;
+      oldDelegate.rightColor != rightColor ||
+      oldDelegate.stopMarker != stopMarker ||
+      oldDelegate.passing != passing;
 }
 
 class _MessageState extends StatelessWidget {
@@ -2490,6 +3278,45 @@ String _optionalText(String? value) {
   return text.isEmpty ? '未记录' : text;
 }
 
+/// 简图站名下的时刻行。停站显示到点与停车时间，通过站显示通过时刻，
+/// 始发/终到站只显示本次行程用到的发点/到点。
+String stationScheduleTimeLabel(StationScheduleTime time) {
+  final passTime = time.passTime;
+  if (passTime != null) {
+    return '${_clock(passTime)} 通过';
+  }
+  final arrival = time.arrival;
+  final departure = time.departure;
+  if (arrival != null && departure != null) {
+    return '${_clock(arrival)} 停${time.dwellMinutes ?? 0}分';
+  }
+  if (departure != null) return '发 ${_clock(departure)}';
+  if (arrival != null) return '到 ${_clock(arrival)}';
+  return '';
+}
+
+String stationScheduleTimeTooltip(StationScheduleTime time) {
+  final passTime = time.passTime;
+  if (passTime != null) {
+    return time.estimated
+        ? '通过 ${_clock(passTime)}（按匀速模型估算）'
+        : '通过 ${_clock(passTime)}';
+  }
+  final arrival = time.arrival;
+  final departure = time.departure;
+  if (arrival != null && departure != null) {
+    final dwell = time.dwellMinutes ?? 0;
+    return '到 ${_clock(arrival)} · 发 ${_clock(departure)}（停车 $dwell 分）';
+  }
+  if (departure != null) return '发 ${_clock(departure)}';
+  if (arrival != null) return '到 ${_clock(arrival)}';
+  return '';
+}
+
+String _clock(DateTime value) =>
+    '${value.hour.toString().padLeft(2, '0')}:'
+    '${value.minute.toString().padLeft(2, '0')}';
+
 Future<void> _openRailGoEmu(BuildContext context, String code) async {
   final encoded = Uri.encodeQueryComponent(code);
   final appUri = Uri.parse('railgo://pages/emu/info?emu=$encoded');
@@ -2510,9 +3337,8 @@ Future<void> _openRailGoEmu(BuildContext context, String code) async {
     }
   }
   if (!opened && context.mounted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('无法打开 RailGo 链接')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('无法打开 RailGo 链接')));
   }
 }
 

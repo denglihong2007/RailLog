@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 using RailLog.API.Models;
 
@@ -792,6 +793,44 @@ public sealed partial class RailLogDatabase
             update.Parameters.AddWithValue("$syncVersion", version);
             await update.ExecuteNonQueryAsync();
             trip = await ReadAdminTripAsync(connection, ticketId, transaction);
+            if (trip is not null)
+            {
+                var tripLabel =
+                    $"{request.TrainNumber} {request.FromStation}→{request.ToStation}";
+                if (request.IsDeleted && existingDeletedAt is null)
+                {
+                    await AddNotificationAsync(
+                        connection,
+                        (SqliteTransaction)transaction,
+                        userId!,
+                        "trip_deleted",
+                        "系统",
+                        $"系统删除了你的行程 {tripLabel}。",
+                        tripId: ticketId);
+                }
+                else if (!request.IsDeleted && existingDeletedAt is not null)
+                {
+                    await AddNotificationAsync(
+                        connection,
+                        (SqliteTransaction)transaction,
+                        userId!,
+                        "trip_updated",
+                        "系统",
+                        $"系统恢复了你的行程 {tripLabel}。",
+                        tripId: ticketId);
+                }
+                else if (!request.IsDeleted)
+                {
+                    await AddNotificationAsync(
+                        connection,
+                        (SqliteTransaction)transaction,
+                        userId!,
+                        "trip_updated",
+                        "系统",
+                        $"系统修改了你的行程 {tripLabel}。",
+                        tripId: ticketId);
+                }
+            }
             await transaction.CommitAsync();
         }
         finally
@@ -810,6 +849,9 @@ public sealed partial class RailLogDatabase
     public async Task<bool> DeleteAdminTripAsync(long ticketId)
     {
         string? userId = null;
+        string trainNumber = string.Empty;
+        string fromStation = string.Empty;
+        string toStation = string.Empty;
         var deleted = false;
         await _writeLock.WaitAsync();
         try
@@ -821,11 +863,19 @@ public sealed partial class RailLogDatabase
             {
                 owner.Transaction = transaction;
                 owner.CommandText = """
-                    SELECT UserId FROM TripRecords
+                    SELECT UserId, TrainNumber, FromStation, ToStation
+                    FROM TripRecords
                     WHERE Id = $id AND DeletedAt IS NULL LIMIT 1;
                     """;
                 owner.Parameters.AddWithValue("$id", ticketId);
-                userId = await owner.ExecuteScalarAsync() as string;
+                await using var reader = await owner.ExecuteReaderAsync();
+                if (await reader.ReadAsync())
+                {
+                    userId = reader.GetString(0);
+                    trainNumber = reader.GetString(1);
+                    fromStation = reader.GetString(2);
+                    toStation = reader.GetString(3);
+                }
             }
             if (userId is null)
             {
@@ -849,6 +899,17 @@ public sealed partial class RailLogDatabase
             command.Parameters.AddWithValue("$syncVersion", version);
             command.Parameters.AddWithValue("$id", ticketId);
             deleted = await command.ExecuteNonQueryAsync() > 0;
+            if (deleted)
+            {
+                await AddNotificationAsync(
+                    connection,
+                    (SqliteTransaction)transaction,
+                    userId,
+                    "trip_deleted",
+                    "系统",
+                    $"系统删除了你的行程 {trainNumber} {fromStation}→{toStation}。",
+                    tripId: ticketId);
+            }
             await transaction.CommitAsync();
         }
         finally
@@ -868,6 +929,7 @@ public sealed partial class RailLogDatabase
     private const string AdminReviewFilter = """
         WHERE ($type = '' OR r.EntityType = $type COLLATE NOCASE)
           AND ($review = '' OR r.ReviewType = $review COLLATE NOCASE)
+          AND ($author = '' OR r.UserId = $author)
           AND ($keyword = ''
                OR r.Comment LIKE $like ESCAPE '\'
                OR r.EntityKey LIKE $like ESCAPE '\'
@@ -880,6 +942,7 @@ public sealed partial class RailLogDatabase
         string? query,
         string? entityType,
         string? reviewType,
+        string? userId,
         string? sort,
         string? order,
         int offset,
@@ -890,6 +953,7 @@ public sealed partial class RailLogDatabase
         var keyword = query?.Trim() ?? string.Empty;
         var type = entityType?.Trim() ?? string.Empty;
         var review = reviewType?.Trim() ?? string.Empty;
+        var author = userId?.Trim() ?? string.Empty;
 
         await using var connection = OpenConnection();
         await connection.OpenAsync();
@@ -902,7 +966,7 @@ public sealed partial class RailLogDatabase
             LEFT JOIN TripRecords trip ON trip.Id = r.TripId AND trip.UserId = r.UserId
             {AdminReviewFilter};
             """;
-        AddAdminReviewParameters(countCommand, keyword, type, review);
+        AddAdminReviewParameters(countCommand, keyword, type, review, author);
         var total = Convert.ToInt64(await countCommand.ExecuteScalarAsync());
 
         await using var command = connection.CreateCommand();
@@ -922,7 +986,7 @@ public sealed partial class RailLogDatabase
             ORDER BY {AdminOrderBy(sort, order, AdminReviewSortColumns, "created", "r.Id DESC")}
             LIMIT $limit OFFSET $offset;
             """;
-        AddAdminReviewParameters(command, keyword, type, review);
+        AddAdminReviewParameters(command, keyword, type, review, author);
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
 
@@ -937,7 +1001,8 @@ public sealed partial class RailLogDatabase
         SqliteCommand command,
         string keyword,
         string entityType,
-        string reviewType)
+        string reviewType,
+        string author)
     {
         command.Parameters.AddWithValue("$keyword", keyword);
         command.Parameters.AddWithValue(
@@ -945,6 +1010,7 @@ public sealed partial class RailLogDatabase
             $"%{keyword.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%");
         command.Parameters.AddWithValue("$type", entityType);
         command.Parameters.AddWithValue("$review", reviewType);
+        command.Parameters.AddWithValue("$author", author);
     }
 
     private static AdminReview ReadAdminReview(SqliteDataReader reader) => new(
@@ -979,6 +1045,8 @@ public sealed partial class RailLogDatabase
     public async Task<bool> DeleteAdminReviewAsync(long id)
     {
         string? userId = null;
+        string? entityType = null;
+        string? entityKey = null;
         var deleted = false;
         await _writeLock.WaitAsync();
         try
@@ -989,9 +1057,18 @@ public sealed partial class RailLogDatabase
             await using (var owner = connection.CreateCommand())
             {
                 owner.Transaction = transaction;
-                owner.CommandText = "SELECT UserId FROM EntityReviews WHERE Id = $id LIMIT 1;";
+                owner.CommandText = """
+                    SELECT UserId, EntityType, EntityKey
+                    FROM EntityReviews WHERE Id = $id LIMIT 1;
+                    """;
                 owner.Parameters.AddWithValue("$id", id);
-                userId = await owner.ExecuteScalarAsync() as string;
+                await using var reader = await owner.ExecuteReaderAsync();
+                if (await reader.ReadAsync())
+                {
+                    userId = reader.GetString(0);
+                    entityType = reader.GetString(1);
+                    entityKey = reader.GetString(2);
+                }
             }
             if (userId is null)
             {
@@ -1007,6 +1084,19 @@ public sealed partial class RailLogDatabase
                 """;
             command.Parameters.AddWithValue("$id", id);
             deleted = await command.ExecuteNonQueryAsync() > 0;
+            if (deleted)
+            {
+                await AddNotificationAsync(
+                    connection,
+                    (SqliteTransaction)transaction,
+                    userId,
+                    "review_deleted",
+                    "系统",
+                    $"系统删除了你在「{entityKey}」下的评价。",
+                    reviewId: id,
+                    entityType: entityType,
+                    entityKey: entityKey);
+            }
             await transaction.CommitAsync();
         }
         finally
@@ -1022,6 +1112,339 @@ public sealed partial class RailLogDatabase
             InvalidateStatisticsCache(userId);
         }
         return deleted;
+    }
+
+    public async Task<bool> UpdateAdminReviewAsync(
+        long id,
+        int rating,
+        string comment)
+    {
+        string? userId = null;
+        string? entityType = null;
+        string? entityKey = null;
+        var updated = false;
+        await _writeLock.WaitAsync();
+        try
+        {
+            await using var connection = OpenConnection();
+            await connection.OpenAsync();
+            await using var transaction = await BeginTransactionWithRetryAsync(connection);
+            await using (var owner = connection.CreateCommand())
+            {
+                owner.Transaction = transaction;
+                owner.CommandText = """
+                    SELECT UserId, EntityType, EntityKey
+                    FROM EntityReviews WHERE Id = $id LIMIT 1;
+                    """;
+                owner.Parameters.AddWithValue("$id", id);
+                await using var reader = await owner.ExecuteReaderAsync();
+                if (await reader.ReadAsync())
+                {
+                    userId = reader.GetString(0);
+                    entityType = reader.GetString(1);
+                    entityKey = reader.GetString(2);
+                }
+            }
+            if (userId is null)
+            {
+                await transaction.RollbackAsync();
+                return false;
+            }
+
+            await using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE EntityReviews SET Rating=$rating, Comment=$comment
+                WHERE Id=$id;
+                """;
+            command.Parameters.AddWithValue("$rating", rating);
+            command.Parameters.AddWithValue("$comment", comment);
+            command.Parameters.AddWithValue("$id", id);
+            updated = await command.ExecuteNonQueryAsync() > 0;
+            if (updated)
+            {
+                await AddNotificationAsync(
+                    connection,
+                    (SqliteTransaction)transaction,
+                    userId,
+                    "review_updated",
+                    "系统",
+                    $"系统修改了你在「{entityKey}」下的评价。",
+                    reviewId: id,
+                    entityType: entityType,
+                    entityKey: entityKey);
+            }
+            await transaction.CommitAsync();
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+
+        if (updated && userId is not null)
+        {
+            EnqueueAchievementRecompute(userId);
+            InvalidateStatisticsCache(userId);
+        }
+        return updated;
+    }
+
+    public async Task<IReadOnlyList<AdminReviewReaction>> GetAdminReviewReactionsAsync(
+        long reviewId)
+    {
+        await using var connection = OpenConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT reaction.ReviewId, reaction.UserId,
+                   user.DisplayName, user.Email, user.AvatarUrl,
+                   reaction.Emoji, reaction.CreatedAt
+            FROM EntityReviewReactions reaction
+            JOIN AspNetUsers user ON user.Id = reaction.UserId
+            WHERE reaction.ReviewId = $reviewId
+            ORDER BY julianday(reaction.CreatedAt) DESC, reaction.UserId;
+            """;
+        command.Parameters.AddWithValue("$reviewId", reviewId);
+
+        var items = new List<AdminReviewReaction>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            items.Add(new AdminReviewReaction(
+                reader.GetInt64(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                NullableString(reader, 3),
+                NullableString(reader, 4),
+                reader.GetString(5),
+                FromDb(reader.GetString(6))));
+        }
+        return items;
+    }
+
+    private const string AdminReactionFilter = """
+        WHERE ($emoji = '' OR reaction.Emoji = $emoji)
+          AND ($type = '' OR review.EntityType = $type COLLATE NOCASE)
+          AND ($reactor = '' OR reaction.UserId = $reactor)
+          AND ($author = '' OR review.UserId = $author)
+          AND ($keyword = ''
+               OR review.Comment LIKE $like ESCAPE '\'
+               OR review.EntityKey LIKE $like ESCAPE '\'
+               OR author.DisplayName LIKE $like ESCAPE '\'
+               OR author.Email LIKE $like ESCAPE '\'
+               OR reactor.DisplayName LIKE $like ESCAPE '\'
+               OR reactor.Email LIKE $like ESCAPE '\')
+        """;
+
+    public async Task<AdminReactionPage> GetAdminReactionsAsync(
+        string? query,
+        string? emoji,
+        string? entityType,
+        string? reactorId,
+        string? authorId,
+        string? sort,
+        string? order,
+        int offset,
+        int limit)
+    {
+        offset = Math.Max(0, offset);
+        limit = Math.Clamp(limit, 1, 100);
+        var keyword = query?.Trim() ?? string.Empty;
+        var emojiValue = emoji?.Trim() ?? string.Empty;
+        var type = entityType?.Trim() ?? string.Empty;
+        var reactor = reactorId?.Trim() ?? string.Empty;
+        var author = authorId?.Trim() ?? string.Empty;
+
+        await using var connection = OpenConnection();
+        await connection.OpenAsync();
+
+        await using var countCommand = connection.CreateCommand();
+        countCommand.CommandText = $"""
+            SELECT COUNT(*)
+            FROM EntityReviewReactions reaction
+            JOIN EntityReviews review ON review.Id = reaction.ReviewId
+            JOIN AspNetUsers reactor ON reactor.Id = reaction.UserId
+            JOIN AspNetUsers author ON author.Id = review.UserId
+            {AdminReactionFilter};
+            """;
+        AddAdminReactionParameters(
+            countCommand, keyword, emojiValue, type, reactor, author);
+        var total = Convert.ToInt64(await countCommand.ExecuteScalarAsync());
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT reaction.ReviewId, review.EntityType, review.EntityKey,
+                   review.ReviewType, review.Rating, review.Comment,
+                   review.CreatedAt, review.UserId, author.DisplayName,
+                   author.Email, reaction.UserId, reactor.DisplayName,
+                   reactor.Email, reactor.AvatarUrl, reaction.Emoji,
+                   reaction.CreatedAt
+            FROM EntityReviewReactions reaction
+            JOIN EntityReviews review ON review.Id = reaction.ReviewId
+            JOIN AspNetUsers reactor ON reactor.Id = reaction.UserId
+            JOIN AspNetUsers author ON author.Id = review.UserId
+            {AdminReactionFilter}
+            ORDER BY {AdminOrderBy(sort, order, AdminReactionSortColumns, "created", "reaction.CreatedAt DESC, reaction.ReviewId DESC, reaction.UserId")}
+            LIMIT $limit OFFSET $offset;
+            """;
+        AddAdminReactionParameters(
+            command, keyword, emojiValue, type, reactor, author);
+        command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValue("$offset", offset);
+
+        var items = new List<AdminReaction>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            items.Add(new AdminReaction(
+                reader.GetInt64(0),
+                reader.GetString(1),
+                reader.GetString(2),
+                reader.GetString(3),
+                reader.GetInt32(4),
+                reader.GetString(5),
+                FromDb(reader.GetString(6)),
+                reader.GetString(7),
+                reader.GetString(8),
+                NullableString(reader, 9),
+                reader.GetString(10),
+                reader.GetString(11),
+                NullableString(reader, 12),
+                NullableString(reader, 13),
+                reader.GetString(14),
+                FromDb(reader.GetString(15))));
+        }
+        return new AdminReactionPage(total, items);
+    }
+
+    private static void AddAdminReactionParameters(
+        SqliteCommand command,
+        string keyword,
+        string emoji,
+        string entityType,
+        string reactor,
+        string author)
+    {
+        command.Parameters.AddWithValue("$keyword", keyword);
+        command.Parameters.AddWithValue(
+            "$like",
+            $"%{keyword.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%");
+        command.Parameters.AddWithValue("$emoji", emoji);
+        command.Parameters.AddWithValue("$type", entityType);
+        command.Parameters.AddWithValue("$reactor", reactor);
+        command.Parameters.AddWithValue("$author", author);
+    }
+
+    /// <summary>
+    /// 评价用户聚合：只列出至少发表过评价或发出过回应的用户。
+    /// 收到的回应按评价作者汇总，发出的回应按回应者汇总。
+    /// </summary>
+    private const string AdminReviewActivityCte = """
+        WITH review_stats AS (
+            SELECT UserId,
+                   COUNT(*) AS ReviewCount,
+                   AVG(Rating) AS AverageRating,
+                   MAX(CreatedAt) AS LatestReviewAt
+            FROM EntityReviews
+            GROUP BY UserId
+        ),
+        received_stats AS (
+            SELECT review.UserId, COUNT(*) AS ReceivedCount
+            FROM EntityReviewReactions reaction
+            JOIN EntityReviews review ON review.Id = reaction.ReviewId
+            GROUP BY review.UserId
+        ),
+        given_stats AS (
+            SELECT UserId, COUNT(*) AS GivenCount
+            FROM EntityReviewReactions
+            GROUP BY UserId
+        ),
+        activity AS (
+            SELECT UserId FROM review_stats
+            UNION
+            SELECT UserId FROM received_stats
+            UNION
+            SELECT UserId FROM given_stats
+        )
+        """;
+
+    public async Task<AdminReviewUserPage> GetAdminReviewUsersAsync(
+        string? query,
+        string? sort,
+        string? order,
+        int offset,
+        int limit)
+    {
+        offset = Math.Max(0, offset);
+        limit = Math.Clamp(limit, 1, 100);
+        var keyword = query?.Trim() ?? string.Empty;
+
+        await using var connection = OpenConnection();
+        await connection.OpenAsync();
+
+        await using var countCommand = connection.CreateCommand();
+        countCommand.CommandText = $"""
+            {AdminReviewActivityCte}
+            SELECT COUNT(*)
+            FROM activity
+            JOIN AspNetUsers user ON user.Id = activity.UserId
+            WHERE ($keyword = ''
+                   OR user.DisplayName LIKE $like ESCAPE '\'
+                   OR user.Email LIKE $like ESCAPE '\');
+            """;
+        AddAdminReviewUserParameters(countCommand, keyword);
+        var total = Convert.ToInt64(await countCommand.ExecuteScalarAsync());
+
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            {AdminReviewActivityCte}
+            SELECT user.Id, user.DisplayName, user.Email, user.AvatarUrl,
+                   COALESCE(review_stats.ReviewCount, 0),
+                   COALESCE(received_stats.ReceivedCount, 0),
+                   COALESCE(given_stats.GivenCount, 0),
+                   review_stats.AverageRating,
+                   review_stats.LatestReviewAt
+            FROM activity
+            JOIN AspNetUsers user ON user.Id = activity.UserId
+            LEFT JOIN review_stats ON review_stats.UserId = activity.UserId
+            LEFT JOIN received_stats ON received_stats.UserId = activity.UserId
+            LEFT JOIN given_stats ON given_stats.UserId = activity.UserId
+            WHERE ($keyword = ''
+                   OR user.DisplayName LIKE $like ESCAPE '\'
+                   OR user.Email LIKE $like ESCAPE '\')
+            ORDER BY {AdminOrderBy(sort, order, AdminReviewUserSortColumns, "reviews", "user.DisplayName COLLATE NOCASE, user.Id")}
+            LIMIT $limit OFFSET $offset;
+            """;
+        AddAdminReviewUserParameters(command, keyword);
+        command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValue("$offset", offset);
+
+        var items = new List<AdminReviewUser>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            items.Add(new AdminReviewUser(
+                reader.GetString(0),
+                reader.GetString(1),
+                NullableString(reader, 2),
+                NullableString(reader, 3),
+                reader.GetInt64(4),
+                reader.GetInt64(5),
+                reader.GetInt64(6),
+                reader.IsDBNull(7) ? null : reader.GetDouble(7),
+                NullableDate(reader, 8)));
+        }
+        return new AdminReviewUserPage(total, items);
+    }
+
+    private static void AddAdminReviewUserParameters(
+        SqliteCommand command,
+        string keyword)
+    {
+        command.Parameters.AddWithValue("$keyword", keyword);
+        command.Parameters.AddWithValue(
+            "$like",
+            $"%{keyword.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%");
     }
 
     // ---- 成就（只读） ----
@@ -1130,7 +1553,10 @@ public sealed partial class RailLogDatabase
                    COALESCE(trip.DepartureTime, trip.CreatedAt), trip.DeletedAt
             FROM UserAchievements achievement
             JOIN AspNetUsers user ON user.Id = achievement.UserId
-            JOIN TripRecords trip ON trip.Id = achievement.TriggerTripId
+            JOIN TripRecords trip ON trip.Id = COALESCE(
+                (SELECT peak.Id FROM TripRecords peak
+                 WHERE peak.Id = achievement.PeakTripId AND peak.DeletedAt IS NULL),
+                achievement.TriggerTripId)
             WHERE achievement.AchievementId = $achievementId
             ORDER BY julianday(COALESCE(trip.DepartureTime, trip.CreatedAt)) DESC,
                      trip.Id DESC
@@ -1173,25 +1599,98 @@ public sealed partial class RailLogDatabase
         """;
 
     /// <summary>
-    /// 疑似重复的判据：同用户、同车次、同乘车日期，且始发终到站、票价、
-    /// 里程都一致。区间或票价不同说明是两次不同的乘车，不能算重复。
+    /// 疑似重复的判据，与客户端保持一致：同用户、同一趟车、同一天、同一区间。
+    /// 车次号忽略大小写、空白与「次」，号对拆开后排序；站名去掉首尾空白与结尾
+    /// 「站」。票价、里程只是同一条记录的不同字段值，不参与判重 —— 同一趟车在
+    /// 同一天不会因为票价或里程填得不一样就变成两次乘车。
     /// </summary>
     private const string DuplicateGroupKey = """
-        SELECT UserId, TrainNumber, date(TravelDate) AS Day,
-               FromStation, ToStation, MileageKm, Price
+        SELECT UserId,
+               normalize_train_number(TrainNumber) AS TrainNumber,
+               date(TravelDate) AS Day,
+               normalize_station(FromStation) AS FromStation,
+               normalize_station(ToStation) AS ToStation,
+               COUNT(*) AS TripCount
         FROM TripRecords
         WHERE IsRailTrip = 1 AND DeletedAt IS NULL
-        GROUP BY UserId, TrainNumber, date(TravelDate),
-                 FromStation, ToStation, MileageKm, Price
+          AND normalize_train_number(TrainNumber) <> ''
+          AND normalize_station(FromStation) <> ''
+          AND normalize_station(ToStation) <> ''
+        GROUP BY 1, 2, 3, 4, 5
         HAVING COUNT(*) > 1
         """;
+
+    /// <summary>把疑似重复组与具体行程行对上的条件，口径与 [DuplicateGroupKey] 一致。</summary>
+    private const string DuplicateTripJoin = """
+        trip.UserId = duplicate.UserId
+         AND normalize_train_number(trip.TrainNumber) = duplicate.TrainNumber
+         AND date(trip.TravelDate) = duplicate.Day
+         AND normalize_station(trip.FromStation) = duplicate.FromStation
+         AND normalize_station(trip.ToStation) = duplicate.ToStation
+        """;
+
+    /// <summary>
+    /// 组内挑保留项的排序：已填的可选字段多的在前，其次才是录入时间、ID 更早。
+    /// 字段清单与客户端 `_completenessScore` 一致，里程、票价为 0 视为没填。
+    /// </summary>
+    private const string DuplicateKeepOrder = """
+        (CASE WHEN trip.ArrivalTime IS NOT NULL AND trim(trip.ArrivalTime) <> '' THEN 1 ELSE 0 END
+         + CASE WHEN trip.MileageKm > 0 THEN 1 ELSE 0 END
+         + CASE WHEN trip.Price > 0 THEN 1 ELSE 0 END
+         + CASE WHEN trip.RollingStock IS NOT NULL AND trim(trip.RollingStock) <> '' THEN 1 ELSE 0 END
+         + CASE WHEN trip.CompanyName IS NOT NULL AND trim(trip.CompanyName) <> '' THEN 1 ELSE 0 END
+         + CASE WHEN trip.SeatType IS NOT NULL AND trim(trip.SeatType) <> '' THEN 1 ELSE 0 END
+         + CASE WHEN trip.SeatNumber IS NOT NULL AND trim(trip.SeatNumber) <> '' THEN 1 ELSE 0 END
+         + CASE WHEN trip.Notes IS NOT NULL AND trim(trip.Notes) <> '' THEN 1 ELSE 0 END
+         + CASE WHEN trip.GroupName IS NOT NULL AND trim(trip.GroupName) <> '' THEN 1 ELSE 0 END
+         + CASE WHEN trim(trip.ViaRoutes) NOT IN ('', '[]') THEN 1 ELSE 0 END
+        ) DESC
+        """;
+
+    /// <summary>
+    /// 判重查询专用的连接：注册与客户端同名的归一化函数，让 SQL 里的分组
+    /// 与 App 端的 `_trainCodes` / `normalizeStationName` 走同一套规则。
+    /// </summary>
+    private SqliteConnection OpenDuplicateConnection()
+    {
+        var connection = new SqliteConnection(_connectionString);
+        connection.CreateFunction<string?, string>(
+            "normalize_train_number", NormalizeDuplicateTrainNumber);
+        connection.CreateFunction<string?, string>(
+            "normalize_station", NormalizeDuplicateStation);
+        return connection;
+    }
+
+    /// <summary>
+    /// 车次号归一化：大写、去掉「次」与所有空白；号对（`D111/D114`）拆开后
+    /// 去重、排序再拼回去，使 `D114/D111` 与 `D111/D114` 得到同一个键。
+    /// </summary>
+    private static string NormalizeDuplicateTrainNumber(string? value)
+    {
+        var codes = (value ?? string.Empty)
+            .ToUpperInvariant()
+            .Replace("次", string.Empty, StringComparison.Ordinal)
+            .Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(code => Regex.Replace(code, @"\s+", string.Empty))
+            .Where(code => code.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(code => code, StringComparer.Ordinal);
+        return string.Join('/', codes);
+    }
+
+    /// <summary>站名归一化：去首尾空白与结尾的「站」，与客户端一致。</summary>
+    private static string NormalizeDuplicateStation(string? value)
+    {
+        var trimmed = (value ?? string.Empty).Trim();
+        return trimmed.EndsWith('站') ? trimmed[..^1] : trimmed;
+    }
 
     public async Task<AdminOverview> GetAdminOverviewAsync(int sampleLimit = 5)
     {
         sampleLimit = Math.Clamp(sampleLimit, 1, 20);
         var since = ToDbUtc(DateTime.UtcNow.AddDays(-7));
 
-        await using var connection = OpenConnection();
+        await using var connection = OpenDuplicateConnection();
         await connection.OpenAsync();
 
         AdminOverviewCounts counts;
@@ -1260,16 +1759,9 @@ public sealed partial class RailLogDatabase
         long duplicateTripCount;
         await using (var command = connection.CreateCommand())
         {
-            command.CommandText = """
-                SELECT COUNT(*), COALESCE(SUM(cnt), 0)
-                FROM (
-                    SELECT COUNT(*) AS cnt
-                    FROM TripRecords
-                    WHERE IsRailTrip = 1 AND DeletedAt IS NULL
-                    GROUP BY UserId, TrainNumber, date(TravelDate),
-                             FromStation, ToStation, MileageKm, Price
-                    HAVING COUNT(*) > 1
-                );
+            command.CommandText = $"""
+                WITH duplicate AS ({DuplicateGroupKey})
+                SELECT COUNT(*), COALESCE(SUM(TripCount), 0) FROM duplicate;
                 """;
             await using var reader = await command.ExecuteReaderAsync();
             await reader.ReadAsync();
@@ -1353,23 +1845,16 @@ public sealed partial class RailLogDatabase
         offset = Math.Max(0, offset);
         limit = Math.Clamp(limit, 1, 50);
 
-        await using var connection = OpenConnection();
+        await using var connection = OpenDuplicateConnection();
         await connection.OpenAsync();
 
         long totalGroups;
         long totalTrips;
         await using (var command = connection.CreateCommand())
         {
-            command.CommandText = """
-                SELECT COUNT(*), COALESCE(SUM(cnt), 0)
-                FROM (
-                    SELECT COUNT(*) AS cnt
-                    FROM TripRecords
-                    WHERE IsRailTrip = 1 AND DeletedAt IS NULL
-                    GROUP BY UserId, TrainNumber, date(TravelDate),
-                             FromStation, ToStation, MileageKm, Price
-                    HAVING COUNT(*) > 1
-                );
+            command.CommandText = $"""
+                WITH duplicate AS ({DuplicateGroupKey})
+                SELECT COUNT(*), COALESCE(SUM(TripCount), 0) FROM duplicate;
                 """;
             await using var reader = await command.ExecuteReaderAsync();
             await reader.ReadAsync();
@@ -1382,8 +1867,9 @@ public sealed partial class RailLogDatabase
     }
 
     /// <summary>
-    /// 一键处理全站疑似重复行程：每组按「录入时间、ID」保留最早的一条，
-    /// 其余软删除。整批在同一个写事务里完成，避免处理到一半留下新的重复。
+    /// 一键处理全站疑似重复行程：每组保留数据最全的一条（字段数相同再按录入
+    /// 时间、ID 取最早），其余软删除。整批在同一个写事务里完成，避免处理到一半
+    /// 留下新的重复。
     /// </summary>
     public async Task<AdminDuplicateResolveResult> ResolveAdminDuplicateGroupsAsync()
     {
@@ -1394,30 +1880,23 @@ public sealed partial class RailLogDatabase
         await _writeLock.WaitAsync();
         try
         {
-            await using var connection = OpenConnection();
+            await using var connection = OpenDuplicateConnection();
             await connection.OpenAsync();
             await using var transaction = await BeginTransactionWithRetryAsync(connection);
 
             await using (var count = connection.CreateCommand())
             {
                 count.Transaction = transaction;
-                count.CommandText = """
-                    SELECT COUNT(*), COALESCE(SUM(cnt), 0)
-                    FROM (
-                        SELECT COUNT(*) AS cnt
-                        FROM TripRecords
-                        WHERE IsRailTrip = 1 AND DeletedAt IS NULL
-                        GROUP BY UserId, TrainNumber, date(TravelDate),
-                                 FromStation, ToStation, MileageKm, Price
-                        HAVING COUNT(*) > 1
-                    );
+                count.CommandText = $"""
+                    WITH duplicate AS ({DuplicateGroupKey})
+                    SELECT COUNT(*), COALESCE(SUM(TripCount), 0) FROM duplicate;
                     """;
                 await using var reader = await count.ExecuteReaderAsync();
                 await reader.ReadAsync();
                 totalGroups = reader.GetInt64(0);
             }
 
-            // 组内按与列表页一致的顺序排名，rn = 1 的那条就是「保留最早录入」。
+            // 组内按与列表页一致的顺序排名，rn = 1 的那条就是保留项。
             var victims = new Dictionary<string, List<long>>(StringComparer.Ordinal);
             await using (var command = connection.CreateCommand())
             {
@@ -1429,17 +1908,10 @@ public sealed partial class RailLogDatabase
                                     ROW_NUMBER() OVER (
                                         PARTITION BY duplicate.UserId, duplicate.TrainNumber,
                                                      duplicate.Day, duplicate.FromStation,
-                                                     duplicate.ToStation, duplicate.MileageKm,
-                                                     duplicate.Price
-                                        ORDER BY trip.CreatedAt, trip.Id) AS rn
+                                                     duplicate.ToStation
+                                        ORDER BY {DuplicateKeepOrder}, trip.CreatedAt, trip.Id) AS rn
                              FROM duplicate
-                             JOIN TripRecords trip ON trip.UserId = duplicate.UserId
-                              AND trip.TrainNumber = duplicate.TrainNumber
-                              AND date(trip.TravelDate) = duplicate.Day
-                              AND trip.FromStation = duplicate.FromStation
-                              AND trip.ToStation = duplicate.ToStation
-                              AND trip.MileageKm = duplicate.MileageKm
-                              AND trip.Price = duplicate.Price
+                             JOIN TripRecords trip ON {DuplicateTripJoin}
                              WHERE trip.IsRailTrip = 1 AND trip.DeletedAt IS NULL
                          )
                     SELECT Id, UserId FROM ranked WHERE rn > 1 ORDER BY UserId, Id;
@@ -1511,29 +1983,24 @@ public sealed partial class RailLogDatabase
     {
         await using var command = connection.CreateCommand();
         command.CommandText = $"""
-            WITH duplicate AS ({DuplicateGroupKey}),
-                 page AS (
-                     SELECT * FROM duplicate
+            WITH all_duplicates AS ({DuplicateGroupKey}),
+                 duplicate AS (
+                     SELECT * FROM all_duplicates
                      ORDER BY Day DESC, TrainNumber, UserId, FromStation, ToStation
                      LIMIT $limit OFFSET $offset
                  )
-            SELECT page.UserId, user.DisplayName, page.TrainNumber, page.Day,
-                   page.FromStation, page.ToStation, page.MileageKm, page.Price,
+            SELECT duplicate.UserId, user.DisplayName, duplicate.TrainNumber,
+                   duplicate.Day, duplicate.FromStation, duplicate.ToStation,
                    trip.Id, trip.FromStation, trip.ToStation,
                    trip.DepartureTime, trip.ArrivalTime, trip.MileageKm, trip.Price,
                    trip.RollingStock, trip.SeatType, trip.SeatNumber, trip.CreatedAt
-            FROM page
-            JOIN AspNetUsers user ON user.Id = page.UserId
-            JOIN TripRecords trip ON trip.UserId = page.UserId
-             AND trip.TrainNumber = page.TrainNumber
-             AND date(trip.TravelDate) = page.Day
-             AND trip.FromStation = page.FromStation
-             AND trip.ToStation = page.ToStation
-             AND trip.MileageKm = page.MileageKm
-             AND trip.Price = page.Price
+            FROM duplicate
+            JOIN AspNetUsers user ON user.Id = duplicate.UserId
+            JOIN TripRecords trip ON {DuplicateTripJoin}
             WHERE trip.IsRailTrip = 1 AND trip.DeletedAt IS NULL
-            ORDER BY page.Day DESC, page.TrainNumber, page.UserId,
-                     page.FromStation, page.ToStation, trip.CreatedAt, trip.Id;
+            ORDER BY duplicate.Day DESC, duplicate.TrainNumber, duplicate.UserId,
+                     duplicate.FromStation, duplicate.ToStation,
+                     {DuplicateKeepOrder}, trip.CreatedAt, trip.Id;
             """;
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
@@ -1549,12 +2016,11 @@ public sealed partial class RailLogDatabase
             var day = reader.GetString(3);
             var fromStation = reader.GetString(4);
             var toStation = reader.GetString(5);
-            var groupMileage = reader.GetDouble(6);
-            var groupPrice = reader.GetDouble(7);
+            // 同组记录的票价/里程可能不同，组头展示排在最前的保留项的值。
+            var groupMileage = reader.GetDouble(11);
+            var groupPrice = reader.GetDouble(12);
             var key = string.Join('\u001f',
-                userId, trainNumber, day, fromStation, toStation,
-                groupMileage.ToString("R", CultureInfo.InvariantCulture),
-                groupPrice.ToString("R", CultureInfo.InvariantCulture));
+                userId, trainNumber, day, fromStation, toStation);
             if (!byKey.TryGetValue(key, out var trips))
             {
                 trips = [];
@@ -1571,17 +2037,17 @@ public sealed partial class RailLogDatabase
                     trips));
             }
             trips.Add(new AdminDuplicateTrip(
-                reader.GetInt64(8),
-                reader.GetString(9),
-                reader.GetString(10),
-                NullableDate(reader, 11),
-                NullableDate(reader, 12),
-                reader.GetDouble(13),
-                reader.GetDouble(14),
+                reader.GetInt64(6),
+                reader.GetString(7),
+                reader.GetString(8),
+                NullableDate(reader, 9),
+                NullableDate(reader, 10),
+                reader.GetDouble(11),
+                reader.GetDouble(12),
+                NullableString(reader, 13),
+                NullableString(reader, 14),
                 NullableString(reader, 15),
-                NullableString(reader, 16),
-                NullableString(reader, 17),
-                FromDb(reader.GetString(18))));
+                FromDb(reader.GetString(16))));
         }
         return groups;
     }
@@ -1844,6 +2310,27 @@ public sealed partial class RailLogDatabase
                 "(SELECT COUNT(*) FROM EntityReviewReactions reaction WHERE reaction.ReviewId = r.Id)",
             ["user"] = "u.DisplayName COLLATE NOCASE",
             ["entity"] = "r.EntityKey COLLATE NOCASE",
+        };
+
+    private static readonly IReadOnlyDictionary<string, string> AdminReactionSortColumns =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["created"] = "reaction.CreatedAt",
+            ["emoji"] = "reaction.Emoji",
+            ["user"] = "reactor.DisplayName COLLATE NOCASE",
+            ["author"] = "author.DisplayName COLLATE NOCASE",
+            ["entity"] = "review.EntityKey COLLATE NOCASE",
+        };
+
+    private static readonly IReadOnlyDictionary<string, string> AdminReviewUserSortColumns =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["reviews"] = "COALESCE(review_stats.ReviewCount, 0)",
+            ["received"] = "COALESCE(received_stats.ReceivedCount, 0)",
+            ["given"] = "COALESCE(given_stats.GivenCount, 0)",
+            ["rating"] = "COALESCE(review_stats.AverageRating, 0)",
+            ["latest"] = "review_stats.LatestReviewAt",
+            ["user"] = "user.DisplayName COLLATE NOCASE",
         };
 
     private static readonly IReadOnlyDictionary<string, string> AdminAuditSortColumns =

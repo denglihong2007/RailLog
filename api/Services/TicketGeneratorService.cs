@@ -41,14 +41,16 @@ public sealed partial class TicketGeneratorService(
 
         var ticketNumber = FormatTicketNumber(trip.TicketId);
         var travelDate = trip.DepartureTime ?? trip.CreatedAt;
+        var isConventional = TrainNumberClassifier.IsConventional(trip.TrainNumber, travelDate);
         // 结算日期跟着「打印日期」走，而不是乘车日期。本系统没有单独的出票时间，
         // 就把行程的录入时间当作打印日期，取它的次日。
         var settlementDate = trip.CreatedAt.AddDays(1)
             .ToString("MMdd", CultureInfo.InvariantCulture);
+        var qrContent = TicketQrContent(trip.TicketId);
         var fromPinyinTask = stationPinyin.ResolveAsync(trip.FromStation, cancellationToken);
         var toPinyinTask = stationPinyin.ResolveAsync(trip.ToStation, cancellationToken);
-        var qrTask = DownloadQrAsync(trip.TicketId, cancellationToken);
-        await Task.WhenAll(fromPinyinTask, toPinyinTask, qrTask);
+        var codeTask = DownloadCodeImageAsync(style, qrContent, cancellationToken);
+        await Task.WhenAll(fromPinyinTask, toPinyinTask, codeTask);
         var data = new TicketRenderData(
             style,
             ticketNumber,
@@ -58,19 +60,21 @@ public sealed partial class TicketGeneratorService(
             await toPinyinTask,
             trip.TrainNumber,
             travelDate,
-            FormatCarriageSeat(trip.SeatNumber, trip.SeatType),
+            FormatCarriageSeat(trip.SeatNumber, isConventional),
             trip.Price,
-            FormatSeatClass(trip.SeatType, request.ShowNewAirConditioned),
+            FormatSeatClass(trip.SeatType, request.ShowNewAirConditioned, isConventional),
             request.Passenger.Trim(),
             request.MaskedId.Trim(),
             text.Restriction,
             text.Memorial,
             text.NoticeLine1,
             text.NoticeLine2,
-            $"{request.SerialPrefix.Trim()}{settlementDate}{ticketNumber}    JM");
+            $"{request.SerialPrefix.Trim()}{settlementDate}{ticketNumber}    JM",
+            qrContent,
+            ResolveValidityDays(travelDate, trip.ArrivalTime));
         var bytes = pdf
-            ? renderer.RenderPdf(data, await qrTask)
-            : renderer.RenderPng(data, await qrTask, includeBackground: true);
+            ? renderer.RenderPdf(data, await codeTask)
+            : renderer.RenderPng(data, await codeTask, includeBackground: true);
         return new TicketGenerationResult(bytes, ticketNumber, style);
     }
 
@@ -281,17 +285,31 @@ public sealed partial class TicketGeneratorService(
     private static string HashDownloadKey(string value) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    private async Task<byte[]> DownloadQrAsync(long tripId, CancellationToken cancellationToken)
+    private static int ResolveValidityDays(DateTime departure, DateTime? arrival)
     {
-        var target = $"https://www.raillog.top/?trip=1&id={tripId}";
-        var path = $"qr?text={Uri.EscapeDataString(target)}&format=png&light=ffffff00&margin=0";
+        var end = arrival ?? departure;
+        return Math.Max(0, (end.Date - departure.Date).Days) + 1;
+    }
+
+    private static string TicketQrContent(long tripId) =>
+        $"https://www.raillog.top/?trip=1&id={tripId}";
+
+    // 06 版画 CODE128 条码，其余样式仍是二维码；两者都走同一个图片服务。
+    private async Task<byte[]> DownloadCodeImageAsync(TicketStyle style, string content,
+        CancellationToken cancellationToken)
+    {
+        var escaped = Uri.EscapeDataString(content);
+        var path = style == TicketStyle.Red06
+            // 条码按票面通栏的尺寸直接要，免得再被放大糊掉。
+            ? $"barcode?text={escaped}&format=png&type=code128&width=1500&height=240"
+            : $"qr?text={escaped}&format=png&light=ffffff00&margin=0";
         using var response = await httpClient.GetAsync(path, cancellationToken);
         response.EnsureSuccessStatusCode();
         const int maximumBytes = 2 * 1024 * 1024;
         if (response.Content.Headers.ContentLength > maximumBytes)
-            throw new InvalidOperationException("二维码响应过大");
+            throw new InvalidOperationException("票面编码图片过大");
         var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken);
-        if (bytes.Length > maximumBytes) throw new InvalidOperationException("二维码响应过大");
+        if (bytes.Length > maximumBytes) throw new InvalidOperationException("票面编码图片过大");
         return bytes;
     }
 
@@ -303,9 +321,11 @@ public sealed partial class TicketGeneratorService(
         {
             "red" => TicketStyle.Red,
             "blue" => TicketStyle.Blue,
+            "red06" => TicketStyle.Red06,
+            "blue10" => TicketStyle.Blue10,
             _ => (TicketStyle)(-1),
         };
-        if (!Enum.IsDefined(style)) return "车票样式只能是 red 或 blue";
+        if (!Enum.IsDefined(style)) return "车票样式只能是 red、blue、red06 或 blue10";
         if (request.TripId <= 0) return "行程 ID 无效";
         if (request.Passenger.Trim().Length > 30) return "乘车人长度不能超过 30 个字符";
         if (request.MaskedId.Trim().Length > 30) return "脱敏身份证号码长度不能超过 30 个字符";
@@ -335,16 +355,17 @@ public sealed partial class TicketGeneratorService(
         return letters.ToString();
     }
 
-    private static string FormatSeatClass(string? value, bool showNewAirConditioned)
+    private static string FormatSeatClass(
+        string? value, bool showNewAirConditioned, bool isConventional)
     {
         var seatClass = string.IsNullOrWhiteSpace(value) ? "未记录" : value.Trim();
-        if (!showNewAirConditioned || seatClass.StartsWith("新空调", StringComparison.Ordinal) ||
-            !IsConventionalSeatClass(seatClass))
+        if (!showNewAirConditioned || !isConventional ||
+            seatClass.StartsWith("新空调", StringComparison.Ordinal))
             return seatClass;
         return $"新空调{seatClass}";
     }
 
-    private static string FormatCarriageSeat(string? value, string? seatClass)
+    private static string FormatCarriageSeat(string? value, bool isConventional)
     {
         var normalized = string.IsNullOrWhiteSpace(value) ? "未记录" : value.Trim();
         var carriage = CarriageSeatRegex().Match(normalized);
@@ -360,7 +381,7 @@ public sealed partial class TicketGeneratorService(
             seat = carriage.Groups["seat"].Value;
         }
 
-        if (IsConventionalSeatClass(seatClass))
+        if (isConventional)
         {
             var number = SeatNumberRegex().Match(seat);
             if (number.Success)
@@ -376,9 +397,6 @@ public sealed partial class TicketGeneratorService(
         }
         return prefix + seat;
     }
-
-    private static bool IsConventionalSeatClass(string? value) =>
-        !string.IsNullOrWhiteSpace(value) && (value.Contains('硬') || value.Contains('软'));
 
     [GeneratedRegex("^[0-9]{10}$", RegexOptions.CultureInvariant)]
     private static partial Regex SerialPrefixRegex();

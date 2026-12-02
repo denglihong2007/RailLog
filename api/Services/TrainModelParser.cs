@@ -16,7 +16,10 @@ public sealed class TrainModelParseResult
     public List<string> Numbers { get; init; } = [];
 
     public string ModelCode => $"{Prefix}{Model}";
-    public string StatisticsCode => Category == TrainCategory.Coach ? Model : ModelCode;
+    /// <summary>统计口径的车型代码：统一大写，避免同一车型因大小写写法不同被拆成两种。
+    /// </summary>
+    public string StatisticsCode =>
+        (Category == TrainCategory.Coach ? Model : ModelCode).ToUpperInvariant();
 }
 
 public static class TrainModelParser

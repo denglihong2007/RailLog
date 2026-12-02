@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/user_profile.dart';
 import 'package:raillog/src/pages/about_page.dart';
 import 'package:raillog/src/pages/auth_page.dart';
@@ -9,7 +9,9 @@ import 'package:raillog/src/pages/settings/data_sync_settings_page.dart';
 import 'package:raillog/src/pages/settings/display_settings_page.dart';
 import 'package:raillog/src/pages/settings/email_connection_settings_page.dart';
 import 'package:raillog/src/pages/settings/journal_settings_page.dart';
+import 'package:raillog/src/pages/settings/map_animation_settings_page.dart';
 import 'package:raillog/src/pages/settings/my_reviews_page.dart';
+import 'package:raillog/src/pages/settings/ticket_12306_settings_page.dart';
 import 'package:raillog/src/pages/settings/ticket_generator_settings_page.dart';
 import 'package:raillog/src/pages/settings/ticket_ocr_settings_page.dart';
 import 'package:raillog/src/pages/settings/timetable_rebuild_page.dart';
@@ -33,7 +35,7 @@ class SettingsPage extends StatelessWidget {
         return ColoredBox(
           color: Theme.of(context).colorScheme.surfaceContainerLowest,
           child: ListView(
-            padding: AppSpacing.page,
+            padding: AppSpacing.pageFor(context),
             children: [
               Center(
                 child: ConstrainedBox(
@@ -53,22 +55,24 @@ class SettingsPage extends StatelessWidget {
                       const SettingsSectionHeader(title: '个性化'),
                       const SizedBox(height: AppSpacing.sm),
                       const SettingsListCard(
-                        children: [_DisplayEntry(), _JournalEntry()],
+                        children: [
+                          _DisplayEntry(),
+                          _MapAnimationEntry(),
+                          _JournalEntry(),
+                        ],
                       ),
                       const SizedBox(height: AppSpacing.xxl),
                       const SettingsSectionHeader(title: '车票'),
                       const SizedBox(height: AppSpacing.sm),
                       const SettingsListCard(
-                        children: [
-                          _TicketGeneratorEntry(),
-                          _TicketOcrEntry(),
-                        ],
+                        children: [_TicketGeneratorEntry(), _TicketOcrEntry()],
                       ),
                       const SizedBox(height: AppSpacing.xxl),
                       const SettingsSectionHeader(title: '数据'),
                       const SizedBox(height: AppSpacing.sm),
                       const SettingsListCard(
                         children: [
+                          _Ticket12306Entry(),
                           _MailImportEntry(),
                           _DataSyncEntry(),
                           _TimetableRebuildEntry(),
@@ -83,17 +87,14 @@ class SettingsPage extends StatelessWidget {
                             icon: Icons.handshake_outlined,
                             title: '合作应用',
                             subtitle: '查看 RailLog 的合作应用',
-                            onTap: () => _push(
-                              context,
-                              const PartnerApplicationsPage(),
-                            ),
+                            onTap: () =>
+                                _push(context, const PartnerApplicationsPage()),
                           ),
                           SettingsNavTile(
                             icon: Icons.newspaper_outlined,
                             title: '更新日志',
                             subtitle: '查看最新版本的发布时间与更新内容',
-                            onTap: () =>
-                                _push(context, const UpdateLogPage()),
+                            onTap: () => _push(context, const UpdateLogPage()),
                           ),
                           SettingsNavTile(
                             icon: Icons.groups_outlined,
@@ -258,6 +259,18 @@ class _JournalEntry extends StatelessWidget {
   );
 }
 
+class _MapAnimationEntry extends StatelessWidget {
+  const _MapAnimationEntry();
+
+  @override
+  Widget build(BuildContext context) => SettingsNavTile(
+    icon: Icons.map_outlined,
+    title: '地图与动画',
+    subtitle: '不停靠站、地图跟随、自动缩放与时刻表版本',
+    onTap: () => _push(context, const MapAnimationSettingsPage()),
+  );
+}
+
 class _MyReviewsEntry extends StatelessWidget {
   const _MyReviewsEntry();
 
@@ -294,6 +307,18 @@ class _TicketOcrEntry extends StatelessWidget {
   );
 }
 
+class _Ticket12306Entry extends StatelessWidget {
+  const _Ticket12306Entry();
+
+  @override
+  Widget build(BuildContext context) => SettingsNavTile(
+    icon: Icons.download_for_offline_outlined,
+    title: '12306 导入',
+    subtitle: '配置账号密码或扫码登录、人证核验，导入 12306 行程',
+    onTap: () => _push(context, const Ticket12306SettingsPage()),
+  );
+}
+
 class _MailImportEntry extends StatelessWidget {
   const _MailImportEntry();
 
@@ -325,7 +350,7 @@ class _TimetableRebuildEntry extends StatelessWidget {
   Widget build(BuildContext context) => SettingsNavTile(
     icon: Icons.auto_fix_high_outlined,
     title: '历史时刻表重建',
-    subtitle: '按历史时刻表批量重建所选车票的到点与经由线路',
+    subtitle: '按历史时刻表批量重建到点、经由与里程，并清理重复行程',
     onTap: () => _push(context, const TimetableRebuildPage()),
   );
 }

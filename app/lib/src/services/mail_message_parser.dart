@@ -475,19 +475,27 @@ class MailMimeParser {
   }
 }
 
-/// 从 12306「网上购票系统-用户支付通知」一类邮件里提取车票。
+/// 从 12306「网上购票系统」系列邮件里提取车票。
 ///
 /// 正文里的车票行形如：
 /// `1.张三，2025年05月25日07:36开，安康站-西安站，C232次列车，5车3C号，二等座，成人票，票价70.0元，电子客票。`
+///
+/// 用户支付通知、用户改签通知（改签后的新车票）、用户变更到站通知（变更后的
+/// 新车票）、候补订单兑现成功通知都用这个格式，差别只在票种：候补兑现通知
+/// 没有「成人票」这一段，而且车次后面可能跟半角逗号。
 class TicketEmailParser {
   const TicketEmailParser._();
 
   static final _ticketPattern = RegExp(
-    r'(\d{1,2})\.\s*([^，,]+?)\s*[，,]\s*'
+    // 序号前必须是行首或空白：正文「票款共计729.00元。订单号码…」里的
+    // 「00.」不能被当成第一张票的编号，否则会把第一张票的姓名读成整段说明。
+    r'(?:^|\s)(\d{1,2})\.\s*([^，,]+?)\s*[，,]\s*'
     r'(\d{4})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：](\d{2})\s*开\s*[，,]\s*'
     r'([^，,]+?)\s*[-—–]\s*([^，,]+?)\s*[，,]\s*'
     r'([A-Za-z]?\s*\d+[A-Za-z0-9]*)\s*次列车\s*[，,]\s*'
-    r'([^，,]+?)\s*[，,]\s*([^，,]+?)\s*[，,]\s*([^，,]+?)\s*[，,]\s*'
+    r'([^，,]+?)\s*[，,]\s*([^，,]+?)\s*[，,]\s*'
+    // 票种（成人票、儿童票…）是可选的，候补兑现通知直接接票价。
+    r'(?:[^，,]+?\s*[，,]\s*)?'
     r'票价\s*([0-9]+(?:\.[0-9]+)?)\s*元',
   );
 
@@ -518,7 +526,7 @@ class TicketEmailParser {
       final trainCode = match.group(10)!.replaceAll(RegExp(r'\s+'), '');
       final seat = _parseSeat(match.group(11)!.trim());
       final seatType = match.group(12)!.trim();
-      final price = double.tryParse(match.group(14)!) ?? 0;
+      final price = double.tryParse(match.group(13)!) ?? 0;
       final stableId = [
         messageId,
         orders.length,
@@ -566,7 +574,11 @@ class TicketEmailParser {
 
   static String _statusFromSubject(String subject) {
     if (subject.contains('退票')) return '退票';
+    // 改签、变更到站通知列出的都是操作之后的新车票，可以按行程导入。
+    // 这里不写「变更到站」四个字：那个词在 canImport 里表示作废的原票。
+    if (subject.contains('变更到站')) return '变更后车票';
     if (subject.contains('改签')) return '改签';
+    if (subject.contains('候补')) return '候补兑现';
     return '邮件导入';
   }
 

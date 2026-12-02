@@ -24,6 +24,13 @@ public sealed record AdminAnnouncement(
     DateTime CreatedAt,
     DateTime UpdatedAt);
 
+public sealed record AdminNotificationRequest(
+    string Message,
+    bool AllUsers,
+    IReadOnlyList<string>? UserIds);
+
+public sealed record AdminNotificationResult(int RecipientCount);
+
 public sealed record AdminUserSummary(
     string Id,
     string Email,
@@ -125,6 +132,64 @@ public sealed record AdminReviewPage(
     IReadOnlyList<AdminReview> Items,
     long Total);
 
+/// <summary>管理员修改评价内容与评分；作者会收到一条系统通知。</summary>
+public sealed record AdminReviewUpdateRequest(int Rating, string Comment);
+
+/// <summary>某条评价收到的单个表情回应，回应者信息供管理员核对。</summary>
+public sealed record AdminReviewReaction(
+    long ReviewId,
+    string UserId,
+    string DisplayName,
+    string? Email,
+    string? AvatarUrl,
+    string Emoji,
+    DateTime CreatedAt);
+
+/// <summary>
+/// 全站回应列表的一行：同时带回应者与被回应评价的信息，
+/// 管理员无需再跳转页面就能判断内容是否正常。
+/// </summary>
+public sealed record AdminReaction(
+    long ReviewId,
+    string EntityType,
+    string EntityKey,
+    string ReviewType,
+    int ReviewRating,
+    string ReviewComment,
+    DateTime ReviewCreatedAt,
+    string ReviewAuthorId,
+    string ReviewAuthorName,
+    string? ReviewAuthorEmail,
+    string UserId,
+    string DisplayName,
+    string? Email,
+    string? AvatarUrl,
+    string Emoji,
+    DateTime CreatedAt);
+
+public sealed record AdminReactionPage(
+    long Total,
+    IReadOnlyList<AdminReaction> Items);
+
+/// <summary>
+/// 评价用户聚合：评价数、收到的回应数、发出的回应数。
+/// 只列出至少有过评价或回应行为的用户。
+/// </summary>
+public sealed record AdminReviewUser(
+    string UserId,
+    string DisplayName,
+    string? Email,
+    string? AvatarUrl,
+    long ReviewCount,
+    long ReceivedReactionCount,
+    long GivenReactionCount,
+    double? AverageRating,
+    DateTime? LatestReviewAt);
+
+public sealed record AdminReviewUserPage(
+    long Total,
+    IReadOnlyList<AdminReviewUser> Items);
+
 public sealed record AdminOverviewCounts(
     long Users,
     long NewUsers,
@@ -213,7 +278,8 @@ public sealed record AdminTicketPasswordStatus(
 public sealed record AdminTicketPasswordRequest(string Password);
 
 /// <summary>
-/// 重复行程组内的单条行程。带上录入时间，便于判断该保留哪一条。
+/// 重复行程组内的单条行程。带上可选字段与录入时间，前端按接口返回的顺序展示，
+/// 第一条就是保留项。
 /// </summary>
 public sealed record AdminDuplicateTrip(
     long TicketId,
@@ -229,8 +295,10 @@ public sealed record AdminDuplicateTrip(
     DateTime CreatedAt);
 
 /// <summary>
-/// 一组疑似重复行程：同一用户、同一车次、同一乘车日期，且始发终到站、
-/// 票价与里程都相同 —— 只差录入时间的多条记录。
+/// 一组疑似重复行程：同一用户、同一车次、同一乘车日期、同一上下车站，却有多条
+/// 有效记录（到点、座位等字段可能不同）。车次号与站名按与客户端相同的规则归一化
+/// 后比对；票价与里程允许不同。组内顺序即保留优先级：数据最全的在前，其次录入
+/// 时间最早；组上的值取第一条（保留项）。
 /// </summary>
 public sealed record AdminDuplicateGroup(
     string UserId,
@@ -249,7 +317,7 @@ public sealed record AdminDuplicateGroupPage(
     IReadOnlyList<AdminDuplicateGroup> Items);
 
 /// <summary>
-/// 一键处理重复行程的结果：每组保留录入时间最早的一条，其余全部软删除。
+/// 一键处理重复行程的结果：每组保留数据最全的一条（其次录入时间最早），其余全部软删除。
 /// </summary>
 public sealed record AdminDuplicateResolveResult(
     long Groups,
@@ -276,6 +344,55 @@ public sealed record AdminPdfRequestPage(
     IReadOnlyList<AdminPdfRequest> Items);
 
 public sealed record AdminPdfCleanupResult(int Removed);
+
+// ---- 车型/编组原始串 ----
+
+/// <summary>
+/// 某个车型/编组原始串及其使用量。已软删除的行程也计入：批量替换是数据
+/// 维护操作，恢复后的旧记录同样需要保持命名一致。
+/// </summary>
+public sealed record AdminRollingStockItem(
+    string Value,
+    long TripCount,
+    long UserCount,
+    long DeletedTripCount);
+
+public sealed record AdminRollingStockPage(
+    long TotalValues,
+    long TotalTrips,
+    long TotalUsers,
+    IReadOnlyList<AdminRollingStockItem> Items);
+
+/// <summary>
+/// 批量查找替换的请求。DryRun 默认为 true：调用方没有明确说明要写库时，
+/// 绝不能仅因漏传字段就改动全站数据。
+/// </summary>
+public sealed record AdminRollingStockReplaceRequest
+{
+    public string? Find { get; init; }
+    public string? Replace { get; init; }
+    public bool CaseSensitive { get; init; }
+    public bool DryRun { get; init; } = true;
+    public bool NotifyUsers { get; init; } = true;
+}
+
+/// <summary>一条将被（或已被）改写的原始串；ResultValue 为空表示替换后不再有车型。</summary>
+public sealed record AdminRollingStockReplaceValue(
+    string Value,
+    string? ResultValue,
+    long TripCount,
+    long UserCount,
+    long DeletedTripCount);
+
+public sealed record AdminRollingStockReplaceResult(
+    bool Applied,
+    long TotalValues,
+    long TotalTrips,
+    long TotalUsers,
+    long DeletedTrips,
+    long NotifiedUsers,
+    bool Truncated,
+    IReadOnlyList<AdminRollingStockReplaceValue> Items);
 
 // ---- 用户等级分界线 ----
 
@@ -338,8 +455,7 @@ public sealed record AdminBackupOverview(
     string Directory,
     int IntervalDays,
     int KeepCount,
-    IReadOnlyList<AdminBackupFile> Items,
-    bool Encrypted);
+    IReadOnlyList<AdminBackupFile> Items);
 
 // ---- 历史时刻表同步 ----
 

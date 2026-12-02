@@ -27,7 +27,7 @@ public sealed class TicketAssetStore
 
     internal string FontPath(string fileName) => RequiredPath(fileName);
     internal string BackgroundPath(TicketStyle style) =>
-        RequiredPath(style == TicketStyle.Blue ? "blue.png" : "red.png");
+        RequiredPath(style is TicketStyle.Blue or TicketStyle.Blue10 ? "blue.png" : "red.png");
 
     public string AuxiliaryStationPinyin(string station)
         => ResolveAuxiliaryPinyin(station, _stationPinyin.Value);
@@ -116,4 +116,6 @@ public enum TicketStyle
 {
     Red,
     Blue,
+    Red06,
+    Blue10,
 }

@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
+using System.Runtime.InteropServices;
 
 namespace RailLog.API.Services;
 
@@ -10,15 +11,24 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
     public const int CanvasWidth = TicketLayout.CanvasWidth;
     public const int CanvasHeight = TicketLayout.CanvasHeight;
     private readonly TicketAssetStore _assets;
+    private readonly Lazy<PrivateFontResource?> _songFont;
+    private readonly Lazy<PrivateFontResource?> _newWeiFont;
+    private readonly Lazy<PrivateFontResource?> _youYuanFont;
+    private readonly Lazy<PrivateFontResource?> _liSuFont;
     private readonly Lazy<PrivateFontResource?> _trainCodeFont;
     private readonly Lazy<PrivateFontResource?> _idCodeFont;
+    private readonly Dictionary<(string Text, string Family, FontStyle Style, float Size), TicketTextInk> _inks = new();
     private Image? _background;
-    private Image? _qrImage;
+    private Image? _codeImage;
     private Graphics? _graphics;
 
     public TicketLayoutRenderer(TicketAssetStore assets)
     {
         _assets = assets;
+        _songFont = new(() => LoadPrivateFont(_assets.FontPath("SimSun.ttc")));
+        _newWeiFont = new(() => LoadPrivateFont(_assets.FontPath("STXINWEI.TTF")));
+        _youYuanFont = new(() => LoadPrivateFont(_assets.FontPath("SIMYOU.TTF")));
+        _liSuFont = new(() => LoadPrivateFont(_assets.FontPath("SIMLI.TTF")));
         _trainCodeFont = new(() => LoadPrivateFont(_assets.FontPath("CODE1.OTF")));
         _idCodeFont = new(() => LoadPrivateFont(_assets.FontPath("PAPERTICKETS.OTF")));
     }
@@ -45,7 +55,7 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
         }
     }
 
-    public bool TrySetQrImage(byte[] bytes, out string? error)
+    public bool TrySetCodeImage(byte[] bytes, out string? error)
     {
         try
         {
@@ -58,8 +68,8 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
                 graphics.DrawImage(source, new Rectangle(0, 0, clone.Width, clone.Height),
                     new Rectangle(0, 0, source.Width, source.Height), GraphicsUnit.Pixel);
             }
-            _qrImage?.Dispose();
-            _qrImage = clone;
+            _codeImage?.Dispose();
+            _codeImage = clone;
             error = null;
             return true;
         }
@@ -96,6 +106,14 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
         return new(size.Width, size.Height, size.Height);
     }
 
+    public TicketTextInk Ink(string text, TicketFont spec)
+    {
+        using var font = CreateFont(spec);
+        using var format = new StringFormat(StringFormat.GenericTypographic);
+        var size = Graphics.MeasureString(text, font, int.MaxValue, format);
+        return InkOf(font, text, size.Width);
+    }
+
     public void DrawText(string text, float x, float y, TicketFont spec, TicketColor color,
         float scaleX = 1, float scaleY = 1)
     {
@@ -122,11 +140,16 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
         Graphics.DrawRectangle(pen, bounds.Left, bounds.Top, bounds.Width, bounds.Height);
     }
 
-    public void DrawQr(TicketRect bounds, TicketColor color)
+    public void DrawCode(TicketRect bounds, TicketColor color)
     {
-        if (_qrImage is null) return;
-        Graphics.DrawImage(_qrImage, new RectangleF(bounds.Left, bounds.Top, bounds.Width, bounds.Height),
-            new RectangleF(0, 0, _qrImage.Width, _qrImage.Height), GraphicsUnit.Pixel);
+        if (_codeImage is null) return;
+        // 条码接口给的是不透明白底，抠掉白色才不会在票面底纹上糊一条白带。
+        using var attributes = new ImageAttributes();
+        attributes.SetColorKey(Color.White, Color.White);
+        var destination = Rectangle.Round(
+            new RectangleF(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
+        Graphics.DrawImage(_codeImage, destination,
+            0, 0, _codeImage.Width, _codeImage.Height, GraphicsUnit.Pixel, attributes);
     }
 
     public void DrawWatermark(string text, float centerX, float centerY, float angle, TicketFont spec,
@@ -157,6 +180,10 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
         var style = spec.Bold ? FontStyle.Bold : FontStyle.Regular;
         var family = spec.Family switch
         {
+            TicketFontFamily.Song => SongFamily,
+            TicketFontFamily.NewWei => NewWeiFamily,
+            TicketFontFamily.YouYuan => YouYuanFamily,
+            TicketFontFamily.LiSu => LiSuFamily,
             TicketFontFamily.TrainCode => _trainCodeFont.Value?.Family,
             TicketFontFamily.IdCode => _idCodeFont.Value?.Family,
             _ => null
@@ -164,6 +191,7 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
         var name = spec.Family switch
         {
             TicketFontFamily.Hei => "SimHei",
+            TicketFontFamily.Times => "Times New Roman",
             TicketFontFamily.Arial => "Arial",
             _ => "SimSun"
         };
@@ -183,6 +211,82 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
         }
     }
 
+    // GDI+ 的 DrawString 各家字体落点不一样，混排只能按真实墨迹对齐；
+    // 每个「文字 + 字体」只实测一次。
+    private TicketTextInk InkOf(Font font, string text, float measuredWidth)
+    {
+        var key = (text, font.FontFamily.Name, font.Style, font.Size);
+        if (_inks.TryGetValue(key, out var cached)) return cached;
+        const int margin = 8;
+        var width = Math.Max(16, (int)Math.Ceiling(measuredWidth) + margin * 2);
+        var height = Math.Max(8, (int)Math.Ceiling(font.Size * 3));
+        using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        using (var graphics = Graphics.FromImage(bitmap))
+        {
+            graphics.Clear(Color.White);
+            graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            using var format = new StringFormat(StringFormat.GenericTypographic);
+            graphics.DrawString(text, font, Brushes.Black, margin, 0, format);
+        }
+
+        var ink = InkOf(bitmap);
+        var result = new TicketTextInk(ink.Top, ink.Bottom, ink.Left - margin, ink.Right - margin);
+        _inks[key] = result;
+        return result;
+    }
+
+    private static TicketTextInk InkOf(Bitmap bitmap)
+    {
+        var top = -1;
+        var bottom = -1;
+        var left = int.MaxValue;
+        var right = -1;
+        var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height),
+            ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            var bytes = new byte[data.Stride * data.Height];
+            Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+            for (var y = 0; y < data.Height; y++)
+            {
+                var rowLeft = -1;
+                var rowRight = -1;
+                for (var x = 0; x < data.Width; x++)
+                {
+                    if (bytes[y * data.Stride + x * 4 + 2] >= 128) continue;
+                    if (rowLeft < 0) rowLeft = x;
+                    rowRight = x;
+                }
+
+                if (rowLeft < 0) continue;
+                if (top < 0) top = y;
+                bottom = y;
+                left = Math.Min(left, rowLeft);
+                right = Math.Max(right, rowRight);
+            }
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+
+        return top < 0
+            ? new TicketTextInk(0, 0, 0, 0)
+            : new TicketTextInk(top, bottom, left, right);
+    }
+
+    private FontFamily SongFamily => _songFont.Value?.Family
+        ?? throw new TicketAssetException("无法读取宋体");
+
+    private FontFamily NewWeiFamily => _newWeiFont.Value?.Family
+        ?? throw new TicketAssetException("无法读取华文新魏");
+
+    private FontFamily LiSuFamily => _liSuFont.Value?.Family
+        ?? throw new TicketAssetException("无法读取隶书");
+
+    private FontFamily YouYuanFamily => _youYuanFont.Value?.Family
+        ?? throw new TicketAssetException("无法读取幼圆");
+
     private static PrivateFontResource? LoadPrivateFont(string path)
     {
         try
@@ -199,7 +303,11 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
     public void Dispose()
     {
         _background?.Dispose();
-        _qrImage?.Dispose();
+        _codeImage?.Dispose();
+        if (_songFont.IsValueCreated) _songFont.Value?.Collection.Dispose();
+        if (_newWeiFont.IsValueCreated) _newWeiFont.Value?.Collection.Dispose();
+        if (_youYuanFont.IsValueCreated) _youYuanFont.Value?.Collection.Dispose();
+        if (_liSuFont.IsValueCreated) _liSuFont.Value?.Collection.Dispose();
         if (_trainCodeFont.IsValueCreated) _trainCodeFont.Value?.Collection.Dispose();
         if (_idCodeFont.IsValueCreated) _idCodeFont.Value?.Collection.Dispose();
     }

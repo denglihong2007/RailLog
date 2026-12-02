@@ -118,6 +118,36 @@ public sealed class AdminController(
         return NoContent();
     }
 
+    // ---- 系统通知 ----
+
+    /// <summary>
+    /// 向所有用户或指定用户推送一条纯文本系统通知。通知写入每个账户的
+    /// 收件箱，用户下次打开 App 即可看到；通知不携带跳转目标。
+    /// </summary>
+    [HttpPost("notifications")]
+    public async Task<ActionResult<AdminNotificationResult>> SendNotification(
+        AdminNotificationRequest request)
+    {
+        var message = request.Message?.Trim() ?? string.Empty;
+        if (message.Length == 0)
+            return BadRequest(new MessageResponse("通知内容不能为空"));
+        if (message.Length > 1000)
+            return BadRequest(new MessageResponse("通知内容不能超过 1000 个字符"));
+        if (!request.AllUsers && (request.UserIds is null || request.UserIds.Count == 0))
+            return BadRequest(new MessageResponse("请选择接收通知的用户"));
+
+        var recipients = await database.SendAdminNotificationAsync(
+            AdminUserId!, message, request.AllUsers, request.UserIds);
+        if (recipients == 0)
+            return BadRequest(new MessageResponse("没有找到可接收通知的用户"));
+
+        await AuditAsync(
+            "notification.send",
+            request.AllUsers ? "全体用户" : $"{recipients} 位用户",
+            message);
+        return Ok(new AdminNotificationResult(recipients));
+    }
+
     // ---- 用户与行程 ----
 
     [HttpGet("users")]
@@ -356,8 +386,7 @@ public sealed class AdminController(
                     backupStorage.Location,
                     _backupOptions.IntervalDays,
                     _backupOptions.KeepCount,
-                    remoteFiles,
-                    Encrypted: true));
+                    remoteFiles));
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -388,8 +417,7 @@ public sealed class AdminController(
                 : _backupOptions.Directory,
             _backupOptions.IntervalDays,
             _backupOptions.KeepCount,
-            files,
-            Encrypted: false));
+            files));
     }
 
     /// <summary>
@@ -438,16 +466,7 @@ public sealed class AdminController(
             var tempPath = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}-{name}");
             try
             {
-                await backupStorage.DownloadDecryptedAsync(
-                    name, tempPath, cancellationToken);
-            }
-            catch (InvalidDataException exception)
-            {
-                TryDeleteFile(tempPath);
-                logger.LogError(exception, "Failed to decrypt database backup {Name}.", name);
-                return StatusCode(
-                    StatusCodes.Status500InternalServerError,
-                    new MessageResponse("备份文件无法解密，请检查对象存储的加密口令配置"));
+                await backupStorage.DownloadAsync(name, tempPath, cancellationToken);
             }
             catch
             {
@@ -603,7 +622,8 @@ public sealed class AdminController(
         Ok(await database.GetAdminDuplicateGroupsAsync(offset, limit));
 
     /// <summary>
-    /// 一键处理全部疑似重复行程：每组保留最早录入的一条，其余软删除。
+    /// 一键处理全部疑似重复行程：每组保留数据最全的一条（其次录入时间最早），
+    /// 其余软删除。
     /// </summary>
     [HttpPost("duplicates/resolve")]
     public async Task<ActionResult<AdminDuplicateResolveResult>> ResolveDuplicates()
@@ -613,6 +633,41 @@ public sealed class AdminController(
             "duplicate.resolve",
             detail: $"处理 {result.Groups} 组，删除 {result.DeletedTrips} 条，" +
                     $"涉及 {result.AffectedUsers} 名用户");
+        return Ok(result);
+    }
+
+    // ---- 车型/编组原始串 ----
+
+    /// <summary>浏览全站行程里出现过的车型/编组原始串，按使用量排序。</summary>
+    [HttpGet("rolling-stocks")]
+    public async Task<ActionResult<AdminRollingStockPage>> GetRollingStocks(
+        [FromQuery] string? query,
+        [FromQuery] int offset = 0,
+        [FromQuery] int limit = 30) =>
+        Ok(await database.GetAdminRollingStocksAsync(query, offset, limit));
+
+    /// <summary>
+    /// 在全部车型原始串里做查找替换：DryRun 时只返回受影响范围与预览，
+    /// 正式执行后改动会同步到客户端，并重算受影响用户的成就。
+    /// </summary>
+    [HttpPost("rolling-stocks/replace")]
+    public async Task<ActionResult<AdminRollingStockReplaceResult>> ReplaceRollingStocks(
+        AdminRollingStockReplaceRequest request)
+    {
+        var (result, error) = await database.ReplaceAdminRollingStocksAsync(request);
+        if (result is null)
+            return BadRequest(new MessageResponse(error ?? "批量替换失败"));
+        if (result.Applied)
+        {
+            var target = request.Replace is { Length: > 0 }
+                ? $"「{request.Find}」→「{request.Replace}」"
+                : $"「{request.Find}」→（空）";
+            await AuditAsync(
+                "rolling-stock.replace",
+                target: target,
+                detail: $"替换 {result.TotalTrips} 条行程 / {result.TotalUsers} 名用户" +
+                        $"（含已删除 {result.DeletedTrips} 条），通知 {result.NotifiedUsers} 人");
+        }
         return Ok(result);
     }
 
@@ -629,12 +684,13 @@ public sealed class AdminController(
         [FromQuery] string? query,
         [FromQuery] string? entityType,
         [FromQuery] string? reviewType,
+        [FromQuery] string? userId,
         [FromQuery] string? sort,
         [FromQuery] string? order,
         [FromQuery] int offset = 0,
         [FromQuery] int limit = 20) =>
         Ok(await database.GetAdminReviewsAsync(
-            query, entityType, reviewType, sort, order, offset, limit));
+            query, entityType, reviewType, userId, sort, order, offset, limit));
 
     [HttpDelete("reviews/{id:long}")]
     public async Task<IActionResult> DeleteReview(long id)
@@ -643,6 +699,61 @@ public sealed class AdminController(
         await AuditAsync("review.delete", id.ToString());
         return NoContent();
     }
+
+    [HttpPut("reviews/{id:long}")]
+    public async Task<IActionResult> UpdateReview(
+        long id,
+        AdminReviewUpdateRequest request)
+    {
+        if (request.Rating is < 1 or > 5 || string.IsNullOrWhiteSpace(request.Comment))
+            return BadRequest(new MessageResponse("评分和评价内容不能为空，评分范围为 1-5"));
+        if (!await database.UpdateAdminReviewAsync(id, request.Rating, request.Comment.Trim()))
+            return NotFound();
+        await AuditAsync("review.update", id.ToString());
+        return NoContent();
+    }
+
+    /// <summary>某条评价收到的全部回应，供详情弹窗展开查看与逐条删除。</summary>
+    [HttpGet("reviews/{id:long}/reactions")]
+    public async Task<ActionResult<IReadOnlyList<AdminReviewReaction>>> GetReviewReactions(
+        long id) =>
+        Ok(await database.GetAdminReviewReactionsAsync(id));
+
+    /// <summary>删除单条回应。作者（评价作者）的成就随之重算。</summary>
+    [HttpDelete("reviews/{id:long}/reactions/{userId}")]
+    public async Task<IActionResult> DeleteReviewReaction(long id, string userId)
+    {
+        if (!await database.RemoveEntityReviewReactionAsync(id, userId)) return NotFound();
+        await AuditAsync("review-reaction.delete", $"{id}/{userId}");
+        return NoContent();
+    }
+
+    /// <summary>全站回应列表：支持按回应者、评价作者、表情与关键词筛选。</summary>
+    [HttpGet("reactions")]
+    public async Task<ActionResult<AdminReactionPage>> GetReactions(
+        [FromQuery] string? query,
+        [FromQuery] string? emoji,
+        [FromQuery] string? entityType,
+        [FromQuery] string? reactorId,
+        [FromQuery] string? authorId,
+        [FromQuery] string? sort,
+        [FromQuery] string? order,
+        [FromQuery] int offset = 0,
+        [FromQuery] int limit = 50) =>
+        Ok(await database.GetAdminReactionsAsync(
+            query, emoji, entityType, reactorId, authorId,
+            sort, order, offset, limit));
+
+    /// <summary>评价用户聚合榜：评价数、收到回应数、发出回应数。</summary>
+    [HttpGet("review-users")]
+    public async Task<ActionResult<AdminReviewUserPage>> GetReviewUsers(
+        [FromQuery] string? query,
+        [FromQuery] string? sort,
+        [FromQuery] string? order,
+        [FromQuery] int offset = 0,
+        [FromQuery] int limit = 50) =>
+        Ok(await database.GetAdminReviewUsersAsync(
+            query, sort, order, offset, limit));
 
     // ---- 成就（只读） ----
 
