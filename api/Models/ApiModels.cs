@@ -111,7 +111,9 @@ public sealed record GenerateTicketRequest(
     string Passenger,
     string MaskedId,
     string SerialPrefix,
-    bool ShowNewAirConditioned);
+    bool ShowHalfPrice = true,
+    string ValidityBasis = "actual",
+    string AirConditioning = "auto");
 
 public sealed record CreateTicketPdfKeyRequest(
     IReadOnlyList<long> TripIds,
@@ -119,7 +121,9 @@ public sealed record CreateTicketPdfKeyRequest(
     string Passenger,
     string MaskedId,
     string SerialPrefix,
-    bool ShowNewAirConditioned);
+    bool ShowHalfPrice = true,
+    string ValidityBasis = "actual",
+    string AirConditioning = "auto");
 
 public sealed record CreateTicketPdfKeyResponse(string Key, DateTime ExpiresAt);
 

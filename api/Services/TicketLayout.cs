@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 
 namespace RailLog.API.Services;
 
-internal enum TicketFontFamily { Song, Hei, Arial, TrainCode, IdCode, NewWei, YouYuan, Times, LiSu }
+internal enum TicketFontFamily { Song, Hei, Arial, TrainCode, IdCode, NewWei, YouYuan, Times, LiSu, Shanggu, Gothic, KingHwa }
 
 internal readonly record struct TicketFont(float Size, TicketFontFamily Family = TicketFontFamily.Song,
     bool Bold = false);
@@ -39,11 +39,32 @@ internal static partial class TicketLayout
     public const int CanvasWidth = 1800;
     public const int CanvasHeight = 1120;
     public const float TextScale = 1.15f;
+
+    // 硬纸板按真票尺寸出图：57mm × 25mm，30px/mm，正好 1710 × 750。
+    public const int CardboardCanvasWidth = 1710;
+    public const int CardboardCanvasHeight = 750;
+    public const float CardboardTextScale = CardboardCanvasWidth / (57f * 72f / 25.4f);
+    public const float CardboardMillimetersToPixels = 30f;
+    private const float PointsToMillimeters = 25.4f / 72f;
     private static readonly TicketColor Black = TicketColor.Rgb(25, 25, 25);
     private static readonly TicketColor Red = TicketColor.Rgb(219, 49, 70);
 
+    public static (int Width, int Height) CanvasSize(TicketStyle style) =>
+        style == TicketStyle.Cardboard
+            ? (CardboardCanvasWidth, CardboardCanvasHeight)
+            : (CanvasWidth, CanvasHeight);
+
+    public static float TextScaleFor(TicketStyle style) =>
+        style == TicketStyle.Cardboard ? CardboardTextScale : TextScale;
+
     public static void Draw(ITicketDrawingBackend canvas, TicketRenderData ticket, string ticketType)
     {
+        if (ticket.Style == TicketStyle.Cardboard)
+        {
+            DrawCardboard(canvas, ticket);
+            return;
+        }
+
         if (ticket.Style == TicketStyle.Red06)
         {
             DrawRed06(canvas, ticket, ticketType);

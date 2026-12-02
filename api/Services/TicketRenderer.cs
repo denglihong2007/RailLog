@@ -34,9 +34,11 @@ public sealed class TicketRenderer(TicketAssetStore assets)
     private Bitmap RenderBitmap(TicketRenderData ticket, byte[] codeBytes, bool includeBackground)
     {
         using var renderer = new TicketLayoutRenderer(assets);
-        if (includeBackground && !renderer.TrySetBackground(ticket.Style, out var backgroundError))
+        if (includeBackground && !renderer.TrySetBackground(ticket, out var backgroundError))
             throw new TicketAssetException($"无法读取车票底纹：{backgroundError}");
-        if (!renderer.TrySetCodeImage(codeBytes, out var codeError))
+        // 硬纸板样张没有二维码/条码，不需要准备编码图片。
+        if (ticket.Style != TicketStyle.Cardboard &&
+            !renderer.TrySetCodeImage(codeBytes, out var codeError))
             throw new TicketAssetException($"条码图片格式无效：{codeError}");
         return renderer.Render(ticket);
     }
@@ -73,4 +75,24 @@ public sealed record TicketRenderData(
     string NoticeLine2,
     string SerialNumber,
     string QrContent,
-    int ValidityDays);
+    int ValidityDays,
+    CardboardTicketData? Cardboard = null);
+
+public enum CardboardTint
+{
+    Red,
+    Blue,
+    Yellow,
+}
+
+/// <summary>硬纸板票面需要的展示字段，全部由行程数据在服务端算好。</summary>
+public sealed record CardboardTicketData(
+    string SeatClass,
+    string ViaText,
+    string TrainNumber,
+    double HalfPrice,
+    int ValidityDays,
+    CardboardTint Tint,
+    bool HasAirConditioningLine,
+    int AccelerationLines,
+    bool ShowHalfPrice);

@@ -47,10 +47,22 @@ public sealed partial class TicketGeneratorService(
         var settlementDate = trip.CreatedAt.AddDays(1)
             .ToString("MMdd", CultureInfo.InvariantCulture);
         var qrContent = TicketQrContent(trip.TicketId);
-        var fromPinyinTask = stationPinyin.ResolveAsync(trip.FromStation, cancellationToken);
-        var toPinyinTask = stationPinyin.ResolveAsync(trip.ToStation, cancellationToken);
-        var codeTask = DownloadCodeImageAsync(style, qrContent, cancellationToken);
+        // 硬纸板样张既不印拼音也没有二维码/条码，省掉 12306 与编码服务两次外部请求。
+        var cardboardStyle = style == TicketStyle.Cardboard;
+        var fromPinyinTask = cardboardStyle
+            ? Task.FromResult(string.Empty)
+            : stationPinyin.ResolveAsync(trip.FromStation, cancellationToken);
+        var toPinyinTask = cardboardStyle
+            ? Task.FromResult(string.Empty)
+            : stationPinyin.ResolveAsync(trip.ToStation, cancellationToken);
+        var codeTask = cardboardStyle
+            ? Task.FromResult(Array.Empty<byte>())
+            : DownloadCodeImageAsync(style, qrContent, cancellationToken);
         await Task.WhenAll(fromPinyinTask, toPinyinTask, codeTask);
+        var cardboard = cardboardStyle
+            ? CardboardTicketPolicy.Build(trip, request.ShowHalfPrice,
+                request.ValidityBasis, request.AirConditioning)
+            : null;
         var data = new TicketRenderData(
             style,
             ticketNumber,
@@ -62,7 +74,7 @@ public sealed partial class TicketGeneratorService(
             travelDate,
             FormatCarriageSeat(trip.SeatNumber, isConventional),
             trip.Price,
-            FormatSeatClass(trip.SeatType, request.ShowNewAirConditioned, isConventional),
+            FormatSeatClass(trip.SeatType, trip.RollingStock, request.AirConditioning),
             request.Passenger.Trim(),
             request.MaskedId.Trim(),
             text.Restriction,
@@ -71,7 +83,8 @@ public sealed partial class TicketGeneratorService(
             text.NoticeLine2,
             $"{request.SerialPrefix.Trim()}{settlementDate}{ticketNumber}    JM",
             qrContent,
-            ResolveValidityDays(travelDate, trip.ArrivalTime));
+            ResolveValidityDays(travelDate, trip.ArrivalTime),
+            cardboard);
         var bytes = pdf
             ? renderer.RenderPdf(data, await codeTask)
             : renderer.RenderPng(data, await codeTask, includeBackground: true);
@@ -213,7 +226,9 @@ public sealed partial class TicketGeneratorService(
                 request.Passenger,
                 request.MaskedId,
                 request.SerialPrefix,
-                request.ShowNewAirConditioned))
+                request.ShowHalfPrice,
+                request.ValidityBasis,
+                request.AirConditioning))
             .ToList();
     }
 
@@ -323,9 +338,10 @@ public sealed partial class TicketGeneratorService(
             "blue" => TicketStyle.Blue,
             "red06" => TicketStyle.Red06,
             "blue10" => TicketStyle.Blue10,
+            "cardboard" => TicketStyle.Cardboard,
             _ => (TicketStyle)(-1),
         };
-        if (!Enum.IsDefined(style)) return "车票样式只能是 red、blue、red06 或 blue10";
+        if (!Enum.IsDefined(style)) return "车票样式只能是 red、blue、red06、blue10 或 cardboard";
         if (request.TripId <= 0) return "行程 ID 无效";
         if (request.Passenger.Trim().Length > 30) return "乘车人长度不能超过 30 个字符";
         if (request.MaskedId.Trim().Length > 30) return "脱敏身份证号码长度不能超过 30 个字符";
@@ -355,14 +371,24 @@ public sealed partial class TicketGeneratorService(
         return letters.ToString();
     }
 
-    private static string FormatSeatClass(
-        string? value, bool showNewAirConditioned, bool isConventional)
+    // 不再让用户勾选「普速显示新空调」：按车型自动识别。
+    // 普速车底加 空调 / 新空调；非空调车与动车组都不加前缀——
+    // 动车组的「二等座」「一等座」本身已经说明车底，磁票上不会再印「新空调」。
+    // 硬纸板票面复用同一个分类器，它那边把动车组显示成「动车」。
+    private static string FormatSeatClass(string? value, string? rollingStock,
+        string airConditioning)
     {
         var seatClass = string.IsNullOrWhiteSpace(value) ? "未记录" : value.Trim();
-        if (!showNewAirConditioned || !isConventional ||
-            seatClass.StartsWith("新空调", StringComparison.Ordinal))
-            return seatClass;
-        return $"新空调{seatClass}";
+        var air = TicketAirConditioningClassifier.Resolve(
+            airConditioning, rollingStock, seatClass);
+        var prefix = air switch
+        {
+            TicketAirConditioning.AirConditioned => "空调",
+            TicketAirConditioning.NewAirConditioned => "新空调",
+            _ => string.Empty,
+        };
+        if (prefix.Length == 0) return seatClass;
+        return prefix + TicketAirConditioningClassifier.StripPrefix(seatClass);
     }
 
     private static string FormatCarriageSeat(string? value, bool isConventional)

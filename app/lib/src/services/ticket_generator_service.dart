@@ -95,7 +95,9 @@ abstract final class TicketGeneratorService {
     'passenger': settings.passenger,
     'maskedId': settings.maskedId,
     'serialPrefix': settings.serialPrefix,
-    'showNewAirConditioned': settings.showNewAirConditioned,
+    'showHalfPrice': settings.showHalfPrice,
+    'validityBasis': settings.validityBasis.name,
+    'airConditioning': settings.airConditioning.name,
   };
 
   static Map<String, dynamic> _pdfKeyRequestData(
@@ -107,7 +109,9 @@ abstract final class TicketGeneratorService {
     'passenger': settings.passenger,
     'maskedId': settings.maskedId,
     'serialPrefix': settings.serialPrefix,
-    'showNewAirConditioned': settings.showNewAirConditioned,
+    'showHalfPrice': settings.showHalfPrice,
+    'validityBasis': settings.validityBasis.name,
+    'airConditioning': settings.airConditioning.name,
   };
 }
 

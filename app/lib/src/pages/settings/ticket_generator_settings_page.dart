@@ -117,21 +117,93 @@ class _TicketGeneratorSettingsPageState
                 SettingsCard(
                   title: '展示样式',
                   icon: Icons.confirmation_number_outlined,
+                  child: _StyleGallery(
+                    selected: settings.displayStyle,
+                    onSelected: settings.setDisplayStyle,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                SettingsCard(
+                  title: '票面规则',
+                  icon: Icons.tune,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      _StyleGallery(
-                        selected: settings.displayStyle,
-                        onSelected: settings.setDisplayStyle,
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '空调类型',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      SegmentedButton<TicketAirConditioningChoice>(
+                        segments: const [
+                          ButtonSegment(
+                            value: TicketAirConditioningChoice.auto,
+                            label: Text('自动识别'),
+                          ),
+                          ButtonSegment(
+                            value: TicketAirConditioningChoice.none,
+                            label: Text('无'),
+                          ),
+                          ButtonSegment(
+                            value: TicketAirConditioningChoice.air,
+                            label: Text('空调'),
+                          ),
+                          ButtonSegment(
+                            value: TicketAirConditioningChoice.newAir,
+                            label: Text('新空调'),
+                          ),
+                        ],
+                        selected: {settings.airConditioning},
+                        showSelectedIcon: false,
+                        onSelectionChanged: (selection) =>
+                            settings.setAirConditioning(selection.single),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        '自动识别按车型判断；也可以强制指定票面空调前缀',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: AppSpacing.sm),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        secondary: const Icon(Icons.ac_unit_outlined),
-                        title: const Text('普速显示“新空调”'),
-                        subtitle: const Text('普速列车的席别自动添加前缀'),
-                        value: settings.showNewAirConditioned,
-                        onChanged: settings.setShowNewAirConditioned,
+                        secondary: const Icon(Icons.percent),
+                        title: const Text('显示半价'),
+                        subtitle: const Text('硬纸板票面加印「半」与半价数字'),
+                        value: settings.showHalfPrice,
+                        onChanged: settings.setShowHalfPrice,
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '有效期依据',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      SegmentedButton<TicketValidityBasis>(
+                        segments: const [
+                          ButtonSegment(
+                            value: TicketValidityBasis.actual,
+                            label: Text('实际'),
+                          ),
+                          ButtonSegment(
+                            value: TicketValidityBasis.mileage,
+                            label: Text('按里程'),
+                          ),
+                        ],
+                        selected: {settings.validityBasis},
+                        showSelectedIcon: false,
+                        onSelectionChanged: (selection) =>
+                            settings.setValidityBasis(selection.single),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        '「X日内到达有效」按实际发到日期或按里程计算',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   ),
@@ -228,6 +300,7 @@ const List<(TicketDisplayStyle, String, String, IconData)> _styleOptions = [
   (TicketDisplayStyle.blue, '蓝票', '蓝底 · 二维码', Icons.qr_code_2),
   (TicketDisplayStyle.red06, '红票（06版）', '红底 · CODE128', Icons.view_week_outlined),
   (TicketDisplayStyle.blue10, '蓝票（10动车组）', '蓝底 · 和谐号', Icons.qr_code_2),
+  (TicketDisplayStyle.cardboard, '硬纸板', '57×25mm · 无码 · 三色底纹', Icons.style_outlined),
   (TicketDisplayStyle.md3, 'MD3', '本地渲染 · 卡片式', Icons.widgets_outlined),
 ];
 
