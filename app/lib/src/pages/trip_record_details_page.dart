@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/public_user_dashboard.dart';
 import 'package:raillog/src/models/route_station.dart';
 import 'package:raillog/src/models/train_model_parser.dart';
@@ -28,6 +28,7 @@ import 'package:raillog/src/services/ticket_display_policy.dart';
 import 'package:raillog/src/services/trip_pass_time_store.dart';
 import 'package:raillog/src/services/trip_schedule_time_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/header_actions_layout.dart';
 import 'package:raillog/src/widgets/cached_avatar.dart';
 import 'package:raillog/src/widgets/engagement_prompt.dart';
 import 'package:raillog/src/widgets/entity_review_card.dart';
@@ -917,8 +918,16 @@ class _GeneratedTicketPanelState extends State<_GeneratedTicketPanel>
         : bytes == null
         ? 'loading'
         : 'ready';
+    final placeholderAspect =
+        TicketGeneratorSettings.instance.displayStyle ==
+            TicketDisplayStyle.cardboard
+        ? 1710 / 750
+        : 1800 / 1120;
     final image = bytes == null
-        ? AspectRatio(aspectRatio: 1800 / 1120, child: _buildState(colors))
+        ? AspectRatio(
+            aspectRatio: placeholderAspect,
+            child: _buildState(colors),
+          )
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -1666,6 +1675,7 @@ class _ViaRouteDisplayState extends State<_ViaRouteDisplay> {
             onCorrectSchedule: _openTimetableCorrection,
             // 版本切换只在简图里出现：地图自己不带播放条之外的控件。
             header: _versions.isEmpty ? null : _buildVersionBar(context),
+            hintMessage: _scheduleMessage,
           )
         else
           TripViaRouteMap(
@@ -1686,75 +1696,85 @@ class _ViaRouteDisplayState extends State<_ViaRouteDisplay> {
         _versions.any((option) => option.version == _selectedVersion)
         ? _selectedVersion
         : _versions.first.version;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    final labels = {
+      for (final option in _versions)
+        option.version: option.recommended
+            ? '${option.label} · 推荐'
+            : option.label,
+    };
+    final style = textTheme.labelMedium?.copyWith(color: colors.onSurface);
+    return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          children: [
-            Icon(
-              Icons.event_note_outlined,
-              size: 16,
-              color: colors.onSurfaceVariant,
-            ),
-            const SizedBox(width: 6),
-            Flexible(
-              child: Text(
-                '时刻表版本',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: textTheme.labelMedium,
-              ),
-            ),
-            const SizedBox(width: 10),
-            // 版本号不长，下拉框按最长选项收窄即可；撑满整行会让它看起来
-            // 像一个输入框，也把「时刻表版本」标签挤到最左边。
-            Flexible(
-              fit: FlexFit.loose,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 240),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: selected,
-                    isDense: true,
-                    borderRadius: BorderRadius.circular(8),
-                    style: textTheme.labelMedium?.copyWith(
-                      color: colors.onSurface,
-                    ),
-                    items: [
-                      for (final option in _versions)
-                        DropdownMenuItem<String>(
-                          value: option.version,
+        Icon(
+          Icons.event_note_outlined,
+          size: 16,
+          color: colors.onSurfaceVariant,
+        ),
+        const SizedBox(width: 6),
+        Text('时刻表版本', maxLines: 1, style: textTheme.labelMedium),
+        const SizedBox(width: 8),
+        // 下拉框只占最长选项的宽度，不撑满整行；空间不够时再收窄并省略。
+        Flexible(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final widest = _versionLabelWidth(context, labels.values, style);
+              final available = constraints.hasBoundedWidth
+                  ? math.max(48.0, constraints.maxWidth - 24)
+                  : widest;
+              final itemWidth = math.min(widest + 2, available);
+              return DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  value: selected,
+                  isDense: true,
+                  borderRadius: BorderRadius.circular(8),
+                  style: style,
+                  items: [
+                    for (final option in _versions)
+                      DropdownMenuItem<String>(
+                        value: option.version,
+                        child: SizedBox(
+                          width: itemWidth,
                           child: Text(
-                            option.recommended
-                                ? '${option.label} · 推荐'
-                                : option.label,
+                            labels[option.version]!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) _selectVersion(value);
-                    },
-                  ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) _selectVersion(value);
+                  },
                 ),
-              ),
-            ),
-          ],
-        ),
-        if (_scheduleMessage != null && _scheduleMessage!.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4, left: 22),
-            child: Text(
-              _scheduleMessage!,
-              style: textTheme.bodySmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
+              );
+            },
           ),
+        ),
       ],
     );
+  }
+
+  /// 版本选项在当前字号下的最大文字宽度，用来给下拉框定宽。
+  double _versionLabelWidth(
+    BuildContext context,
+    Iterable<String> labels,
+    TextStyle? style,
+  ) {
+    final textScaler = MediaQuery.textScalerOf(context);
+    final textDirection = Directionality.of(context);
+    var widest = 0.0;
+    for (final label in labels) {
+      final painter = TextPainter(
+        text: TextSpan(text: label, style: style),
+        maxLines: 1,
+        textDirection: textDirection,
+        textScaler: textScaler,
+      )..layout();
+      widest = math.max(widest, painter.width);
+      painter.dispose();
+    }
+    return widest;
   }
 }
 
@@ -1831,6 +1851,7 @@ class _ViaRouteDiagram extends StatefulWidget {
     this.nonStopDisplay = NonStopStationDisplay.normal,
     this.onCorrectSchedule,
     this.header,
+    this.hintMessage,
   });
 
   final TripRecord trip;
@@ -1842,6 +1863,9 @@ class _ViaRouteDiagram extends StatefulWidget {
 
   /// 放在「点击名称查看详情」上方的附加控件（时刻表版本切换）。
   final Widget? header;
+
+  /// 有时刻表信息（版本不匹配、读库失败等）时代替「点击名称查看详情」。
+  final String? hintMessage;
   final Future<void> Function(
     List<String> stationNames,
     List<StationScheduleTime?> scheduleTimes,
@@ -2237,53 +2261,66 @@ class _ViaRouteDiagramState extends State<_ViaRouteDiagram>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            // 版本切换和提示文字作为一块：宽度够时与右侧按钮同行，不够时
+            // 整块独占一行，按钮换到下一行并且仍然靠右。
+            HeaderActionsLayout(
+              spacing: 12,
+              runSpacing: 4,
               children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (widget.header != null) widget.header!,
-                      Text(
-                        '点击名称查看详情',
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: colors.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-                if (canEditSchedule)
-                  TextButton.icon(
-                    onPressed: _loadingRouteSections.isEmpty
-                        ? () => _handleEditSchedule(
-                            shownStations,
-                            shownAnnotations,
-                          )
-                        : null,
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.header != null) widget.header!,
+                    Text(
+                      (widget.hintMessage?.isNotEmpty ?? false)
+                          ? widget.hintMessage!
+                          : '点击名称查看详情',
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: colors.onSurfaceVariant),
                     ),
-                    icon: const Icon(Icons.edit_calendar_outlined, size: 18),
-                    label: Text(widget.overlay.times == null ? '添加时刻' : '编辑时刻'),
-                  ),
-                TextButton.icon(
-                  onPressed: _loadingRouteSections.isEmpty
-                      ? _toggleAllSections
-                      : null,
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  icon: Icon(
-                    _allSectionsExpanded
-                        ? Icons.unfold_less
-                        : Icons.unfold_more,
-                    size: 18,
-                  ),
-                  label: Text(_allSectionsExpanded ? '全部收起' : '全部展开'),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (canEditSchedule)
+                      TextButton.icon(
+                        onPressed: _loadingRouteSections.isEmpty
+                            ? () => _handleEditSchedule(
+                                shownStations,
+                                shownAnnotations,
+                              )
+                            : null,
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(
+                          Icons.edit_calendar_outlined,
+                          size: 18,
+                        ),
+                        label: Text(
+                          widget.overlay.times == null ? '添加时刻' : '编辑时刻',
+                        ),
+                      ),
+                    TextButton.icon(
+                      onPressed: _loadingRouteSections.isEmpty
+                          ? _toggleAllSections
+                          : null,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: Icon(
+                        _allSectionsExpanded
+                            ? Icons.unfold_less
+                            : Icons.unfold_more,
+                        size: 18,
+                      ),
+                      label: Text(_allSectionsExpanded ? '全部收起' : '全部展开'),
+                    ),
+                  ],
                 ),
               ],
             ),
