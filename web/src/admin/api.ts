@@ -447,6 +447,7 @@ export interface AdminOverview {
 export interface AdminAchievement {
   id: string
   category: string
+  categoryTag: string
   icon: string
   title: string
   description: string

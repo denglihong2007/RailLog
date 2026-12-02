@@ -3604,6 +3604,7 @@ public sealed partial class RailLogDatabase
                 return new AchievementResponse(
                     item.Definition.Id,
                     item.Definition.Category,
+                    item.Definition.CategoryTag,
                     hiddenLocked ? "help_outline" : item.Definition.Icon,
                     hiddenLocked ? "？？？" : item.Definition.Title,
                     hiddenLocked ? "隐藏成就，取得后显示" : item.Definition.Description,
@@ -3630,6 +3631,13 @@ public sealed partial class RailLogDatabase
                                 requirement.Trip is null
                                     ? null
                                     : ToSummary(requirement.Trip)))
+                            .ToList(),
+                    item.Definition.Highlights is null
+                        ? null
+                        : item.Definition.Highlights
+                            .Select(highlight => new AchievementTripHighlightResponse(
+                                highlight.Label,
+                                ToSummary(highlight.Trip)))
                             .ToList());
             })
             .ToList();

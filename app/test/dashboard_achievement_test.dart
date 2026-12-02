@@ -15,6 +15,7 @@ void main() {
       {
         'id': 'allSeatTypes',
         'category': 'railwayCatalog',
+        'categoryTag': '车次席位',
         'icon': 'checklist_outlined',
         'title': '我全都要',
         'description': '分别乘坐全部常规席别',
@@ -27,6 +28,25 @@ void main() {
         'hidden': false,
         'note': null,
         'narrativeNote': null,
+        'highlights': [
+          {
+            'label': '第 1 站 · 北京南',
+            'trip': {
+              'ticketId': 42,
+              'createdAt': '2026-09-01T08:00:00Z',
+              'trainNumber': 'G1',
+              'fromStation': '北京南',
+              'toStation': '上海虹桥',
+              'departureTime': '2026-09-02T09:00:00Z',
+              'arrivalTime': '2026-09-02T13:30:00Z',
+              'mileageKm': 1318,
+              'seatType': '二等座',
+              'seatNumber': '05车 12A',
+              'price': 662,
+              'isRailTrip': true,
+            },
+          },
+        ],
         'requirements': [
           {
             'key': '二等座',
@@ -54,7 +74,11 @@ void main() {
       tripsByTicketId: const {},
     );
 
+    expect(achievement.categoryTag, '车次席位');
     expect(achievement.hasRequirements, isTrue);
+    expect(achievement.hasHighlights, isTrue);
+    expect(achievement.highlights.single.label, '第 1 站 · 北京南');
+    expect(achievement.highlights.single.trip.ticketId, 42);
     expect(achievement.completedRequirementCount, 1);
     expect(achievement.requirements.first.completed, isTrue);
     expect(achievement.requirements.first.trip?.ticketId, 42);
@@ -445,6 +469,60 @@ void main() {
     final completedTop = tester.getTopLeft(find.text('二等座')).dy;
     final incompleteTop = tester.getTopLeft(find.text('商务座')).dy;
     expect(completedTop, lessThan(incompleteTop));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('highlight-only achievement shows the qualifying trip list', (
+    tester,
+  ) async {
+    final achievement = DashboardAchievement(
+      id: 'hundredStations',
+      category: AchievementCategory.milestones,
+      iconKey: 'location_on_outlined',
+      title: '百站印记',
+      requirement: '累计到访过 100 座不同的客运车站',
+      unlocked: false,
+      triggerTripId: null,
+      unlockedUserCount: 12,
+      totalUserCount: 100,
+      experience: 15,
+      hidden: false,
+      narrativeNote: null,
+      progressCurrent: 2,
+      progressTarget: 100,
+      highlights: [
+        DashboardAchievementHighlight(
+          label: '第 1 站 · 北京南',
+          trip: AchievementRequirementTrip(
+            ticketId: 42,
+            createdAt: DateTime(2026, 9, 1, 8),
+            trainNumber: 'G1',
+            fromStation: '北京南',
+            toStation: '上海虹桥',
+            departureTime: DateTime(2026, 9, 2, 9),
+            arrivalTime: DateTime(2026, 9, 2, 13, 30),
+            mileageKm: 1318,
+            seatType: '二等座',
+            seatNumber: '05车 12A',
+            price: 662,
+            isRailTrip: true,
+          ),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.build(
+          ColorScheme.fromSeed(seedColor: const Color(0xFF1565C0)),
+        ),
+        home: AchievementRequirementsPage(achievement: achievement),
+      ),
+    );
+
+    expect(find.text('符合要求的行程'), findsOneWidget);
+    expect(find.text('第 1 站 · 北京南'), findsOneWidget);
+    expect(find.text('当前进度 2 / 100'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

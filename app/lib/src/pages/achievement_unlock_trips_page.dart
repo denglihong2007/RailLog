@@ -73,7 +73,7 @@ class _AchievementUnlockTripsPageState
                 return AchievementTripRow(
                   trip: entry.trip,
                   rank: entry.rank,
-                  onTap: widget.achievement.hasRequirements
+                  onTap: widget.achievement.hasDetails
                       ? () => _openAchievementProgress(context, entry.trip)
                       : null,
                 );

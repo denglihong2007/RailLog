@@ -32,6 +32,7 @@ class DashboardAchievement {
     required this.experience,
     required this.hidden,
     required this.narrativeNote,
+    this.categoryTag = '',
     this.baseExperience,
     this.progressCurrent,
     this.progressTarget,
@@ -41,6 +42,7 @@ class DashboardAchievement {
     this.note,
     this.unlockedBy,
     this.requirements = const [],
+    this.highlights = const [],
   });
 
   factory DashboardAchievement.fromJson(
@@ -52,6 +54,7 @@ class DashboardAchievement {
     return DashboardAchievement(
       id: json['id'] as String,
       category: AchievementCategory.fromApiKey(json['category'] as String),
+      categoryTag: json['categoryTag'] as String? ?? '',
       iconKey: json['icon'] as String,
       title: json['title'] as String,
       requirement: json['description'] as String,
@@ -77,11 +80,21 @@ class DashboardAchievement {
             ),
           )
           .toList(growable: false),
+      highlights: (json['highlights'] as List<dynamic>? ?? const [])
+          .map(
+            (item) => DashboardAchievementHighlight.fromJson(
+              item as Map<String, dynamic>,
+            ),
+          )
+          .toList(growable: false),
     );
   }
 
   final String id;
   final AchievementCategory category;
+
+  /// 26w51 成就规格的详细分类标签；隐藏成就统一为「隐藏成就」。
+  final String categoryTag;
   final String iconKey;
   final String title;
   final String requirement;
@@ -106,11 +119,16 @@ class DashboardAchievement {
   final DashboardTripEntry? unlockedBy;
   final List<DashboardAchievementRequirement> requirements;
 
+  /// 构成当前进度的行程；与「待补清单」性质的 requirements 不同。
+  final List<DashboardAchievementHighlight> highlights;
+
   int get experienceTierValue => baseExperience ?? experience;
 
   bool get isUnlocked => unlocked;
   bool get hasProgress => progressCurrent != null && progressTarget != null;
   bool get hasRequirements => requirements.isNotEmpty;
+  bool get hasHighlights => highlights.isNotEmpty;
+  bool get hasDetails => hasRequirements || hasHighlights;
 
   /// 0/1 本质是 true/false：只有同时具备详细进度与满分进度时才外露。
   bool get hasVisibleProgress =>
@@ -157,6 +175,25 @@ class DashboardAchievement {
 
   double get unlockedPercentage =>
       totalUserCount == 0 ? 0 : unlockedUserCount * 100 / totalUserCount;
+}
+
+class DashboardAchievementHighlight {
+  const DashboardAchievementHighlight({
+    required this.label,
+    required this.trip,
+  });
+
+  factory DashboardAchievementHighlight.fromJson(Map<String, dynamic> json) {
+    return DashboardAchievementHighlight(
+      label: json['label'] as String,
+      trip: AchievementRequirementTrip.fromJson(
+        json['trip'] as Map<String, dynamic>,
+      ),
+    );
+  }
+
+  final String label;
+  final AchievementRequirementTrip trip;
 }
 
 class DashboardAchievementRequirement {

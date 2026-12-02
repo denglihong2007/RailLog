@@ -27,6 +27,145 @@ void main() {
     expect(find.byType(ConfettiWidget), findsNothing);
   });
 
+  testWidgets('按详细标签筛选当前分类的成就', (tester) async {
+    final achievements = [
+      _achievement(
+        'a',
+        AchievementCategory.milestones,
+        categoryTag: '行程记录',
+      ),
+      _achievement(
+        'b',
+        AchievementCategory.milestones,
+        categoryTag: '乘车里程',
+      ),
+      _achievement(
+        'c',
+        AchievementCategory.milestones,
+        categoryTag: '行程记录',
+      ),
+      _achievement(
+        'd',
+        AchievementCategory.railwayCatalog,
+        categoryTag: '车次席位',
+      ),
+    ];
+
+    await tester.pumpWidget(_app(achievements));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    // 默认展示当前分类的全部成就，标签上带本分类的成就总数。
+    expect(find.text('a'), findsOneWidget);
+    expect(find.text('b'), findsOneWidget);
+    expect(find.text('c'), findsOneWidget);
+    expect(find.text('全部 3'), findsOneWidget);
+    expect(find.text('行程记录 2'), findsOneWidget);
+    expect(find.text('乘车里程 1'), findsOneWidget);
+
+    // 选中「行程记录」后只留下同标签的卡片。
+    await tester.tap(find.byKey(const ValueKey('achievement-tag-行程记录')));
+    await tester.pump();
+    expect(find.text('a'), findsOneWidget);
+    expect(find.text('b'), findsNothing);
+    expect(find.text('c'), findsOneWidget);
+
+    // 切回「全部」恢复完整列表。
+    await tester.tap(find.byKey(const ValueKey('achievement-tag-all')));
+    await tester.pump();
+    expect(find.text('b'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('切换分类后再回来仍保留详细标签选择', (tester) async {
+    final achievements = [
+      _achievement(
+        'a',
+        AchievementCategory.milestones,
+        categoryTag: '行程记录',
+      ),
+      _achievement(
+        'b',
+        AchievementCategory.milestones,
+        categoryTag: '乘车里程',
+      ),
+      _achievement(
+        'c',
+        AchievementCategory.extremeChallenges,
+        categoryTag: '耐力挑战',
+      ),
+    ];
+
+    await tester.pumpWidget(_app(achievements));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.tap(find.byKey(const ValueKey('achievement-tag-行程记录')));
+    await tester.pump();
+    expect(find.text('b'), findsNothing);
+
+    // 切到另一个分类，再切回来。
+    await tester.tap(find.text(AchievementCategory.values[1].label));
+    await tester.pumpAndSettle();
+    expect(find.text('c'), findsOneWidget);
+    await tester.tap(find.text(AchievementCategory.values[0].label));
+    await tester.pumpAndSettle();
+
+    // 选择还在，列表也仍然是筛选后的结果。
+    final chip = tester.widget<ChoiceChip>(
+      find.byKey(const ValueKey('achievement-tag-行程记录')),
+    );
+    expect(chip.selected, isTrue);
+    expect(find.text('a'), findsOneWidget);
+    expect(find.text('b'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('切换到有同一标签的分类时沿用当前选择', (tester) async {
+    final achievements = [
+      _achievement(
+        'a',
+        AchievementCategory.milestones,
+        categoryTag: '行程记录',
+      ),
+      _achievement(
+        'b',
+        AchievementCategory.milestones,
+        categoryTag: '乘车里程',
+      ),
+      _achievement(
+        'c',
+        AchievementCategory.extremeChallenges,
+        categoryTag: '行程记录',
+      ),
+      _achievement(
+        'd',
+        AchievementCategory.extremeChallenges,
+        categoryTag: '耐力挑战',
+      ),
+    ];
+
+    await tester.pumpWidget(_app(achievements));
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.tap(find.byKey(const ValueKey('achievement-tag-行程记录')));
+    await tester.pump();
+    expect(find.text('b'), findsNothing);
+
+    await tester.tap(find.text(AchievementCategory.values[1].label));
+    await tester.pumpAndSettle();
+
+    // 新分类也有「行程记录」，沿用筛选，而不是回到「全部」。
+    final chip = tester.widget<ChoiceChip>(
+      find.byKey(const ValueKey('achievement-tag-行程记录')),
+    );
+    expect(chip.selected, isTrue);
+    expect(find.text('c'), findsOneWidget);
+    expect(find.text('d'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('右上角的添加入口打开成就创意表单', (tester) async {
     await tester.pumpWidget(_app(_achievements()));
     await tester.pump(const Duration(milliseconds: 400));
@@ -225,9 +364,11 @@ DashboardAchievement _achievement(
   String id,
   AchievementCategory category, {
   bool unlocked = false,
+  String categoryTag = '',
 }) => DashboardAchievement(
   id: id,
   category: category,
+  categoryTag: categoryTag,
   iconKey: 'flag_outlined',
   title: id,
   requirement: '达成要求',
