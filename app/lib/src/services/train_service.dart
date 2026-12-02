@@ -251,7 +251,8 @@ class TrainService {
   }
 
   static List<DateTime> ticketPriceLookupDates(DateTime now) {
-    final chinaNow = now.add(const Duration(hours: 8));
+    // now 可能是设备本地时间，先换成绝对时刻再 +8，避免重复偏移。
+    final chinaNow = now.toUtc().add(const Duration(hours: 8));
     final tomorrow = DateTime(chinaNow.year, chinaNow.month, chinaNow.day + 1);
     return List.unmodifiable([
       tomorrow,
@@ -851,7 +852,9 @@ class TrainService {
     String? trainNumber,
     DateTime? now,
   }) {
-    final chinaNow = (now ?? DateTime.now()).add(const Duration(hours: 8));
+    final chinaNow = (now ?? DateTime.now()).toUtc().add(
+      const Duration(hours: 8),
+    );
     final today = DateTime(chinaNow.year, chinaNow.month, chinaNow.day);
     final selected = DateTime(
       selectedDate.year,

@@ -42,6 +42,42 @@ void main() {
     });
   });
 
+  group('TrainService 北京时间换算', () {
+    // 2026-07-31T12:00Z 是北京时间当天 20:00。换算必须基于绝对时刻：
+    // 如果直接给设备本地时间加 8 小时，日期会被推到 8 月 1 日。
+    final beijingEvening = DateTime.utc(2026, 7, 31, 12);
+
+    test('票价查询日期按绝对时刻换算', () {
+      expect(
+        TrainService.ticketPriceLookupDates(beijingEvening),
+        [DateTime(2026, 8, 1), DateTime(2026, 8, 2)],
+      );
+    });
+
+    test('票价查询日期不随 DateTime 的时区表示变化', () {
+      expect(
+        TrainService.ticketPriceLookupDates(beijingEvening.toLocal()),
+        TrainService.ticketPriceLookupDates(beijingEvening),
+      );
+    });
+
+    test('车次查询日期不随 DateTime 的时区表示变化', () {
+      final selected = DateTime(2025, 3, 3);
+      expect(
+        TrainService.trainQueryDates(
+          selected,
+          trainNumber: 'G1234',
+          now: beijingEvening.toLocal(),
+        ),
+        TrainService.trainQueryDates(
+          selected,
+          trainNumber: 'G1234',
+          now: beijingEvening,
+        ),
+      );
+    });
+  });
+
   group('TrainService.parseTicketSeatPrices', () {
     test('treats a single second-class seat price as the no-seat price', () {
       final availability = TrainService.parseTicketSeatPrices('O000300000', '');
