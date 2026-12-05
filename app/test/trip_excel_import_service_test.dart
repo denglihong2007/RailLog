@@ -1,11 +1,14 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
 import 'package:raillog/src/services/trip_excel_export_service.dart';
 import 'package:raillog/src/services/trip_excel_import_service.dart';
+import 'package:xml/xml.dart';
 
 void main() {
   group('TripExcelImportService', () {
@@ -137,6 +140,49 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('accepts WPS workbooks that declare builtin numFmt ids', () {
+      final workbook = Excel.createExcel();
+      final sheet = workbook['行程'];
+      sheet.appendRow(
+        TripExcelImportService.requiredHeaders.map(TextCellValue.new).toList(),
+      );
+      sheet.appendRow([
+        TextCellValue(''),
+        TextCellValue('G101'),
+        TextCellValue('北京南'),
+        TextCellValue('上海虹桥'),
+        TextCellValue('2025-01-02 08:15:00'),
+      ]);
+
+      final archive = ZipDecoder().decodeBytes(_save(workbook));
+      final styles = archive.files.firstWhere(
+        (file) => file.name == 'xl/styles.xml',
+      );
+      final document = XmlDocument.parse(
+        utf8.decode(styles.content as List<int>),
+      );
+      document.findAllElements('styleSheet').first.children.insert(
+        0,
+        XmlElement(XmlName('numFmts'), [], [
+          XmlElement(XmlName('numFmt'), [
+            XmlAttribute(XmlName('numFmtId'), '41'),
+            XmlAttribute(
+              XmlName('formatCode'),
+              '_ * #,##0_ ;_ * -#,##0_ ;_ * "-"_ ;_ @_ ',
+            ),
+          ]),
+        ]),
+      );
+      final encoded = utf8.encode(document.toXmlString());
+      archive.addFile(ArchiveFile('xl/styles.xml', encoded.length, encoded));
+
+      final trips = TripExcelImportService.parseWorkbook(
+        Uint8List.fromList(ZipEncoder().encode(archive)!),
+      );
+
+      expect(trips.single.trainNumber, 'G101');
     });
   });
 }

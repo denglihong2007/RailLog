@@ -40,6 +40,7 @@ public sealed partial class TicketGeneratorService(
         var trip = details.Trip;
 
         var ticketNumber = FormatTicketNumber(trip.TicketId);
+        var trainNumber = TrainNumberClassifier.Normalize(trip.TrainNumber);
         var travelDate = trip.DepartureTime ?? trip.CreatedAt;
         var isConventional = TrainNumberClassifier.IsConventional(trip.TrainNumber, travelDate);
         // 结算日期跟着「打印日期」走，而不是乘车日期。本系统没有单独的出票时间，
@@ -60,7 +61,7 @@ public sealed partial class TicketGeneratorService(
             : DownloadCodeImageAsync(style, qrContent, cancellationToken);
         await Task.WhenAll(fromPinyinTask, toPinyinTask, codeTask);
         var cardboard = cardboardStyle
-            ? CardboardTicketPolicy.Build(trip, request.ShowHalfPrice,
+            ? CardboardTicketPolicy.Build(trip, travelDate, request.ShowHalfPrice,
                 request.ValidityBasis, request.AirConditioning)
             : null;
         var data = new TicketRenderData(
@@ -70,7 +71,7 @@ public sealed partial class TicketGeneratorService(
             await fromPinyinTask,
             trip.ToStation,
             await toPinyinTask,
-            trip.TrainNumber,
+            trainNumber,
             travelDate,
             FormatCarriageSeat(trip.SeatNumber, isConventional),
             trip.Price,
