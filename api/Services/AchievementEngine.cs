@@ -748,16 +748,16 @@ public static partial class AchievementEngine
     [
         new("京张高速线", "京张高速线", "北京北", "张家口"),
         new("京包客专线张包段", "京包客专线张包段", "张家口", "包头"),
-        new("西成客专线西安北-江油", "西成客专线", "西安北", "江油"),
-        new("成贵客专线乐山-贵阳东", "成贵客专线", "乐山", "贵阳东"),
+        new("西成客专线西安北—江油", "西成客专线", "西安北", "江油"),
+        new("成贵客专线乐山—贵阳东", "成贵客专线", "乐山", "贵阳东"),
         new("武石城际线", "武石城际线", "肖马杨所", "大冶北"),
-        new("徐兰高速线宝鸡南-兰州西", "徐兰高速线", "宝鸡南", "兰州西"),
+        new("徐兰高速线宝鸡南—兰州西", "徐兰高速线", "宝鸡南", "兰州西"),
         new("石济客专线", "石济客专线", "石家庄", "济南东"),
         new("杭昌高铁", "杭昌高铁", "杭州南", "黄山北"),
         new("连镇铁路", "连镇铁路", "董集", "丹徒"),
         new("郑渝高铁", "郑渝高铁", "郑州东", "重庆北"),
         new("宁安城际线", "宁安城际线", "南京南", "安庆"),
-        new("银兰高铁吴忠-中卫南", "银兰高铁", "吴忠", "中卫南"),
+        new("银兰高铁吴忠—中卫南", "银兰高铁", "吴忠", "中卫南"),
         new("哈牡客专线", "哈牡客专线", "哈尔滨", "牡丹江"),
         new("海南环岛高铁西段", "海南环岛高铁西段", "海口", "三亚"),
         new("渝贵线", "渝贵线", "童家溪所", "贵阳"),
@@ -778,115 +778,116 @@ public static partial class AchievementEngine
     [
         new("沿海通道", true,
         [
-            new("丹大线", "丹大线", "丹东", "大连北"),
-            new("沈大高速线", "沈大高速线", "下夹河所", "大连北"),
+            new("丹大城际线", "丹大线", "丹东", "大连北"),
+            new("沈大高速线", "沈大高速线", "大连北", "下夹河所"),
             new("盘营高速线", "盘营高速线", "盘锦北", "营口东"),
             new("京哈线", "京哈线", "龙家营所", "盘锦北"),
-            new("潍荣高铁", "潍荣高铁", "潍坊北", "昌邑"),
-            new("潍烟高铁", "潍烟高铁", "昌邑", "芝罘"),
+            new("潍荣高速线", "潍荣高铁", "潍坊北", "昌邑"),
+            new("潍烟高速线", "潍烟高铁", "昌邑", "芝罘"),
             new("青荣城际线", "青荣城际线", "烟台南", "荣成"),
-            new("潍荣高铁", "潍荣高铁", "莱西", "荣成"),
+            new("潍荣高速线", "潍荣高铁", "莱西", "荣成"),
             new("青荣城际线", "青荣城际线", "柘车河所", "莱西"),
             new("青盐线", "青盐线", "青岛北", "圩洋所"),
             new("徐盐客专线", "徐盐客专线", "圩洋所", "盐城"),
-            new("盐通高铁", "盐通高铁", "盐城", "南通西"),
-            new("甬广高铁福漳段", "甬广高铁福漳段", "福州南", "北溪头所"),
-            new("甬广高铁汕广段", "甬广高铁汕广段", "汕头", "广州新塘"),
-            new("广湛高铁", "广湛高铁", "广州", "湛江北"),
-            new("深湛线江湛段", "深湛线江湛段", "江门", "湛江西"),
+            new("盐通高速线", "盐通高铁", "盐城", "南通西"),
+            new("甬广高速线", "甬广高铁福漳段", "福州南", "北溪头所"),
+            new("甬广高速线", "甬广高铁汕广段", "汕头", "广州新塘"),
+            new("广湛高速线", "广湛高铁", "广州", "湛江北"),
+            new("深湛线", "深湛线江湛段", "江门", "湛江西"),
             new("邕北线", "邕北线", "钦州北", "合浦"),
             new("钦防线", "钦防线", "钦州北", "防城港北"),
-            new("防东铁路", "防东铁路", "防城港北", "东兴市")
+            new("防东线", "防东铁路", "防城港北", "东兴市")
         ]),
         new("京沪通道", true,
         [
             new("京沪高速线", "京沪高速线", "北京南", "上海虹桥"),
             new("宁杭高速线", "宁杭高速线", "南京南", "杭州东"),
-            new("合杭高铁", "合杭高铁", "肥东", "桐庐东"),
+            new("合杭高速线", "合杭高铁", "肥东", "桐庐东"),
             new("京津城际线", "京津城际线", "北京南", "滨海"),
-            new("京唐城际", "京唐城际", "北京通州", "宝坻"),
-            new("京滨城际", "京滨城际", "宝坻", "北辰"),
+            new("京唐城际线", "京唐城际", "北京通州", "宝坻"),
+            new("京滨城际线", "京滨城际", "宝坻", "北辰"),
             new("徐盐客专线", "徐盐客专线", "宿迁", "淮安东"),
-            new("连镇铁路", "连镇铁路", "淮安东", "扬州东"),
+            new("连镇线", "连镇铁路", "淮安东", "扬州东"),
             new("沪苏通线", "沪苏通线", "南通西", "黄渡")
         ]),
         new("京港（台）通道", true,
         [
-            new("京雄城际", "京雄城际", "北京西", "雄安"),
-            new("京港高铁雄商段", "京港高铁雄商段", "雄安", "商丘"),
-            new("京港高铁商合段", "京港高铁商合段", "商丘", "合肥北城"),
+            new("京雄城际线", "京雄城际", "北京西", "雄安"),
+            new("京港高速线", "京港高铁雄商段", "雄安", "商丘"),
+            new("京港高速线", "京港高铁商合段", "商丘", "合肥北城"),
             new("合福高速线", "合福高速线", "合肥北城", "福州"),
-            new("福平铁路", "福平铁路", "福州", "平潭"),
-            new("京港高铁安九段", "京港高铁安九段", "双岭所", "庐山"),
+            new("福平线", "福平铁路", "福州", "平潭"),
+            new("京港高速线", "京港高铁安九段", "双岭所", "庐山"),
             new("昌九城际线", "昌九城际线", "南昌西", "九江"),
-            new("京港高铁昌赣段", "京港高铁昌赣段", "朴树所", "赣州西"),
-            new("京港高铁赣深段", "京港高铁赣深段", "赣州西", "光明城"),
+            new("京港高速线", "京港高铁昌赣段", "南昌东", "赣州西"),
+            new("京港高速线", "京港高铁赣深段", "赣州西", "光明城"),
             new("广深港高速线", "广深港高速线", "光明城", "香港西九龙")
         ]),
         new("京哈—京港澳通道", true,
         [
-            new("京哈高铁京沈段", "京哈高铁京沈段", "北京朝阳", "沈阳"),
-            new("京哈高速线沈哈段", "京哈高速线沈哈段", "沈阳北", "哈尔滨"),
-            new("京广高铁", "京广高铁", "北京丰台", "广州南"),
-            new("广深港高速线", "广深港高速线", "广州南", "香港西九龙")
+            new("京哈高速线", "京哈高铁京沈段", "北京朝阳", "沈阳"),
+            new("京哈高速线", "京哈高速线沈哈段", "沈阳北", "哈尔滨"),
+            new("京广高速线", "京广高铁", "北京丰台", "广州南"),
+            new("广深港高速线", "广深港高速线", "广州南", "香港西九龙"),
+            new("广珠城际线", "广珠城际线", "广州南", "珠海")
         ]),
         new("呼南通道", true,
         [
-            new("京包客专线张包段", "京包客专线张包段", "乌兰察布", "呼和浩特东"),
-            new("乌大高铁", "乌大高铁", "乌兰察布", "大同南"),
-            new("大西高铁", "大西高铁", "怀仁东", "太原南"),
-            new("郑太客专", "郑太客专", "南阳寨", "长风街所"),
-            new("郑渝高铁", "郑渝高铁", "郑州东", "襄阳东"),
-            new("襄荆高铁", "襄荆高铁", "襄阳东", "荆门西"),
-            new("渝厦高铁常长段", "渝厦高铁常长段", "常德", "黄金园所"),
+            new("京包客专线", "京包客专线张包段", "乌兰察布", "呼和浩特东"),
+            new("乌大高速线", "乌大高铁", "乌兰察布", "大同南"),
+            new("大西高速线", "大西高铁", "怀仁东", "太原南"),
+            new("郑太客专线", "郑太客专", "南阳寨", "长风街所"),
+            new("郑渝高速线", "郑渝高铁", "郑州东", "襄阳东"),
+            new("襄荆高速线", "襄荆高铁", "襄阳东", "荆门西"),
+            new("渝厦高速线", "渝厦高铁常长段", "常德", "黄金园所"),
             new("益永线", "益永线", "娄底", "邵阳"),
             new("衡柳线", "衡柳线", "永州", "柳州"),
-            new("柳南客专线", "柳南客专线", "柳州", "南宁")
+            new("柳南城际线", "柳南客专线", "柳州", "南宁")
         ]),
         new("京昆通道", true,
         [
-            new("京雄城际", "京雄城际", "北京西", "雄安"),
+            new("京雄城际线", "京雄城际", "北京西", "雄安"),
             new("京张高速线", "京张高速线", "北京北", "张家口"),
-            new("京包客专线张包段", "京包客专线张包段", "张家口", "怀安"),
+            new("京包客专线", "京包客专线张包段", "张家口", "怀安"),
             new("张大客专", "张大客专", "怀安", "怀仁东"),
-            new("大西高铁", "大西高铁", "怀仁东", "西安北"),
-            new("西渝高铁西康段", "西渝高铁西康段", "西安东", "安康西"),
-            new("西成客专线", "西成客专线", "西安北", "成都东"),
-            new("渝昆高铁渝宜段", "渝昆高铁渝宜段", "重庆西", "宜宾"),
-            new("成宜高铁", "成宜高铁", "成都东", "宜宾东")
+            new("大西高速线", "大西高铁", "怀仁东", "西安北"),
+            new("西渝高速线", "西渝高铁西康段", "西安东", "安康西"),
+            new("西成高速线", "西成客专线", "西安北", "成都东"),
+            new("渝昆高速线", "渝昆高铁渝宜段", "重庆西", "宜宾"),
+            new("成宜高速线", "成宜高铁", "成都东", "宜宾东")
         ]),
         new("包（银）海通道", true,
         [
-            new("包西高铁延西段", "包西高铁延西段", "延安", "西安东"),
-            new("银西高铁西吴段", "银西高铁西吴段", "西安北", "吴忠"),
-            new("西渝高铁西康段", "西渝高铁西康段", "西安东", "安康西"),
-            new("郑渝高铁", "郑渝高铁", "万州北", "重庆北"),
+            new("包西高速线", "包西高铁延西段", "延安", "西安东"),
+            new("银西高速线", "银西高铁西吴段", "西安北", "吴忠"),
+            new("西渝高速线", "西渝高铁西康段", "西安东", "安康西"),
+            new("郑渝高速线", "郑渝高铁", "万州北", "重庆北"),
             new("渝贵线", "渝贵线", "童家溪所", "贵阳"),
-            new("贵南高铁", "贵南高铁", "龙里北", "南宁东"),
+            new("贵南高速线", "贵南高铁", "龙里北", "南宁东"),
             new("邕北线", "邕北线", "南宁东", "合浦"),
-            new("海南环岛高铁西段", "海南环岛高铁西段", "海口", "三亚"),
-            new("海南环岛高铁东段", "海南环岛高铁东段", "海口", "三亚")
+            new("海南环岛高铁线西段", "海南环岛高铁西段", "海口", "三亚"),
+            new("海南环岛高铁线东段", "海南环岛高铁东段", "海口", "三亚")
         ]),
         new("兰（西）广通道", true,
         [
-            new("川青铁路青黄段", "川青铁路青黄段", "青白江", "黄胜关"),
-            new("兰渝线兰渭段", "兰渝线兰渭段", "兰州东", "渭沱"),
+            new("川青线", "川青铁路青黄段", "青白江", "黄胜关"),
+            new("兰渝线", "兰渝线兰渭段", "兰州东", "渭沱"),
             new("成贵客专线", "成贵客专线", "成都东", "贵阳东"),
             new("渝贵线", "渝贵线", "童家溪所", "贵阳"),
-            new("贵广客专线", "贵广客专线", "贵阳东", "广州南")
+            new("贵广高速线", "贵广客专线", "贵阳东", "广州南")
         ]),
         new("绥满通道", false,
         [
             new("滨绥线", "滨绥线", "牡丹江", "绥芬河"),
-            new("哈牡客专线", "哈牡客专线", "哈尔滨", "牡丹江"),
+            new("哈牡高速线", "哈牡客专线", "哈尔滨", "牡丹江"),
             new("哈齐客专线", "哈齐客专线", "哈尔滨", "齐齐哈尔")
         ]),
         new("京兰通道", false,
         [
             new("京张高速线", "京张高速线", "北京北", "张家口"),
-            new("京包客专线张包段", "京包客专线张包段", "张家口", "包头"),
-            new("包银高铁", "包银高铁", "包头", "银川"),
-            new("银兰高铁", "银兰高铁", "银川", "树屏")
+            new("京包客专线", "京包客专线张包段", "张家口", "包头"),
+            new("包银高速线", "包银高铁", "包头", "银川"),
+            new("银兰高速线", "银兰高铁", "银川", "树屏")
         ]),
         new("青银通道", false,
         [
@@ -898,22 +899,22 @@ public static partial class AchievementEngine
         ]),
         new("陆桥通道", false,
         [
-            new("徐连高铁", "徐连高铁", "徐州东", "连云港"),
+            new("徐连高速线", "徐连高铁", "徐州东", "连云港"),
             new("徐兰高速线", "徐兰高速线", "徐州东所", "兰州西"),
             new("兰新客专线", "兰新客专线", "兰州西", "乌鲁木齐")
         ]),
         new("沿江通道", false,
         [
-            new("沪渝蓉高铁武宜段", "沪渝蓉高铁武宜段", "新沟北所", "金巴岭所"),
-            new("沪苏湖高铁", "沪苏湖高铁", "上海虹桥", "湖州"),
-            new("合杭高铁", "合杭高铁", "肥东", "湖州"),
-            new("宜兴高铁宜昌段", "宜兴高铁宜昌段", "宜昌北", "兴山"),
-            new("郑渝高铁", "郑渝高铁", "襄阳东", "重庆北"),
-            new("沪宁高速线", "沪宁高速线", "上海", "南京"),
-            new("宁蓉线宁渝段", "宁蓉线宁渝段", "南京南", "重庆北"),
-            new("宁蓉线成渝段", "宁蓉线成渝段", "成都东", "重庆北"),
-            new("武西高铁云十段", "武西高铁云十段", "云梦东", "襄阳东"),
-            new("成渝高速线成沙段", "成渝高速线成沙段", "成都东", "沙坪坝")
+            new("沪渝蓉高速线", "沪渝蓉高铁武宜段", "新沟北所", "金巴岭所"),
+            new("沪苏湖高速线", "沪苏湖高铁", "上海虹桥", "湖州"),
+            new("合杭高速线", "合杭高铁", "肥东", "湖州"),
+            new("宜兴高速线", "宜兴高铁宜昌段", "宜昌北", "兴山"),
+            new("郑渝高速线", "郑渝高铁", "襄阳东", "重庆北"),
+            new("沪宁城际线", "沪宁高速线", "上海", "南京"),
+            new("宁蓉线", "宁蓉线宁渝段", "南京南", "重庆北"),
+            new("宁蓉线", "宁蓉线成渝段", "成都东", "重庆北"),
+            new("武西高速线", "武西高铁云十段", "云梦东", "襄阳东"),
+            new("成渝高速线", "成渝高速线成沙段", "成都东", "沙坪坝")
         ]),
         new("沪昆通道", false,
         [
@@ -922,10 +923,10 @@ public static partial class AchievementEngine
         new("厦渝通道", false,
         [
             new("杭深线", "杭深线", "厦门北", "漳州"),
-            new("龙漳线", "龙漳线", "龙岩", "北溪头所"),
+            new("龙漳线", "龙漳线", "龙岩", "漳州"),
             new("赣瑞龙线", "赣瑞龙线", "赣县", "龙岩"),
-            new("渝厦高铁渝常段", "渝厦高铁渝常段", "重庆东", "兴发村所"),
-            new("渝厦高铁常长段", "渝厦高铁常长段", "常德", "黄金园所")
+            new("渝厦高速线", "渝厦高铁渝常段", "重庆东", "兴发村所"),
+            new("渝厦高速线", "渝厦高铁常长段", "常德", "黄金园所")
         ]),
         new("广昆通道", false,
         [
@@ -1255,6 +1256,8 @@ public static partial class AchievementEngine
     private static readonly IReadOnlyList<string> SkyAndSeaStations = ["雁石坪", "香港西九龙"];
     private static readonly IReadOnlyList<string> FourExtremesStations =
         ["漠河", "三亚", "阿克陶", "抚远"];
+    private static readonly IReadOnlyList<string> StarrySkyStations =
+        ["东风南", "岢岚", "文昌", "冕宁"];
     private static readonly IReadOnlyList<string> EastRedSunRisesStations = ["东方红", "太阳升"];
 
     // 「高瞻远瞩」的第二个识别条件：昆明—丽江一线售卖一人软包的四个区间。
@@ -2229,6 +2232,17 @@ public static partial class AchievementEngine
                 d => DailyWindowBonus(d), AdditionalCount: true),
             ChangeNote: new("四站到访间隔不超过 8 天", "间隔越短，经验越高（线性递增）"),
             Trigger: i => FirstFourExtremesCompletion(i.Trips, TimeSpan.MaxValue)),
+        new("starrySky", Touring, "emoji_events", "星汉灿烂",
+            "分别到访东风南站、岢岚站、文昌站、冕宁站", 10,
+            MaxExperience: 50,
+            NarrativeNote: "一定要赶上和超过世界先进水平",
+            Progress: (trips, reviews, today, context) => P(VisitedStationCount(trips, StarrySkyStations), StarrySkyStations.Count),
+            Requirements: trips => StationRequirements(trips, StarrySkyStations),
+            Tier: new(
+                trips => StarrySkyPerDayCount(trips),
+                d => DailyWindowBonus(d), AdditionalCount: true),
+            ChangeNote: new("四站到访间隔不超过 8 天", "间隔越短，经验越高（线性递增）"),
+            Trigger: i => FirstStationSetCompletion(i.Trips, StarrySkyStations, TimeSpan.MaxValue)),
         new("waterIsCalm", Touring, "water_outlined", "水何澹澹", "到访东戴河站", 20,
             NarrativeNote: "萧瑟秋风今又是，换了人间",
             Trigger: i => FirstStationVisit(i.Trips, ["东戴河"])),
@@ -2618,14 +2632,15 @@ public static partial class AchievementEngine
             Trigger: i => FirstMultiLevelStationCompletion(i.Trips)),
         new("ampleCapacity", Touring, "account_balance_outlined", "有容乃大",
             "到访至少 3 座不少于 30 个客运站台面的车站", 10,
+            MaxExperience: 25,
             Note: "西安北、北京丰台、郑州东、郑州航空港、上海虹桥、昆明南",
             NarrativeNote: "顺便可以练习一下短跑",
             Progress: (trips, reviews, today, context) => P(VisitedStationCount(trips, LargePlatformStations), 3),
             MaxProgress: (trips, oneStoneConditions) => M(VisitedStationCount(trips, LargePlatformStations), LargePlatformStations.Count),
             Requirements: trips => StationRequirements(trips, LargePlatformStations),
             Tier: new(
-                trips => Math.Max(0, VisitedStationCount(trips, LargePlatformStations) - 3),
-                p => 0.3 * p),
+                trips => Percent(VisitedStationCount(trips, LargePlatformStations), LargePlatformStations.Count),
+                p => 0.3 * p - 15),
             ChangeNote: new($"{LargePlatformStations.Count} 座不少于 30 个客运站台面的车站全部到访", "到访的车站越多，经验越高（线性递增）"),
             Trigger: i => FirstStationListCompletion(i.Trips, LargePlatformStations, 3)),
         new("compactStation", Touring, "help_outline", "小巧玲珑",
@@ -2714,29 +2729,20 @@ public static partial class AchievementEngine
         new("yangliandiBridge", Touring, "speed", "云梯高架", "行经杨连弟大桥", 10,
             Note: "陇海线渑池—三门峡下行区间",
             NarrativeNote: "修复八号桥 畅通陇海路 解放大西北",
-            Progress: (trips, reviews, today, context) => P(YangliandiBridgeTrips(trips), 1),
-            MaxProgress: (trips, oneStoneConditions) => M(YangliandiBridgeTrips(trips), 1),
-            Requirements: trips =>
-            [
-                new AchievementRequirement(
-                    "杨连弟大桥",
-                    "陇海线：渑池—三门峡（下行）",
-                    FirstYangliandiBridgeTrip(trips)),
-            ],
             Trigger: i => FirstYangliandiBridgeTrip(i.Trips)),
         new("highSpeedCorridors", Touring, "format_list_numbered_outlined", "神州铁脊",
-            "行经“八纵八横”高速铁路网至少 3 条纵线或 3 条横线的全部已开通区间", 25,
+            "完整行经“八纵八横”高速铁路网至少 16 条通道中的任意 3 条", 25,
             MaxExperience: 50,
             Note: "包含该通道的全部并行线，不含枢纽内联络线，详见附表8；不要求一次性完整行经",
             NarrativeNote: "十几年前也很难想象，高铁出行能如此便利",
-            Progress: (trips, reviews, today, context) => P(DirectionalCorridorCount(trips), 3),
-            MaxProgress: (trips, oneStoneConditions) => M(DirectionalCorridorCount(trips), 3),
+            Progress: (trips, reviews, today, context) => P(CompletedCorridorCount(trips), 3),
+            MaxProgress: (trips, oneStoneConditions) => M(CompletedCorridorCount(trips), HighSpeedCorridors.Count),
             Requirements: trips => CorridorRequirements(trips),
             Tier: new(
-                trips => Percent(DirectionalCorridorCount(trips), 3),
+                trips => Percent(CompletedCorridorCount(trips), HighSpeedCorridors.Count),
                 p => 0.25 * p),
-            ChangeNote: new("3 条纵线或 3 条横线的已开通区间全部行经", "完成的通道数越多，经验越高（线性递增）"),
-            Trigger: i => FirstDirectionalCorridorCompletion(i.Trips, 3)),
+            ChangeNote: new($"{HighSpeedCorridors.Count} 条通道全部行经", "完成的通道数越多，经验越高（线性递增）"),
+            Trigger: i => FirstCorridorCompletion(i.Trips, 3)),
         new("quasiHighSpeedLoco", RailwayCatalog, "directions_railway", "尚能饭也",
             "乘坐至少三种东风或韶山系列准高速机车牵引的列车", 15,
             MaxExperience: 30,
@@ -3032,6 +3038,7 @@ public static partial class AchievementEngine
             ["relayLocomotives"] = "偶然事件",
             ["snowBlockingBlueGate"] = "乘车日期",
             ["fourExtremes"] = "车站乘降",
+            ["starrySky"] = "车站乘降",
             ["waterIsCalm"] = "车站乘降",
             ["roadBlazing"] = "车站乘降",
             ["remoteWilderness"] = "车站乘降",
@@ -3592,6 +3599,13 @@ public static partial class AchievementEngine
         return days <= 0 ? 9 : Math.Floor(60 / days);
     }
 
+    /// <summary>「星汉灿烂」的附加进度数：四站相邻日数的倒数乘 60 向下取整。</summary>
+    private static double StarrySkyPerDayCount(List<PublicTrip> trips)
+    {
+        var days = ShortestStationSetWindowDays(trips, StarrySkyStations);
+        return days <= 0 ? 9 : Math.Floor(60 / days);
+    }
+
     /// <summary>「飞云之上」：行经过的海拔 3000 米以上区间数（按区间名去重）。</summary>
     private static int HighAltitudeSectionCount(IEnumerable<PublicTrip> trips)
     {
@@ -4061,7 +4075,7 @@ public static partial class AchievementEngine
                     .Any(route => route.Contains(item.Keyword, StringComparison.Ordinal)))))
             .ToList();
         items.Add(new AchievementRequirement(
-            "大连-烟台",
+            "大连—烟台",
             "大连—烟台接续（24 小时内）",
             FirstDalianYantaiConnection(trips)));
         return items;
@@ -5025,10 +5039,10 @@ public static partial class AchievementEngine
         return index >= 0 ? trips[index] : null;
     }
 
-    /// <summary>百年长河的明细格式：广三线：广湛高速线（荔湾所-佛山）、广茂线（狮山西所-三水）。</summary>
+    /// <summary>百年长河的明细格式：广三线：广湛高速线（荔湾所—佛山）、广茂线（狮山西所—三水）。</summary>
     private static string HistoricalLineLabel(HistoricalLine line) =>
         $"{line.Name}：" + string.Join("、", line.Segments.Select(segment =>
-            $"{segment.Route}（{segment.From}-{segment.To}）"));
+            $"{segment.Route}（{segment.From}—{segment.To}）"));
 
     private static IReadOnlyList<AchievementRequirement> HistoricalLineRequirements(
         List<PublicTrip> trips) =>
@@ -5943,13 +5957,14 @@ public static partial class AchievementEngine
         return shortest == double.MaxValue ? 0 : shortest;
     }
 
-    private static double ShortestFourExtremesWindowDays(List<PublicTrip> trips)
+    private static double ShortestFourExtremesWindowDays(List<PublicTrip> trips) =>
+        ShortestStationSetWindowDays(trips, FourExtremesStations);
+
+    /// <summary>名单内每座站都到访过之后，「最晚减最早」的最小天数——不限制完成窗口。</summary>
+    private static double ShortestStationSetWindowDays(
+        List<PublicTrip> trips, IEnumerable<string> stations)
     {
-        var targets = new HashSet<string>(
-            ["漠河", "三亚", "阿克陶", "抚远"],
-            StringComparer.Ordinal);
-        // 四境成就不再限制完成窗口，所以这里也不能只看最近 60 天：
-        // 记录每座站最近一次到访，四座都到过之后取「最晚减最早」的最小值。
+        var targets = stations.Select(NormalizedStation).ToHashSet(StringComparer.Ordinal);
         var latest = new Dictionary<string, DateTime>(StringComparer.Ordinal);
         var shortest = double.MaxValue;
         foreach (var visit in StationVisits(trips))
@@ -5957,7 +5972,8 @@ public static partial class AchievementEngine
             if (!targets.Contains(visit.Station)) continue;
             latest[visit.Station] = visit.Time;
             if (latest.Count < targets.Count) continue;
-            var span = (latest.Values.Max() - latest.Values.Min()).TotalDays;
+            // 车站顺序随行程先后，窗口与录入顺序无关，取绝对天数。
+            var span = Math.Abs((latest.Values.Max() - latest.Values.Min()).TotalDays);
             shortest = Math.Min(shortest, span);
         }
         return shortest == double.MaxValue ? 0 : shortest;
@@ -5965,11 +5981,16 @@ public static partial class AchievementEngine
 
     private static PublicTrip? FirstFourExtremesCompletion(
         List<PublicTrip> trips,
+        TimeSpan maxWindow) =>
+        FirstStationSetCompletion(trips, FourExtremesStations, maxWindow);
+
+    /// <summary>名单内车站全部到访的那一趟；<paramref name="maxWindow"/> 之外到访的不算。</summary>
+    private static PublicTrip? FirstStationSetCompletion(
+        List<PublicTrip> trips,
+        IEnumerable<string> stations,
         TimeSpan maxWindow)
     {
-        var targets = new HashSet<string>(
-            ["漠河", "三亚", "阿克陶", "抚远"],
-            StringComparer.Ordinal);
+        var targets = stations.Select(NormalizedStation).ToHashSet(StringComparer.Ordinal);
         for (var end = 0; end < trips.Count; end++)
         {
             var endTime = Departure(trips[end]);
@@ -6779,38 +6800,41 @@ public static partial class AchievementEngine
         completed.Sort((first, second) => first.Index.CompareTo(second.Index));
         return new CorridorCoverage(
             firstTripByName,
-            completed.Select(entry => (trips[entry.Index], entry.Vertical)).ToList(),
-            completed.Count(entry => entry.Vertical),
-            completed.Count(entry => !entry.Vertical));
+            completed.Select(entry => (trips[entry.Index], entry.Vertical)).ToList());
     }
 
-    /// <summary>纵线与横线各自已完成的通道数，取较大者——一条纵线加两条横线不算三条。</summary>
-    private static int DirectionalCorridorCount(List<PublicTrip> trips) =>
-        CorridorCoverageOf(trips).DirectionalCount;
+    /// <summary>「神州铁脊」：16 条通道里已完成的条数，纵线与横线不再分开计。</summary>
+    private static int CompletedCorridorCount(List<PublicTrip> trips) =>
+        CorridorCoverageOf(trips).CompletedCount;
 
-    private static PublicTrip? FirstDirectionalCorridorCompletion(List<PublicTrip> trips, int required)
+    private static PublicTrip? FirstCorridorCompletion(List<PublicTrip> trips, int required)
     {
-        var vertical = 0;
-        var horizontal = 0;
-        foreach (var (trip, isVertical) in CorridorCoverageOf(trips).Completions)
+        var completed = 0;
+        foreach (var (trip, _) in CorridorCoverageOf(trips).Completions)
         {
-            if (isVertical) vertical++;
-            else horizontal++;
-            if (vertical >= required || horizontal >= required) return trip;
+            if (++completed < required) continue;
+            return trip;
         }
         return null;
     }
 
+    /// <summary>「神州铁脊」的明细格式与「百年长河」一致：沿海通道（纵线）：丹大城际线、沈大高速线（下夹河所—大连北）……</summary>
     private static IReadOnlyList<AchievementRequirement> CorridorRequirements(List<PublicTrip> trips)
     {
         var coverage = CorridorCoverageOf(trips);
         return HighSpeedCorridors
             .Select(corridor => new AchievementRequirement(
                 corridor.Name,
-                $"{corridor.Name}（{(corridor.Vertical ? "纵线" : "横线")}）",
+                $"{corridor.Name}（{(corridor.Vertical ? "纵线" : "横线")}）：" +
+                    string.Join("、", corridor.Sections.Select(CorridorSectionLabel)),
                 coverage.FirstTripByName.GetValueOrDefault(corridor.Name)))
             .ToList();
     }
+
+    private static string CorridorSectionLabel(RailwaySection section) =>
+        section.Name == section.RouteName
+            ? section.Name
+            : $"{section.Name}（{section.FromStation}—{section.ToStation}）";
 
     /// <summary>「云梯高架」：只认下行（站序递增）方向完整行经渑池—三门峡的行程。</summary>
     private static PublicTrip? FirstYangliandiBridgeTrip(List<PublicTrip> trips)
@@ -6834,9 +6858,6 @@ public static partial class AchievementEngine
             Math.Min(spanFrom, spanTo) <= low &&
             Math.Max(spanFrom, spanTo) >= high));
     }
-
-    private static int YangliandiBridgeTrips(List<PublicTrip> trips) =>
-        FirstYangliandiBridgeTrip(trips) is null ? 0 : 1;
 
     /// <summary>多趟行程拼合覆盖一组区段：每个区段按站序单位累计，短行程可以拼成完整区间。</summary>
     private sealed record SectionGeometry(
@@ -8251,14 +8272,12 @@ public static partial class AchievementEngine
         IReadOnlyList<RailwaySection> Sections);
 
     /// <summary>通道判定结果：<paramref name="FirstTripByName"/> 是每条已完成通道凑齐的行程，
-    /// <paramref name="Completions"/> 按凑齐的先后排列，供触发判定取最早达成三条的那一趟。</summary>
+    /// <paramref name="Completions"/> 按凑齐的先后排列，供触发判定取最早凑齐三条的那一趟。</summary>
     private sealed record CorridorCoverage(
         IReadOnlyDictionary<string, PublicTrip> FirstTripByName,
-        IReadOnlyList<(PublicTrip Trip, bool Vertical)> Completions,
-        int VerticalCount,
-        int HorizontalCount)
+        IReadOnlyList<(PublicTrip Trip, bool Vertical)> Completions)
     {
-        public int DirectionalCount => Math.Max(VerticalCount, HorizontalCount);
+        public int CompletedCount => Completions.Count;
     }
 
     private sealed record StationVisit(string Station, DateTime Time, PublicTrip Trip);
