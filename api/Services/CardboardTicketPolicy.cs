@@ -17,15 +17,16 @@ internal static class CardboardTicketPolicy
         "高级软卧", "高级动卧", "一人软包", "家庭软包", "二等卧", "一等卧",
     };
 
-    public static CardboardTicketData Build(PublicTrip trip, bool showHalfPrice,
-        string validityBasis, string airConditioning)
+    public static CardboardTicketData Build(PublicTrip trip, DateTime travelDate,
+        bool showHalfPrice, string validityBasis, string airConditioning)
     {
         var seatType = TicketAirConditioningClassifier.StripPrefix(
             NormalizeSeat(trip.SeatType));
         var berth = ParseBerth(trip.SeatNumber);
         var seatKind = TicketAirConditioningClassifier.SeatKind(seatType);
         var air = ResolveAirConditioning(trip.RollingStock, seatType, airConditioning);
-        var acceleration = ResolveAcceleration(trip.TrainNumber);
+        var trainNumber = TrainNumberClassifier.Normalize(trip.TrainNumber);
+        var acceleration = ResolveAcceleration(trainNumber, travelDate);
         var seatClass = BuildSeatClass(seatType, berth, air.Field, acceleration.Field);
         var halfPrice = ResolveHalfPrice(trip.Price, seatType, berth, air, acceleration);
         var validity = ResolveValidityDays(trip, validityBasis);
@@ -33,7 +34,7 @@ internal static class CardboardTicketPolicy
         return new CardboardTicketData(
             seatClass,
             BuildViaText(trip.ViaRoutes),
-            FilterTrainNumber(trip.TrainNumber),
+            FilterTrainNumber(trainNumber),
             halfPrice,
             validity,
             seatKind == TicketSeatKind.Soft ? CardboardTint.Blue
@@ -65,7 +66,9 @@ internal static class CardboardTicketPolicy
         };
     }
 
-    private static Acceleration ResolveAcceleration(string trainNumber)
+    // 加快等级按发车日期取「原字头」或「新字头」一列：2026-11-25 0 时起字母体系调整，
+    // 旧体系里的 T、K 是特快，新体系里的 T、K 已改作动车组字头，不能混用同一张表。
+    private static Acceleration ResolveAcceleration(string trainNumber, DateTime travelDate)
     {
         var letters = new string(trainNumber.TakeWhile(char.IsAsciiLetter).ToArray())
             .ToUpperInvariant();
@@ -74,18 +77,28 @@ internal static class CardboardTicketPolicy
         if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
             return new Acceleration(string.Empty, 0);
 
-        if (letters == "V" && number is >= 6001 and <= 6998)
-            return new Acceleration("普快", 1);
-        if (letters == "V" && number is >= 7001 and <= 7998)
-            return new Acceleration(string.Empty, 0);
-        if (letters is "Z" or "N" or "V" or "Y")
-            return new Acceleration("特快", 2);
         if (letters.Length == 0)
         {
             if (number is (>= 1001 and <= 5998) or (>= 101 and <= 298))
                 return new Acceleration("普快", 1);
             return new Acceleration(string.Empty, 0);
         }
+
+        if (travelDate < TrainNumberClassifier.ConventionalCutover)
+        {
+            if (letters is "Z" or "T" or "K" or "Y")
+                return new Acceleration("特快", 2);
+            return letters is "G" or "D" or "C" or "S"
+                ? new Acceleration(string.Empty, 2)
+                : new Acceleration(string.Empty, 0);
+        }
+
+        if (letters == "V" && number is >= 6001 and <= 6998)
+            return new Acceleration("普快", 1);
+        if (letters == "V" && number is >= 7001 and <= 7998)
+            return new Acceleration(string.Empty, 0);
+        if (letters is "Z" or "N" or "V" or "Y")
+            return new Acceleration("特快", 2);
         if (letters is "X" or "G" or "T" or "K" or "D" or "C" or "S")
             return new Acceleration(string.Empty, 2);
         return new Acceleration(string.Empty, 0);
