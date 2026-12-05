@@ -669,6 +669,11 @@ IconData dashboardAchievementIconKey(String key) => switch (key) {
   'autorenew' => Icons.autorenew,
   'history_toggle_off' => Icons.history_toggle_off,
   'sensor_occupied' => Icons.sensor_occupied,
+  'compress_outlined' => Icons.compress_outlined,
+  'factory_outlined' => Icons.factory_outlined,
+  'foundation' => Icons.foundation,
+  'grid_on_outlined' => Icons.grid_on_outlined,
+  'view_module_outlined' => Icons.view_module_outlined,
   _ => Icons.emoji_events_outlined,
 };
 
