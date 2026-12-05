@@ -371,7 +371,7 @@ class _TimetableRebuildPageState extends State<TimetableRebuildPage> {
                 ? '经由损坏…'
                 : '经由损坏 ${brokenCount ?? ''}'.trim(),
           ),
-          tooltip: '已存的经由线路在当前线路数据库里找不到对应区间，地图只能画成直线',
+          tooltip: '没有经由，或已存的经由线路在当前线路数据库里找不到对应区间，地图只能画成直线',
           selected: _filter == _RebuildFilter.brokenVia,
           onSelected: (_) => _selectFilter(_RebuildFilter.brokenVia),
         ),

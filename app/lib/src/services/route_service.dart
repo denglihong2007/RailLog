@@ -112,30 +112,40 @@ class RouteService {
     return Isolate.run(() => _resolveJourney(graph, sections));
   }
 
-  /// 已存经由在当前线路库里画不出来的行程。
+  /// 经由损坏、或根本没有经由的行程。
   ///
   /// 「画不出来」指线路名解析不到、或该线路上找不到这一段的起止站：地图只能把这一段
-  /// 退化成直线，用户看到的就是「经由损坏 / 线路数据库不通」。空经由不算损坏——那是
-  /// 还没填，不是填错了。
+  /// 退化成直线，用户看到的就是「经由损坏 / 线路数据库不通」。空经由同样画不出线路，
+  /// 也要按历史时刻表补上，所以一并算进来。
   static Future<Set<int>> findUndrawableTripIds(
     Iterable<TripRecord> source,
   ) async {
     final trips = source
-        .where((trip) => trip.isRailTrip && trip.viaRouteSegments.isNotEmpty)
+        .where((trip) => trip.isRailTrip)
         .toList(growable: false);
     if (trips.isEmpty) return const {};
+    // 没有经由的不必查线路库；全部如此时连库都不用加载。
+    final ids = <int>{
+      for (final trip in trips)
+        if (trip.viaRouteSegments.isEmpty) trip.id,
+    };
+    final storedTrips = trips
+        .where((trip) => trip.viaRouteSegments.isNotEmpty)
+        .toList(growable: false);
+    if (storedTrips.isEmpty) return ids;
     final graph = await (_graphFuture ??= _loadGraph());
-    return Isolate.run(() {
-      final ids = <int>{};
-      for (final trip in trips) {
+    final undrawableIds = await Isolate.run(() {
+      final result = <int>{};
+      for (final trip in storedTrips) {
         if (trip.viaRouteSegments.any(
           (segment) => !graph.isSegmentDrawable(segment),
         )) {
-          ids.add(trip.id);
+          result.add(trip.id);
         }
       }
-      return ids;
+      return result;
     });
+    return {...ids, ...undrawableIds};
   }
 
   static RouteResolution _resolveJourney(

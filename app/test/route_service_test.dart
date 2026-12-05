@@ -462,7 +462,56 @@ void main() {
       expect(await RouteService.getStationsForRoute('昆万磨万段'), isNotEmpty);
     });
   });
+
+  // 「经由损坏」筛选供历史时刻表重建使用：空经由同样画不出线路，必须一并列出，
+  // 否则这些行程只能在「全部」里逐张找，批量重建无从下手。
+  group('经由损坏包含缺失经由', () {
+    test('空经由算损坏，能画出的经由和铁路以外的行程不算', () async {
+      final ids = await RouteService.findUndrawableTripIds([
+        _trip(1, const []),
+        _trip(2, const [
+          ViaRouteSegment(
+            routeName: '京沪线',
+            fromStation: '苏州',
+            toStation: '无锡',
+            mileageKm: 42,
+          ),
+        ]),
+        _trip(3, const [
+          ViaRouteSegment(
+            routeName: '不存在的线',
+            fromStation: '苏州',
+            toStation: '无锡',
+            mileageKm: 42,
+          ),
+        ]),
+        _trip(4, const [], isRailTrip: false),
+      ]);
+
+      expect(ids, {1, 3});
+    });
+
+    test('全部缺失经由时不用加载线路库', () async {
+      expect(await RouteService.findUndrawableTripIds([_trip(7, const [])]), {
+        7,
+      });
+    });
+  });
 }
+
+TripRecord _trip(
+  int id,
+  List<ViaRouteSegment> segments, {
+  bool isRailTrip = true,
+}) => TripRecord(
+  id: id,
+  trainNumber: 'G$id',
+  fromStation: '苏州',
+  toStation: '无锡',
+  departureTime: DateTime(2024, 5, 1, 8),
+  viaRouteSegments: segments,
+  isRailTrip: isRailTrip,
+);
 
 String _describeSegment(ViaRouteSegment segment) =>
     '${segment.routeName} ${segment.fromStation}→${segment.toStation} '
