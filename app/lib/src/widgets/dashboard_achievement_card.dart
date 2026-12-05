@@ -578,6 +578,7 @@ IconData dashboardAchievementIconKey(String key) => switch (key) {
   'handyman_outlined' => Icons.handyman_outlined,
   'heart_broken_outlined' => Icons.heart_broken_outlined,
   'history_outlined' => Icons.history_outlined,
+  'history' => Icons.history,
   'hotel_outlined' => Icons.hotel_outlined,
   'hourglass_bottom_outlined' => Icons.hourglass_bottom_outlined,
   'hub_outlined' => Icons.hub_outlined,

@@ -1999,7 +1999,7 @@ public static partial class AchievementEngine
                 })),
         // 旧日印象是「车次大全」改版前的纪念成就：
         // 只统计 2026-11-26 以前的行程，0 经验，未取得时整张卡片不下发。
-        new("oldImpression", RailwayCatalog, "sort_by_alpha_outlined", "旧日印象",
+        new("oldImpression", RailwayCatalog, "history", "旧日印象",
             "在 2026-11-26 以前取得过「车次大全」成就", 0,
             NarrativeNote: "以此为从前的车次字母留个纪念吧",
             Hidden: true,
