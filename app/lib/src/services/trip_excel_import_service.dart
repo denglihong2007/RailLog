@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
 import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/trip_excel_export_service.dart';
+import 'package:xml/xml.dart';
 
 typedef _ParsedWorkbook = ({List<TripRecord> trips, bool hasGroupColumn});
 
@@ -81,7 +83,7 @@ abstract final class TripExcelImportService {
   static _ParsedWorkbook _parseWorkbook(Uint8List bytes) {
     late final Excel workbook;
     try {
-      workbook = Excel.decodeBytes(bytes);
+      workbook = Excel.decodeBytes(_normalizeStyles(bytes));
     } catch (_) {
       throw const TripExcelImportException('无法读取文件，请确认文件是有效的 .xlsx 工作簿');
     }
@@ -267,3 +269,56 @@ bool _railTrip(String value, int row) {
 }
 
 String? _optional(String value) => value.isEmpty ? null : value;
+
+/// WPS 表格会把内置数字格式（如 41~44 的会计格式）写进 `<numFmts>` 里，
+/// 而 package:excel 4.0.6 要求这里的 numFmtId 必须从 164 起，否则拒绝整个文件。
+/// 这些内置格式本身是合法的，把它改挂到 164 之后的编号并同步 `cellXfs` 的引用即可。
+Uint8List _normalizeStyles(Uint8List bytes) {
+  try {
+    final archive = ZipDecoder().decodeBytes(bytes);
+    ArchiveFile? styles;
+    for (final file in archive.files) {
+      if (file.name == 'xl/styles.xml') {
+        styles = file;
+        break;
+      }
+    }
+    if (styles == null) return bytes;
+
+    final document = XmlDocument.parse(
+      utf8.decode(styles.content as List<int>),
+    );
+    final numFmts = document
+        .findAllElements('numFmt')
+        .where((element) => element.getAttribute('numFmtId') != null)
+        .toList();
+    var nextId = 164;
+    for (final element in numFmts) {
+      final id = int.tryParse(element.getAttribute('numFmtId')!);
+      if (id != null && id >= nextId) nextId = id + 1;
+    }
+    final remapped = <int, int>{};
+    for (final element in numFmts) {
+      final id = int.tryParse(element.getAttribute('numFmtId')!);
+      if (id == null || id >= 164) continue;
+      remapped.putIfAbsent(id, () => nextId++);
+    }
+    if (remapped.isEmpty) return bytes;
+
+    // 同时改写 numFmt 声明和 cellXfs 里对这些编号的引用。
+    for (final element in document.descendants.whereType<XmlElement>()) {
+      final raw = element.getAttribute('numFmtId');
+      final id = raw == null ? null : int.tryParse(raw);
+      final replacement = id == null ? null : remapped[id];
+      if (replacement != null) {
+        element.setAttribute('numFmtId', '$replacement');
+      }
+    }
+
+    final encoded = utf8.encode(document.toXmlString());
+    archive.addFile(ArchiveFile('xl/styles.xml', encoded.length, encoded));
+    return Uint8List.fromList(ZipEncoder().encode(archive)!);
+  } catch (_) {
+    return bytes;
+  }
+}
