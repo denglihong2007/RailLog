@@ -389,6 +389,20 @@ def is_service_rail(tags: dict) -> bool:
     )
 
 
+# 已废弃但几何仍在的铁路：改线后 OSM 把旧线留在原地（`railway=abandoned/disused`），
+# 有的还挂在 `route=railway` 关系里。它们**不是**当前正线，绝不能进偏好集；但少数线路
+# 的现行线位在 OSM 里还没补全、旧线恰好补上了那段几何（实测陇海线 桑园子→兰州东：
+# 现行 OSM 数据在这一段只剩 6.5km 的缺口，旧线在关系里还完整，不借它就只能绕过青白石
+# 兜一个 16km 的回头路）。因此只把它们当**非偏好的连接线**收进来，且只收与本线同名的
+# 那几条——代价函数里离线里程按 5 倍计，能不用就不用。而且只在第一遍（不含旧线）结果
+# 不可信时才允许进图：旧线贴着站场会把吸附点带偏，见 `plan_leg_with_fallback`。
+DEPRECATED_RAILWAY = frozenset({"abandoned", "disused"})
+
+
+def is_deprecated_rail(tags: dict) -> bool:
+    return str(tags.get("railway", "")).strip().lower() in DEPRECATED_RAILWAY
+
+
 def _railway_service_excluded(tags: dict) -> bool:
     if not tags or tags.get("railway") != "rail":
         return True
@@ -451,6 +465,10 @@ class RailData:
     preferred: List[bool] = field(default_factory=list)
     names: List[Optional[str]] = field(default_factory=list)
     name_matched: bool = False
+    # 与 lines 等长：这条 way 是废弃旧线（`railway=abandoned/disused`）。旧线永远
+    # preferred=False，只在「现行正线对不上」时作为第二遍的兜底（见
+    # `plan_leg_with_fallback`）。
+    deprecated: List[bool] = field(default_factory=list)
 
     def is_empty(self) -> bool:
         return not self.lines
@@ -463,12 +481,31 @@ class RailData:
         """
         return [*self.names, *([None] * max(0, len(self.lines) - len(self.names)))]
 
+    def deprecated_padded(self) -> List[bool]:
+        return [
+            *self.deprecated,
+            *([False] * max(0, len(self.lines) - len(self.deprecated))),
+        ]
+
+    def without_deprecated(self) -> "RailData":
+        """只留现行正线的视图（第一遍规划用，与加旧线之前的行为完全一致）。"""
+        mask = self.deprecated_padded()
+        if not any(mask):
+            return self
+        return RailData(
+            lines=[line for line, drop in zip(self.lines, mask) if not drop],
+            preferred=[pref for pref, drop in zip(self.preferred, mask) if not drop],
+            names=[name for name, drop in zip(self.names_padded(), mask) if not drop],
+            name_matched=self.name_matched,
+        )
+
     def merged(self, other: "RailData") -> "RailData":
         return RailData(
             lines=[*self.lines, *other.lines],
             preferred=[*self.preferred, *other.preferred],
             names=[*self.names_padded(), *other.names_padded()],
             name_matched=self.name_matched or other.name_matched,
+            deprecated=[*self.deprecated_padded(), *other.deprecated_padded()],
         )
 
 
@@ -1143,7 +1180,9 @@ def _candidates_look_right(
     """
     straight_km = haversine_km(start, end)
     for item in candidates:
-        if item.preferred_ratio < EXTRA_SNAP_PROFILE_FLOOR:
+        # 门槛与登乘跳一致：只要「大半走在目标线上」才算这条腿走对了。0.5 太低——
+        # 借道并行线、进站前才拐回本线的走法能刷到刚过半，收手就会错过本线的正确解。
+        if item.preferred_ratio < JUMP_PROFILE_FLOOR:
             continue
         if straight_km < DETOUR_MIN_STRAIGHT_KM:
             return True
@@ -1261,34 +1300,35 @@ def search_paths(
                 )
             )
 
+    # 同分量的备用对全试完之后还有一次机会：跨分量登乘跳。
+    #
+    # 这一步不能并进上面的 `if candidates:` 里，也不能只留给「`collected` 为空」：
+    # 主吸附对**直接不通**时（站场节点与正线分属两个连通分量），`_plan_attempt` 返回
+    # 0 个候选，而 `_alternative_snaps` 的同分量约束会把人带到**并行的另一条线**上去。
+    # 那条路走得通、ratio 却是 0，上面那段跳线判断根本执行不到。实测三条线路都是这个
+    # 样子：宝成线 江油→绵阳 全程走西成客专线、昌九城际线 永修→共青城 全程走京九线、
+    # 合蚌高速线 / 京港高铁商合段 水家湖→合肥北城 全程走淮南线。
+    #
+    # 所以判据改成「现有候选里没有一条大半走在目标线上」就试跳线，与主对通不通无关；
+    # 跳线候选与已攒下的候选合并，仍由 `_candidate_cost` 去定。`collected` 为空时
+    # 这一段等价于原来的兜底。
+    if not any(item.preferred_ratio >= JUMP_PROFILE_FLOOR for item in collected):
+        collected.extend(
+            _jump_snap_candidates(
+                graph,
+                start,
+                end,
+                projection,
+                radius_km=jump_radius_km,
+                k=k,
+                max_length_km=max_length_km,
+                jump_snaps=jump_snaps,
+                seen={(item.path[0], item.path[-1]) for item in collected},
+            )
+        )
     if collected:
-        # 备用对全试完也没有几何上说得过去的那条：把攒下的都摆出来，由代价函数选。
         collected.sort(key=lambda item: item.length_km)
         return collected, None
-
-    # 同分量的吸附对全试过了还是不通，最后试一把跨分量登乘跳。
-    #
-    # 这一步不能并进上面的 `if candidates:` 里：主吸附对**直接不通**时（站场节点与正线
-    # 分属两个连通分量、又不在彼此的候选池里），`_plan_attempt` 返回 0 个候选，
-    # `_alternative_snaps` 的同分量约束又永远够不着正线，上面那段根本执行不到——而这里
-    # 是此时唯一的出路。
-    #
-    # 「通了但走错线」不走这条路，走上面那个判断：广州北→广州南 的主对就是通的（京广线
-    # 接联络线到南广线，51.71km），是 `JUMP_PROFILE_FLOOR` 那道门槛把跳线放行的。
-    jumped = _jump_snap_candidates(
-        graph,
-        start,
-        end,
-        projection,
-        radius_km=jump_radius_km,
-        k=k,
-        max_length_km=max_length_km,
-        jump_snaps=jump_snaps,
-        seen=set(),
-    )
-    if jumped:
-        jumped.sort(key=lambda item: item.length_km)
-        return jumped, None
     return [], "no_path"
 
 
@@ -1574,6 +1614,46 @@ def plan_leg(
         line_runs=line_runs(chosen.path, graph),
     )
     return plan
+
+
+def plan_leg_with_fallback(
+    start: Coord,
+    end: Coord,
+    rail: RailData,
+    profile: str,
+    **kwargs,
+) -> LegPlan:
+    """先只用现行正线算；结果不可信时才允许同名废弃旧线当连接线重算一次。
+
+    为什么不能一开始就把旧线放进图：旧线往往贴着站场走，`_snap_node` 会先吸附到它
+    上面，整段的起终点锚点都被改掉。实测集通线 经棚→六地沟：加入旧线后 24.16km 的
+    正确解变成 56.25km，六地沟→嘎拉德斯汰 甚至判成 `circuitous`；昆河线 牛街庄→
+    小喜村 直接 `no_path`。所以第一遍**必须**与加旧线之前完全一致。
+
+    第二遍只在两种情况下跑：第一遍失败，或第一遍虽然成功却没有一条候选大半走在
+    目标线上（`JUMP_PROFILE_FLOOR`）。两条都成功时按与选路相同的代价比较
+    （`长度 + 离线里程 × OFF_NAME_PENALTY`），旧线解只有明显更优才会被采用——陇海线
+    桑园子→兰州东 16.01km / ratio 0.04 vs 8.40km / ratio 0.09 就是这种。
+    """
+    active = rail.without_deprecated()
+    plan = plan_leg(start, end, active, profile, **kwargs)
+    if not any(rail.deprecated_padded()):
+        return plan
+    if plan.ok and (plan.preferred_ratio or 0.0) >= JUMP_PROFILE_FLOOR:
+        return plan
+
+    fallback = plan_leg(start, end, rail, profile, **kwargs)
+    if not plan.ok:
+        return fallback if fallback.ok else plan
+    if fallback.ok and _plan_cost(fallback) < _plan_cost(plan):
+        return fallback
+    return plan
+
+
+def _plan_cost(plan: LegPlan) -> float:
+    """LegPlan 上的同一条代价：长度 + 离线里程 × OFF_NAME_PENALTY。"""
+    ratio = plan.preferred_ratio or 0.0
+    return plan.length_km + OFF_NAME_PENALTY * plan.length_km * (1.0 - ratio)
 
 
 def _finalize(
