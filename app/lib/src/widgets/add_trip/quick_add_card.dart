@@ -13,7 +13,6 @@ class QuickAddCard extends StatelessWidget {
     required this.historicalVersion,
     required this.trainNumberController,
     required this.onPickDate,
-    required this.onSelectTimetableSource,
     required this.stationQueryMode,
     required this.onLookupModeChanged,
     required this.stationNames,
@@ -46,7 +45,6 @@ class QuickAddCard extends StatelessWidget {
 
   final TextEditingController trainNumberController;
   final VoidCallback onPickDate;
-  final ValueChanged<TimetableSource> onSelectTimetableSource;
   final bool stationQueryMode;
   final ValueChanged<bool> onLookupModeChanged;
   final List<String> stationNames;
@@ -102,24 +100,13 @@ class QuickAddCard extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            trailing: PopupMenuButton<TimetableSource>(
-              initialValue: timetableSource,
-              tooltip: '选择时刻表数据库',
-              icon: const Icon(Icons.storage_outlined),
-              onSelected: onSelectTimetableSource,
-              itemBuilder: (context) => [
-                _databaseMenuItem(
-                  context,
-                  TimetableSource.online,
-                  timetableSource,
-                ),
-                const PopupMenuDivider(),
-                _databaseMenuItem(
-                  context,
-                  TimetableSource.historical,
-                  timetableSource,
-                ),
-              ],
+            // 数据库由出行日期和查询方式自动推导，这里只做提示，不能反选。
+            trailing: Tooltip(
+              message: '数据库由出行日期自动选择',
+              child: Icon(
+                Icons.storage_outlined,
+                color: colors.onSurfaceVariant,
+              ),
             ),
             onTap: onPickDate,
           ),
@@ -145,7 +132,7 @@ class QuickAddCard extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           if (stationQueryMode)
-            _buildStationLookup(context, colors)
+            _buildStationLookup(context)
           else ...[
             TextField(
               controller: trainNumberController,
@@ -176,15 +163,7 @@ class QuickAddCard extends StatelessWidget {
     );
   }
 
-  Widget _buildStationLookup(BuildContext context, ColorScheme colors) {
-    if (timetableSource.isOnline) {
-      return AppCard.outlined(
-        child: const Padding(
-          padding: EdgeInsets.all(16),
-          child: Text('站站查询仅支持年度数据库，请先选择具体年份'),
-        ),
-      );
-    }
+  Widget _buildStationLookup(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -247,32 +226,6 @@ class QuickAddCard extends StatelessWidget {
       ),
     );
     if (result != null) onSelected(result);
-  }
-
-  PopupMenuItem<TimetableSource> _databaseMenuItem(
-    BuildContext context,
-    TimetableSource source,
-    TimetableSource selectedSource,
-  ) {
-    final selected = source == selectedSource;
-    return PopupMenuItem<TimetableSource>(
-      value: source,
-      child: Row(
-        children: [
-          SizedBox(
-            width: 28,
-            child: selected
-                ? Icon(
-                    Icons.check,
-                    size: 20,
-                    color: Theme.of(context).colorScheme.primary,
-                  )
-                : null,
-          ),
-          Text(source.label),
-        ],
-      ),
-    );
   }
 
   Widget _buildSearchState(BuildContext context) {
@@ -563,10 +516,34 @@ class _TrainSearchResultsState extends State<_TrainSearchResults> {
             separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, index) {
               final result = widget.results[index];
+              final hasTimes = result.hasScheduleTimes;
               return ListTile(
                 leading: const Icon(Icons.train_outlined),
-                title: Text(result.trainNumber),
-                subtitle: Text(result.summary),
+                title: hasTimes
+                    ? Row(
+                        children: [
+                          Text(result.trainNumber),
+                          const SizedBox(width: 12),
+                          // 站站查询的到发时刻靠右显示（`06:20 → 10:54`）；
+                          // 车次检索没有时刻，只显示车次号。
+                          Expanded(
+                            child: Text(
+                              result.scheduleSummary,
+                              textAlign: TextAlign.end,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Text(result.trainNumber),
+                // 站站查询显示车次自身的始发 → 终到（过路车与查询区间不同）；
+                // 车次检索没有这两项，沿用原来的车站摘要。
+                subtitle: Text(
+                  hasTimes ? result.routeSummary : result.summary,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: () => widget.onSelectTrain(result),
               );

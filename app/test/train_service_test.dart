@@ -2,7 +2,198 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:raillog/src/models/train_search_result.dart';
 import 'package:raillog/src/services/train_service.dart';
 
+String _leftTicketRow({
+  required String trainNo,
+  required String trainNumber,
+  required String fromCode,
+  required String toCode,
+  required String startTime,
+  required String arriveTime,
+  required String duration,
+  String originCode = '',
+  String terminalCode = '',
+  String startDate = '20261216',
+}) {
+  final fields = List<String>.filled(59, '');
+  fields[2] = trainNo;
+  fields[3] = trainNumber;
+  fields[4] = originCode;
+  fields[5] = terminalCode;
+  fields[6] = fromCode;
+  fields[7] = toCode;
+  fields[8] = startTime;
+  fields[9] = arriveTime;
+  fields[10] = duration;
+  fields[13] = startDate;
+  return fields.join('|');
+}
+
 void main() {
+  group('TrainService.earliestOnlineQueryDate', () {
+    test('takes two days before today in China time', () {
+      // 北京时间 2026-08-01 12:00。
+      final now = DateTime.utc(2026, 8, 1, 4);
+      expect(
+        TrainService.earliestOnlineQueryDate(now: now),
+        DateTime(2026, 7, 30),
+      );
+    });
+
+    test('crosses the day boundary in China time', () {
+      // UTC 2026-07-31 20:00 已是北京时间 08-01 04:00。
+      final now = DateTime.utc(2026, 7, 31, 20);
+      expect(
+        TrainService.earliestOnlineQueryDate(now: now),
+        DateTime(2026, 7, 30),
+      );
+    });
+  });
+
+  group('TrainService.parseLeftTicketBetweenRows', () {
+    final stationNames = {
+      'VNP': '北京南',
+      'AOH': '上海虹桥',
+      'BJP': '北京',
+      'SHH': '上海',
+      'HGH': '杭州东',
+    };
+
+    List<TrainSearchResult> parse(List<String> rows) {
+      return TrainService.parseLeftTicketBetweenRows(
+        rows,
+        fromCode: 'VNP',
+        toCode: 'AOH',
+        stationNames: stationNames,
+        fromStation: '北京南',
+        toStation: '上海虹桥',
+      );
+    }
+
+    test('drops same-city station results', () {
+      final results = parse([
+        _leftTicketRow(
+          trainNo: '240000G1010A',
+          trainNumber: 'G1',
+          fromCode: 'VNP',
+          toCode: 'AOH',
+          startTime: '06:30',
+          arriveTime: '11:24',
+          duration: '04:54',
+        ),
+        _leftTicketRow(
+          trainNo: '240000G5010A',
+          trainNumber: 'G5',
+          fromCode: 'BJP',
+          toCode: 'SHH',
+          startTime: '07:40',
+          arriveTime: '12:32',
+          duration: '04:52',
+        ),
+      ]);
+
+      expect(results, hasLength(1));
+      expect(results.single.trainNumber, 'G1');
+    });
+
+    test('carries departure/arrival times and the depart day', () {
+      final results = parse([
+        _leftTicketRow(
+          trainNo: '760000Z55800',
+          trainNumber: 'Z558',
+          fromCode: 'VNP',
+          toCode: 'AOH',
+          startTime: '10:14',
+          arriveTime: '23:19',
+          duration: '13:05',
+          originCode: 'VNP',
+          terminalCode: 'HGH',
+          startDate: '20261216',
+        ),
+      ]);
+
+      final result = results.single;
+      expect(result.departTime, '10:14');
+      expect(result.arriveTime, '23:19');
+      expect(result.arriveDayDiff, 0);
+      expect(result.departureStation, '北京南');
+      expect(result.arrivalStation, '上海虹桥');
+      expect(result.lookupDate, DateTime(2026, 12, 16));
+      expect(result.scheduleSummary, '10:14 → 23:19');
+      expect(result.originStation, '北京南');
+      expect(result.terminalStation, '杭州东');
+      expect(result.routeSummary, '北京南 → 杭州东');
+    });
+
+    test('derives overnight and multi-day arrivals from the duration', () {
+      final results = parse([
+        _leftTicketRow(
+          trainNo: '760000V105800',
+          trainNumber: 'V1058',
+          fromCode: 'VNP',
+          toCode: 'AOH',
+          startTime: '17:12',
+          arriveTime: '07:05',
+          duration: '13:53',
+        ),
+        _leftTicketRow(
+          trainNo: '760000Z210A',
+          trainNumber: 'Z21',
+          fromCode: 'VNP',
+          toCode: 'AOH',
+          startTime: '19:48',
+          arriveTime: '11:46',
+          duration: '39:58',
+        ),
+      ]);
+
+      expect(results[0].arriveDayDiff, 1);
+      expect(results[0].scheduleSummary, '17:12 → 第2日 07:05');
+      expect(results[1].arriveDayDiff, 2);
+      expect(results[1].scheduleSummary, '19:48 → 第3日 11:46');
+    });
+
+    test('skips rows with 24:00 placeholder times', () {
+      final results = parse([
+        _leftTicketRow(
+          trainNo: '240000G5490A',
+          trainNumber: 'G549',
+          fromCode: 'VNP',
+          toCode: 'AOH',
+          startTime: '24:00',
+          arriveTime: '24:00',
+          duration: '99:59',
+        ),
+      ]);
+
+      expect(results, isEmpty);
+    });
+
+    test('sorts by departure time', () {
+      final results = parse([
+        _leftTicketRow(
+          trainNo: 'a',
+          trainNumber: 'G11',
+          fromCode: 'VNP',
+          toCode: 'AOH',
+          startTime: '10:03',
+          arriveTime: '14:39',
+          duration: '04:36',
+        ),
+        _leftTicketRow(
+          trainNo: 'b',
+          trainNumber: 'G1',
+          fromCode: 'VNP',
+          toCode: 'AOH',
+          startTime: '06:30',
+          arriveTime: '11:24',
+          duration: '04:54',
+        ),
+      ]);
+
+      expect(results.map((result) => result.trainNumber), ['G1', 'G11']);
+    });
+  });
+
   group('TrainService.trainQueryDates', () {
     final now = DateTime.utc(2026, 7, 31, 4);
 

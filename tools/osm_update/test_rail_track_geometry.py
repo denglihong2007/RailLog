@@ -908,10 +908,110 @@ class JumpSnapTest(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual([item for item in candidates if item.board_jump_km > 0], [])
 
+    def test_jump_when_the_only_connected_route_is_the_wrong_line(self) -> None:
+        # 主吸附点分属两个分量（站场节点与正线不共点时的常态），备用吸附对却能在
+        # 并行的另一条线上走通——ratio 是 0，但旧逻辑看到「通了」就收手，登乘跳永远
+        # 轮不到。实测宝成线 江油→绵阳、昌九城际线 永修→共青城、合蚌高速线
+        # 水家湖→合肥北城 都是这样被画到并行的另一条线上的。
+        target = [(30.0036, 104.0 + 0.00025 * i) for i in range(1201)]
+        wrong = [(29.9998, 104.0 + 0.00025 * i) for i in range(1201)]
+        # 起点脚边的死端：它是最近的节点，把主吸附钉在一个孤立分量里。
+        isolated = [(30.0, 104.0), (29.998, 104.0), (29.996, 104.0)]
+        rail = geo.RailData(
+            lines=[isolated, wrong, target],
+            preferred=[False, False, True],
+            names=["宁西线", "京九线", "沪蓉线"],
+        )
+
+        candidates, reason = self._search(rail)
+
+        self.assertIsNone(reason)
+        # 前提：备用兜底确实给出一条同分量、却完全不贴目标线的走法。
+        self.assertTrue([item for item in candidates if item.preferred_ratio == 0.0])
+        # 结论：跳上目标正线的候选也被枚举出来，而且贴满目标线。
+        jumped = [item for item in candidates if item.board_jump_km > 0]
+        self.assertTrue(jumped, "备用对走通另一条线时，登乘跳被漏掉了")
+        self.assertEqual(max(item.preferred_ratio for item in jumped), 1.0)
+        plan = geo.plan_leg(self.start, self.end, rail, geo.CONVENTIONAL)
+        self.assertTrue(plan.ok, plan.reason)
+        self.assertEqual(plan.line_runs[0][0], "沪蓉线")
+        self.assertGreater(plan.preferred_ratio, geo.JUMP_PROFILE_FLOOR)
+
 
 # --------------------------------------------------------------------------
 # 按线路名选路：本功能相对 TrainTrack 纯最短路的核心增益
 # --------------------------------------------------------------------------
+
+
+class DeprecatedFallbackTest(unittest.TestCase):
+    """旧线只当第二遍的兜底：第一遍（不含旧线）不可信时才允许进图。"""
+
+    def setUp(self) -> None:
+        self.start = (30.0, 104.0)
+        self.end = (30.0, 104.3)
+        # 现行正线绕到北边 0.1°（约 39km），旧线是直线（约 29km）。
+        self.active = [(30.0, 104.0), (30.1, 104.1), (30.1, 104.2), (30.0, 104.3)]
+        self.old = [(30.0, 104.0), (30.0, 104.15), (30.0, 104.3)]
+
+    def test_without_deprecated_drops_old_lines(self) -> None:
+        rail = geo.RailData(
+            lines=[self.active, self.old],
+            preferred=[False, False],
+            names=["测试线", "测试铁路"],
+            deprecated=[False, True],
+        )
+
+        active = rail.without_deprecated()
+
+        self.assertEqual(active.lines, [self.active])
+        self.assertEqual(active.names, ["测试线"])
+
+    def test_merged_keeps_the_deprecated_mask(self) -> None:
+        a = geo.RailData(lines=[self.active], preferred=[False], deprecated=[False])
+        b = geo.RailData(lines=[self.old], preferred=[False], deprecated=[True])
+
+        merged = a.merged(b)
+
+        self.assertEqual(merged.deprecated_padded(), [False, True])
+
+    def test_fallback_used_when_the_active_plan_is_not_on_target_line(self) -> None:
+        rail = geo.RailData(
+            lines=[self.active, self.old],
+            preferred=[False, False],
+            names=["测试线", "测试铁路"],
+            deprecated=[False, True],
+        )
+
+        plan = geo.plan_leg_with_fallback(
+            self.start, self.end, rail, geo.CONVENTIONAL
+        )
+
+        self.assertTrue(plan.ok, plan.reason)
+        # 现行正线更长、又完全不贴线；旧线更短，第二遍应当选它。
+        self.assertAlmostEqual(
+            plan.length_km, geo.path_length_km(self.old), delta=0.05
+        )
+        self.assertEqual(plan.line_runs[0][0], "测试铁路")
+
+    def test_active_plan_on_target_line_is_kept_even_if_old_line_is_shorter(self) -> None:
+        # 现行正线离站 22m、且是偏好线：第一遍 ratio 1.0，不该再看旧线。
+        offset = 0.0002
+        active = [(30.0 + offset, 104.0), (30.0 + offset, 104.3)]
+        old = [(30.0, 104.0), (30.0, 104.3)]
+        rail = geo.RailData(
+            lines=[active, old],
+            preferred=[True, False],
+            names=["测试线", "测试铁路"],
+            deprecated=[False, True],
+        )
+
+        plan = geo.plan_leg_with_fallback(
+            self.start, self.end, rail, geo.CONVENTIONAL
+        )
+
+        self.assertTrue(plan.ok, plan.reason)
+        self.assertGreater(plan.preferred_ratio, geo.JUMP_PROFILE_FLOOR)
+        self.assertEqual(plan.line_runs[0][0], "测试线")
 
 
 class LineNameChoiceTest(unittest.TestCase):
