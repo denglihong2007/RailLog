@@ -34,7 +34,10 @@ class AddTripPage extends StatefulWidget {
 class _AddTripPageState extends State<AddTripPage> {
   final _trainNumberController = TextEditingController();
   DateTime _travelDate = DateTime.now();
-  TimetableSource _timetableSource = TimetableSource.online;
+
+  /// 当前数据源。始终由出行日期（以及站站查询的当天边界）推导，
+  /// 见 [defaultTimetableSource]；不提供手动切换，避免反过来改日期。
+  late TimetableSource _timetableSource = defaultTimetableSource(_travelDate);
 
   /// 服务端可用的历史时刻表版本（形如 `2003.11.25`），进入页面时拉取一次。
   List<String> _timetableVersions = const [];
@@ -104,19 +107,25 @@ class _AddTripPageState extends State<AddTripPage> {
       firstDate: DateTime(2003, 11, 25),
       lastDate: DateTime.now().add(const Duration(days: 3650)),
     );
-    if (date != null && mounted) {
-      setState(() {
-        _travelDate = date;
-        _stationQueryMode = false;
-        _stationSearchResults = const [];
-        _hasSearchedBetween = false;
-        _stationNames = const [];
-        _fromStation = '';
-        _toStation = '';
-        _clearSelectedTrain();
-      });
-      _searchTrains(_trainNumberController.text);
-    }
+    if (date == null || !mounted) return;
+
+    // 出行日期决定数据源：日期一改就跟着切，省得用户自己判断该用哪个库。
+    final source = defaultTimetableSource(date);
+    setState(() {
+      _travelDate = date;
+      _timetableSource = source;
+      _stationQueryMode = false;
+      _stationSearchResults = const [];
+      _hasSearchedBetween = false;
+      _stationNames = const [];
+      _fromStation = '';
+      _toStation = '';
+      _clearSelectedTrain();
+    });
+    // 切到历史库时要先有版本列表，否则查车次会误报「没有可用的历史时刻表版本」。
+    if (!source.isOnline) await _loadTimetableVersions();
+    if (!mounted) return;
+    _searchTrains(_trainNumberController.text);
   }
 
   Future<void> _searchTrains(String input) async {
@@ -464,50 +473,53 @@ class _AddTripPageState extends State<AddTripPage> {
     return TrainService.searchHistoricalTrains(trainNumber, version);
   }
 
-  void _selectTimetableSource(TimetableSource source) {
-    if (source == _timetableSource) return;
+  Future<void> _setLookupMode(bool stationMode) async {
+    // 日期是输入、数据库是结果：切查询方式时按新的边界重新推导数据源，不动日期。
+    final source = defaultTimetableSource(
+      _travelDate,
+      stationQuery: stationMode,
+    );
+    if (!source.isOnline) await _loadTimetableVersions();
+    if (!mounted) return;
+    final version = source.isOnline ? null : _timetableVersion;
+    if (!source.isOnline && version == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('没有可用的历史时刻表版本')),
+      );
+      return;
+    }
+
+    final switched = source != _timetableSource;
     setState(() {
       _timetableSource = source;
-      _stationQueryMode = false;
-      _stationSearchResults = const [];
-      _hasSearchedBetween = false;
-      _stationNames = const [];
-      _fromStation = '';
-      _toStation = '';
-      _clearSelectedTrain();
-    });
-    _searchAfterSourceChange();
-  }
-
-  Future<void> _searchAfterSourceChange() async {
-    // 版本列表可能还没回来，先等它，否则会误报「没有可用的历史时刻表版本」。
-    if (!_timetableSource.isOnline) await _loadTimetableVersions();
-    if (!mounted) return;
-    _searchTrains(_trainNumberController.text);
-  }
-
-  Future<void> _setLookupMode(bool stationMode) async {
-    String? version;
-    if (stationMode) {
-      if (_timetableSource.isOnline) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('站站查询仅支持本地历史数据库')));
-        return;
-      }
-      version = _requireHistoricalVersion();
-      if (version == null) return;
-    }
-    setState(() {
       _stationQueryMode = stationMode;
+      if (switched) {
+        _stationNames = const [];
+        _fromStation = '';
+        _toStation = '';
+      }
       _searchResults = const [];
       _stationSearchResults = const [];
       _hasSearchedBetween = false;
       _clearSelectedTrain();
     });
+    if (switched) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            source.isOnline ? '已按出行日期切换到在线数据库' : '已按出行日期切换到历史数据库',
+          ),
+        ),
+      );
+    }
     if (stationMode && _stationNames.isEmpty) {
-      final names = await TrainService.fetchHistoricalStations(version!);
+      final names = source.isOnline
+          ? await TrainService.getStationNames()
+          : await TrainService.fetchHistoricalStations(version!);
       if (mounted && _stationQueryMode) setState(() => _stationNames = names);
+    } else if (!stationMode) {
+      // 回到车次查询时用（可能已经换过的）数据源重新查一遍，别留一张空列表。
+      _searchTrains(_trainNumberController.text);
     }
   }
 
@@ -533,17 +545,25 @@ class _AddTripPageState extends State<AddTripPage> {
 
   Future<void> _searchBetweenStations() async {
     if (_fromStation.trim().isEmpty || _toStation.trim().isEmpty) return;
-    final version = _requireHistoricalVersion();
-    if (version == null) return;
+    final version = _timetableSource.isOnline
+        ? null
+        : _requireHistoricalVersion();
+    if (!_timetableSource.isOnline && version == null) return;
     setState(() {
       _isSearchingBetween = true;
       _hasSearchedBetween = true;
     });
-    final results = await TrainService.searchHistoricalTrainsBetween(
-      fromStation: _fromStation,
-      toStation: _toStation,
-      version: version,
-    );
+    final results = _timetableSource.isOnline
+        ? await TrainService.searchOnlineTrainsBetween(
+            fromStation: _fromStation,
+            toStation: _toStation,
+            travelDate: _travelDate,
+          )
+        : await TrainService.searchHistoricalTrainsBetween(
+            fromStation: _fromStation,
+            toStation: _toStation,
+            version: version!,
+          );
     if (!mounted) return;
     setState(() {
       _isSearchingBetween = false;
@@ -551,9 +571,19 @@ class _AddTripPageState extends State<AddTripPage> {
     });
     if (!mounted) return;
     if (results.isEmpty) {
+      final travelDay = DateTime(
+        _travelDate.year,
+        _travelDate.month,
+        _travelDate.day,
+      );
+      final message =
+          _timetableSource.isOnline &&
+              travelDay.isBefore(TrainService.earliestOnlineTicketQueryDate())
+          ? '未找到符合条件的车次：在线站站查询只支持今天及以后'
+          : '未找到符合条件的车次';
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('未找到符合条件的车次')));
+      ).showSnackBar(SnackBar(content: Text(message)));
       return;
     }
   }
@@ -589,7 +619,6 @@ class _AddTripPageState extends State<AddTripPage> {
           historicalVersion: _timetableVersion,
           trainNumberController: _trainNumberController,
           onPickDate: _pickTravelDate,
-          onSelectTimetableSource: _selectTimetableSource,
           stationQueryMode: _stationQueryMode,
           onLookupModeChanged: _setLookupMode,
           stationNames: _stationNames,

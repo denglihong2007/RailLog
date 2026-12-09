@@ -10,6 +10,7 @@ import 'package:raillog/src/models/rolling_stock_record.dart';
 import 'package:raillog/src/models/ticket_seat_option.dart';
 import 'package:raillog/src/models/train_distance_info.dart';
 import 'package:raillog/src/models/train_model_parser.dart';
+import 'package:raillog/src/models/timetable_source.dart';
 import 'package:raillog/src/models/train_search_result.dart';
 import 'package:raillog/src/models/train_schedule_stop.dart';
 import 'package:raillog/src/services/api_client.dart';
@@ -43,12 +44,25 @@ class TrainService {
     return _stationCities.values.toSet().toList()..sort();
   }
 
+  /// 12306 车站字典里的全部站名（在线站站查询的候选站）。
+  ///
+  /// 与 [fetchHistoricalStations] 的区别：后者只列某个历史快照里出现的站，
+  /// 这里是最新的线上字典，站名直接能换来电报码。
+  static Future<List<String>> getStationNames() async {
+    final codes = await initializeStationCodes();
+    return codes.keys.toList()..sort();
+  }
+
   /// 12306 车站字典的内置副本（站名 → 电报码 / 站名 → 城市）。
   ///
   /// 启动和「到访城市」不再依赖 12306 是否可达；网络可用时仍会在后台拉一份
   /// 新字典覆盖，保持与线上一致。更新副本用 tools/fetch_station_names.py。
   static const String _bundledStationNamesAsset = 'assets/db/station_name.js';
   static const Duration _remoteRefreshCooldown = Duration(minutes: 15);
+
+  /// 12306 余票查询地址。站站查询与余票/票价查询共用；12306 换版本字母时只改这里。
+  static const String _leftTicketQueryUrl =
+      'https://kyfw.12306.cn/otn/leftTicket/queryG';
 
   static Future<void>? _bundledLoadRequest;
   static Future<void>? _remoteRefreshRequest;
@@ -278,7 +292,7 @@ class TrainService {
       }
       try {
         final response = await _ticketDio.get<String>(
-          'https://kyfw.12306.cn/otn/leftTicket/queryG',
+          _leftTicketQueryUrl,
           queryParameters: {
             'leftTicketDTO.train_date': formattedDate,
             'leftTicketDTO.from_station': fromCode,
@@ -804,6 +818,188 @@ class TrainService {
     }
   }
 
+  /// 在线站站查询：走 12306 余票接口，返回两站之间的车次与到发时刻。
+  ///
+  /// 与历史库的 [searchHistoricalTrainsBetween] 对应。站名先换成 [station_name.js]
+  /// 里的电报码；查不到电报码、或日期不在 12306 可查范围内时返回空列表。
+  /// 接口会把**同城车站**的车次一并返回，解析时按电报码精确过滤。
+  static Future<List<TrainSearchResult>> searchOnlineTrainsBetween({
+    required String fromStation,
+    required String toStation,
+    required DateTime travelDate,
+  }) async {
+    final from = normalizeStationName(fromStation);
+    final to = normalizeStationName(toStation);
+    if (from.isEmpty || to.isEmpty || from == to) return const [];
+
+    final stationCodes = await initializeStationCodes();
+    final fromCode = stationCodes[from];
+    final toCode = stationCodes[to];
+    if (fromCode == null || toCode == null) return const [];
+
+    await _ensureTicketSession();
+    final formattedDate =
+        '${travelDate.year.toString().padLeft(4, '0')}-'
+        '${travelDate.month.toString().padLeft(2, '0')}-'
+        '${travelDate.day.toString().padLeft(2, '0')}';
+
+    for (var attempt = 0; attempt < 2; attempt++) {
+      // 会话过期或被风控时拿不到 JSON，换一份新会话再试一次。
+      if (attempt > 0) {
+        _ticketCookies.clear();
+        _browserSessionInitialized = false;
+        await _ensureTicketSession(force: true);
+      }
+      try {
+        final response = await _ticketDio.get<String>(
+          _leftTicketQueryUrl,
+          queryParameters: {
+            'leftTicketDTO.train_date': formattedDate,
+            'leftTicketDTO.from_station': fromCode,
+            'leftTicketDTO.to_station': toCode,
+            'purpose_codes': 'ADULT',
+          },
+          options: _ticketRequestOptions(),
+        );
+        _captureTicketCookies(response.headers);
+        final payload = _decodeTicketPayload(response.data);
+        if (response.statusCode != 200 || payload == null) continue;
+        final data = payload['data'];
+        if (data is! Map<String, dynamic>) return const [];
+        final rows = data['result'];
+        if (rows is! List) return const [];
+
+        // 结果里的 map 只覆盖部分电报码（始发/终到站常常不在其中），先铺一份
+        // station_name.js 的全量反查表，再用接口给的规范站名覆盖。
+        final stationNames = <String, String>{
+          for (final entry in stationCodes.entries) entry.value: entry.key,
+        };
+        final names = data['map'];
+        if (names is Map) {
+          for (final entry in names.entries) {
+            final name = entry.value?.toString().trim() ?? '';
+            if (name.isNotEmpty) stationNames[entry.key.toString()] = name;
+          }
+        }
+        return parseLeftTicketBetweenRows(
+          rows.whereType<String>(),
+          fromCode: fromCode,
+          toCode: toCode,
+          stationNames: stationNames,
+          fromStation: from,
+          toStation: to,
+        );
+      } on DioException {
+        if (attempt == 1) return const [];
+      }
+    }
+    return const [];
+  }
+
+  /// 解析 12306 余票查询（leftTicket）的结果行，只保留所选两站的车次。
+  ///
+  /// 12306 会连**同城车站**一起返回：查北京南（VNP）→上海虹桥（AOH）时，结果里
+  /// 还夹着北京站（BJP）、上海站（SHH）的车次。这里按电报码逐行过滤，只留起讫站
+  /// 与请求完全一致的行，否则同城车次会混进来。
+  ///
+  /// 结果行的字段顺序见 12306 余票接口：3 展示号、2 内部车次号、8/9 到发时刻、
+  /// 10 历时、13 始发日期。24:00 / 99:59 这类占位值说明当天不开行，跳过。
+  static List<TrainSearchResult> parseLeftTicketBetweenRows(
+    Iterable<String> rows, {
+    required String fromCode,
+    required String toCode,
+    required Map<String, String> stationNames,
+    required String fromStation,
+    required String toStation,
+  }) {
+    final results = <TrainSearchResult>[];
+    final seen = <String>{};
+    for (final row in rows) {
+      final fields = row.split('|');
+      if (fields.length < 18) continue;
+      if (fields[6].trim() != fromCode || fields[7].trim() != toCode) continue;
+
+      final trainNumber = fields[3].trim();
+      final trainNo = fields[2].trim();
+      final startTime = fields[8].trim();
+      final arriveTime = fields[9].trim();
+      if (trainNumber.isEmpty || trainNo.isEmpty) continue;
+      if (!_isValidClock(startTime) || !_isValidClock(arriveTime)) continue;
+      if (!seen.add('$trainNo|$startTime')) continue;
+
+      results.add(
+        TrainSearchResult(
+          trainNumber: trainNumber,
+          departureStation: stationNames[fromCode] ?? fromStation,
+          arrivalStation: stationNames[toCode] ?? toStation,
+          trainNo: trainNo,
+          lookupDate: _parseCompactDate(fields[13].trim()),
+          departTime: startTime,
+          arriveTime: arriveTime,
+          arriveDayDiff: _leftTicketArriveDayDiff(
+            startTime,
+            arriveTime,
+            fields[10].trim(),
+          ),
+          // 始发/终到站：过路车与查询区间不同，界面上要能看出来这趟车从哪到哪。
+          originStation: stationNames[fields[4].trim()],
+          terminalStation: stationNames[fields[5].trim()],
+        ),
+      );
+    }
+    results.sort((first, second) {
+      final byTime = (first.departTime ?? '').compareTo(
+        second.departTime ?? '',
+      );
+      return byTime != 0
+          ? byTime
+          : first.trainNumber.compareTo(second.trainNumber);
+    });
+    return List.unmodifiable(results);
+  }
+
+  /// leftTicket 的 `HH:mm` 是否可用；24:00 是「当天不开行」的占位值。
+  static bool _isValidClock(String value) {
+    final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(value);
+    if (match == null) return false;
+    return int.parse(match.group(1)!) < 24 && int.parse(match.group(2)!) < 60;
+  }
+
+  /// leftTicket 的 `yyyyMMdd` 始发日期。
+  static DateTime? _parseCompactDate(String value) {
+    final match = RegExp(r'^(\d{4})(\d{2})(\d{2})$').firstMatch(value);
+    if (match == null) return null;
+    final year = int.parse(match.group(1)!);
+    final month = int.parse(match.group(2)!);
+    final day = int.parse(match.group(3)!);
+    final parsed = DateTime(year, month, day);
+    if (parsed.year != year || parsed.month != month || parsed.day != day) {
+      return null;
+    }
+    return parsed;
+  }
+
+  /// 到达日相对出发日的天数。
+  ///
+  /// 余票结果没有单独的到达日期，用「发车时刻 + 历时」推：历时跨过几个零点就是
+  /// 第几日。Z21 北京西 19:48 开、历时 39:58 → 第 3 日 11:46 到。历时缺失或对不上
+  /// 到点时，退回「到点早于开点就算次日」的粗判。
+  static int _leftTicketArriveDayDiff(
+    String startTime,
+    String arriveTime,
+    String duration,
+  ) {
+    final startMinutes = _minutesSinceMidnight(startTime);
+    final arriveMinutes = _minutesSinceMidnight(arriveTime);
+    if (startMinutes == null || arriveMinutes == null) return 0;
+    final durationMinutes = _minutesSinceMidnight(duration);
+    if (durationMinutes != null) {
+      final total = startMinutes + durationMinutes;
+      if (total % 1440 == arriveMinutes) return total ~/ 1440;
+    }
+    return arriveMinutes < startMinutes ? 1 : 0;
+  }
+
   static List<TrainSearchResult> normalizeTrainSuggestions(
     String query,
     Iterable<TrainSearchResult> results, {
@@ -847,21 +1043,41 @@ class TrainService {
     return List.unmodifiable(suggestions.take(limit));
   }
 
+  /// 在线车次查询能覆盖的最早日期：今天往前 2 天（中国时区）。
+  ///
+  /// 12306 的余票/站站查询从今天算起，车次检索接口允许再往前两天；界面切到
+  /// 在线数据库时把更早的出行日期抬到这里，免得在线结果被悄悄换成今天的车次。
+  static DateTime earliestOnlineQueryDate({DateTime? now}) {
+    return _chinaToday(
+      now ?? DateTime.now(),
+    ).subtract(const Duration(days: onlineQueryLookbackDays));
+  }
+
+  /// 12306 余票/站站查询能覆盖的最早日期：今天（中国时区）。
+  ///
+  /// 余票接口不接受更早的日期，会返回一个错误页而不是空列表。
+  static DateTime earliestOnlineTicketQueryDate({DateTime? now}) {
+    return _chinaToday(now ?? DateTime.now());
+  }
+
+  static DateTime _chinaToday(DateTime now) {
+    final chinaNow = now.toUtc().add(const Duration(hours: 8));
+    return DateTime(chinaNow.year, chinaNow.month, chinaNow.day);
+  }
+
   static List<DateTime> trainQueryDates(
     DateTime selectedDate, {
     String? trainNumber,
     DateTime? now,
   }) {
-    final chinaNow = (now ?? DateTime.now()).toUtc().add(
-      const Duration(hours: 8),
-    );
-    final today = DateTime(chinaNow.year, chinaNow.month, chinaNow.day);
+    final referenceNow = now ?? DateTime.now();
+    final today = _chinaToday(referenceNow);
     final selected = DateTime(
       selectedDate.year,
       selectedDate.month,
       selectedDate.day,
     );
-    final earliest = today.subtract(const Duration(days: 2));
+    final earliest = earliestOnlineQueryDate(now: referenceNow);
     final latest = today.add(const Duration(days: 21));
     if (!selected.isBefore(earliest) && !selected.isAfter(latest)) {
       return List.unmodifiable([selected]);
