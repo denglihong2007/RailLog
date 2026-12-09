@@ -10,6 +10,7 @@ import contextlib
 import gzip
 import io
 import json
+import pickle
 import sqlite3
 import sys
 import tempfile
@@ -352,6 +353,77 @@ class ParseSourceTest(unittest.TestCase):
 
         self.assertEqual([(w.is_hsr, w.is_conventional) for w in restored], [(True, False), (False, True)])
         self.assertEqual(restored[0].coords, [(30.0, 104.0), (30.1, 104.0)])
+
+    def test_deprecated_way_is_kept_but_never_preferred(self) -> None:
+        # 改线后 OSM 留在原地的旧线：几何要留着当连接线，但它不是本线。
+        way = builder.CachedWay(
+            False, False, [(30.0, 104.0), (30.1, 104.0)],
+            name="陇海铁路", deprecated=True,
+        )
+
+        self.assertEqual(way.line_key, "陇海")
+        self.assertFalse(way.preferred_for(geo.CONVENTIONAL, matched=True))
+        self.assertFalse(way.preferred_for(geo.HSR, matched=True))
+
+    def test_overpass_parser_keeps_deprecated_ways(self) -> None:
+        payload = {
+            "elements": [
+                {
+                    "type": "way",
+                    "tags": {"railway": "abandoned", "name": "陇海铁路"},
+                    "geometry": [{"lat": 30.0, "lon": 104.0}, {"lat": 30.1, "lon": 104.0}],
+                },
+                {
+                    "type": "way",
+                    "tags": {"railway": "rail", "name": "陇海线"},
+                    "geometry": [{"lat": 30.0, "lon": 105.0}, {"lat": 30.1, "lon": 105.0}],
+                },
+                {
+                    "type": "way",
+                    "tags": {"railway": "subway", "name": "地铁一号线"},
+                    "geometry": [{"lat": 30.0, "lon": 106.0}, {"lat": 30.1, "lon": 106.0}],
+                },
+            ]
+        }
+
+        ways = builder._parse_overpass(payload)
+
+        self.assertEqual([w.deprecated for w in ways], [True, False])
+        self.assertEqual([w.name for w in ways], ["陇海铁路", "陇海线"])
+
+    def test_geojson_parser_keeps_deprecated_ways(self) -> None:
+        payload = {
+            "features": [
+                {
+                    "properties": {"railway": "abandoned", "name": "陇海铁路"},
+                    "geometry": {
+                        "type": "LineString",
+                        "coordinates": [[104.0, 30.0], [104.0, 30.1]],
+                    },
+                }
+            ]
+        }
+
+        ways = builder._parse_geojson(payload)
+
+        self.assertEqual(len(ways), 1)
+        self.assertTrue(ways[0].deprecated)
+        self.assertEqual(ways[0].coords, [(30.0, 104.0), (30.1, 104.0)])
+
+    def test_cache_round_trip_keeps_deprecated_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tile.json.gz"
+            ways = [
+                builder.CachedWay(
+                    False, False, [(30.0, 104.0)], name="陇海铁路", deprecated=True
+                ),
+                builder.CachedWay(False, True, [(31.0, 105.0)], name="陇海线"),
+            ]
+
+            builder._write_cache(path, ways)
+            restored = builder._read_cache(path)
+
+        self.assertEqual([w.deprecated for w in restored], [True, False])
 
     def test_preferred_for_varies_by_profile(self) -> None:
         hsr = builder.CachedWay(True, False, [(30.0, 104.0)])
@@ -1315,6 +1387,46 @@ class RailDataForLegTest(unittest.TestCase):
         )
         self.assertEqual(rail.preferred, [False] * 4)
 
+    def test_same_name_deprecated_way_enters_as_a_connector(self) -> None:
+        source = self._Source(
+            [
+                builder.CachedWay(
+                    False, True, [(30.0, 104.0), (30.5, 104.5)], name="陇海线"
+                ),
+                builder.CachedWay(
+                    False, False, [(30.0, 104.0), (30.5, 104.5)],
+                    name="陇海铁路", deprecated=True,
+                ),
+                # 别线的旧线不进这条腿的图：它没有名字证据，会跟现行正线平起平坐。
+                builder.CachedWay(
+                    False, False, [(30.0, 104.0), (30.5, 104.5)],
+                    name="包兰线", deprecated=True,
+                ),
+            ]
+        )
+
+        rail = builder.rail_data_for_leg(source, self._leg("陇海线", geo.CONVENTIONAL))
+
+        self.assertEqual(len(rail.lines), 2)
+        self.assertEqual(rail.preferred, [True, False])
+        self.assertTrue(rail.name_matched)
+
+    def test_deprecated_way_does_not_disable_the_tags_fallback(self) -> None:
+        source = self._Source(
+            [
+                builder.CachedWay(
+                    False, False, [(30.0, 104.0)], name="京张高速线", deprecated=True
+                ),
+                builder.CachedWay(True, False, [(30.0, 104.0)]),
+            ]
+        )
+
+        rail = builder.rail_data_for_leg(source, self._leg("京张高速线", geo.HSR))
+
+        # 同名旧线在走廊里，不等于「现行正线的名字对上了」：高铁腿仍要退回标签。
+        self.assertEqual(rail.preferred, [False, True])
+        self.assertFalse(rail.name_matched)
+
 
 class FakeSource(builder.RailSource):
     """内存数据源：两条并行线路，直线是高铁、绕行线是普速。"""
@@ -1410,6 +1522,147 @@ class PlanLegWithSourceTest(unittest.TestCase):
         self.assertLess(east - west, 0.4)
         # 早期版本按 adaptive_padding 取 ±0.6°，高度会是 1.7°。
         self.assertLess(north - south, 1.7 / 2)
+
+
+class LegTaskTest(unittest.TestCase):
+    """父进程取数、worker 只算：任务包必须可 pickle，且结果与带数据源的路径一致。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.cache_dir = Path(self._tmp.name)
+        self.source = FakeSource(self.cache_dir)
+        self.leg = builder.Leg(
+            route_name="测试线",
+            from_station="甲站",
+            to_station="乙站",
+            start=(30.0, 104.0),
+            end=(30.5, 104.0),
+            mileage_km=None,
+            profile=geo.HSR,
+        )
+
+    def test_task_round_trip_matches_planning_with_source(self) -> None:
+        expected = builder.plan_leg_with_source(self.source, self.leg, 400.0)
+        task = builder._prepare_leg_task(
+            self.source,
+            self.leg,
+            400.0,
+            geo.DEFAULT_DETOUR_RATIO,
+            geo.DEFAULT_JUMP_RADIUS_KM,
+        )
+
+        # 进程池里任务包走的是 pickle；这里显式过一遍，确保 RailData 能安全传过去。
+        restored = pickle.loads(pickle.dumps(task))
+        result = builder._plan_leg_task(restored)
+
+        self.assertTrue(result.plan.ok, result.plan.reason)
+        self.assertEqual(result.plan.ok, expected.plan.ok)
+        self.assertAlmostEqual(result.plan.length_km, expected.plan.length_km, places=6)
+        self.assertEqual(result.plan.preferred_ratio, expected.plan.preferred_ratio)
+        self.assertEqual(result.preferred_basis, expected.preferred_basis)
+        self.assertEqual(result.leg, expected.leg)
+
+    def test_fetch_failure_becomes_a_failed_task(self) -> None:
+        class Broken(FakeSource):
+            name = "broken"
+
+            def ways(self, bbox):  # type: ignore[override]
+                raise RuntimeError("网络不可达")
+
+        task = builder._prepare_leg_task(
+            Broken(self.cache_dir),
+            self.leg,
+            400.0,
+            geo.DEFAULT_DETOUR_RATIO,
+            geo.DEFAULT_JUMP_RADIUS_KM,
+        )
+        result = builder._plan_leg_task(pickle.loads(pickle.dumps(task)))
+
+        self.assertFalse(result.plan.ok)
+        self.assertTrue(result.plan.reason.startswith("fetch_failed"), result.plan.reason)
+
+
+class ParallelWideRetryTest(unittest.TestCase):
+    """宽走廊重试的第二批任务：按 factor 顺序生成，取第一条可信结果。"""
+
+    def setUp(self) -> None:
+        self.leg = builder.Leg(
+            route_name="测试线",
+            from_station="甲站",
+            to_station="乙站",
+            start=(30.0, 104.0),
+            end=(30.0, 105.0),
+            mileage_km=90.0,
+            profile=geo.CONVENTIONAL,
+        )
+
+    def test_tasks_follow_factor_order_and_first_credible_wins(self) -> None:
+        base_km = geo.corridor_km_for(self.leg.start, self.leg.end)
+        built: list = []
+        original = builder._prepare_leg_task
+
+        def fake_prepare(source, leg, step_m, detour_ratio, jump_radius_km, corridor_km=None):
+            built.append(corridor_km)
+            return builder.LegTask(
+                leg, None, step_m, detour_ratio, jump_radius_km, corridor_km
+            )
+
+        def fake_batch(tasks):
+            results = []
+            for task in tasks:
+                width = task.corridor_km or 0.0
+                # 第一档（base×2）给出一个长得离谱的解，第二档（base×4）才可信。
+                credible = width > base_km * 2.5
+                results.append(
+                    builder.LegResult(
+                        task.leg,
+                        geo.LegPlan(
+                            ok=True,
+                            length_km=self.leg.mileage_km
+                            + (0.0 if credible else 40.0),
+                            mileage_km=self.leg.mileage_km,
+                            preferred_ratio=0.0,
+                        ),
+                        "none",
+                    )
+                )
+            return results
+
+        failed = builder.LegResult(
+            self.leg, geo.LegPlan(ok=False, reason="no_path"), "none"
+        )
+        try:
+            builder._prepare_leg_task = fake_prepare
+            out = builder._retry_wide_failures(
+                source=None, results=[failed], args=builder.parse_args([]), plan_batch=fake_batch
+            )
+        finally:
+            builder._prepare_leg_task = original
+
+        # 两档都生成了，顺序是 base×2、base×4。
+        self.assertEqual(len(built), 2)
+        self.assertAlmostEqual(built[0], min(builder.WIDE_CORRIDOR_MAX_KM, base_km * 2.0))
+        self.assertAlmostEqual(built[1], min(builder.WIDE_CORRIDOR_MAX_KM, base_km * 4.0))
+        # 第一档不可信，采用第二档。
+        self.assertTrue(out[0].plan.ok)
+        self.assertAlmostEqual(out[0].plan.length_km, self.leg.mileage_km)
+
+    def test_legs_that_succeeded_are_not_retried(self) -> None:
+        ok = builder.LegResult(
+            self.leg, geo.LegPlan(ok=True, length_km=90.0), "none"
+        )
+        calls = []
+
+        out = builder._retry_wide_failures(
+            source=None,
+            results=[ok],
+            args=builder.parse_args([]),
+            plan_batch=lambda tasks: calls.append(tasks) or [],
+        )
+
+        self.assertEqual(calls, [])
+        self.assertIs(out[0], ok)
 
 
 class WideCorridorRetryTest(unittest.TestCase):

@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sqlite3
 import subprocess
 import sys
@@ -115,8 +116,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="OSM 数据文件；同时是下载目标与重建的输入")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT,
                         help="输出的 rail_tracks.db")
-    parser.add_argument("--workers", type=int, default=16,
-                        help="重建时的并行进程数（每个进程各读一份 PBF）")
+    parser.add_argument("--workers", type=int, default=os.cpu_count() or 4,
+                        help="重建时的并行进程数（默认 = 逻辑 CPU 数；PBF 只由父进程读一遍）")
     parser.add_argument("--route", action="append", dest="routes", metavar="NAME",
                         help="只重建指定线路（可重复；调试用）")
     parser.add_argument("--limit", type=int, help="只重建前 N 段（调试用）")

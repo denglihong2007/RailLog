@@ -39,7 +39,6 @@ seq 排序，只保留能查到坐标的站点，相邻坐标相同者合并，�
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import gzip
 import io
 import json
@@ -106,8 +105,8 @@ def _utf8_stdout() -> None:
     """把 stdout/stderr 换成 UTF-8，中文进度才不会被控制台代码页吞掉。
 
     必须幂等：再包一层会把旧的那层丢掉，而 TextIOWrapper 被回收时会顺手关掉底层
-    buffer，于是整个进程的 stdout 就废了（`lost sys.stdout`）。单进程路径会在
-    main() 和 _init_worker() 里各调一次，正好踩中。
+    buffer，于是整个进程的 stdout 就废了（`lost sys.stdout`）。现在只有 main()
+    调它；保留幂等是给脚本入口和测试用的。
     """
     for stream_name in ("stdout", "stderr"):
         stream = getattr(sys, stream_name)
@@ -463,6 +462,10 @@ class CachedWay:
     # 线路名。**哪条 way 属于这条线路**完全靠它判定——见 `preferred_for`，这是选路
     # 的主证据。
     name: Optional[str] = None
+    # 已废弃/停用但几何还在的铁路（`railway=abandoned/disused`）。这类 way 只可能作为
+    # 「同名旧线」被 `rail_data_for_leg` 收进来当连接线，永远不算目标线（见
+    # [geo.is_deprecated_rail] 的说明）。
+    deprecated: bool = False
     # 由 name 归一化出来的线路匹配键（见 [geo.line_match_key]），建网格时算一次。
     line_key: Optional[str] = field(init=False, default=None)
     # 匹配键再去掉速度等级词（见 [geo.line_base_key]），用来容忍 2.6.1 删掉等级词的改名。
@@ -496,6 +499,9 @@ class CachedWay:
         并行的宁西线上：沪蓉线与宁西线都在走廊里，普速那一桶的 ratio 1.00 让错误的那条
         胜出）。
         """
+        # 废弃旧线只当连接线，名字再像也不算本线。
+        if self.deprecated:
+            return False
         # 站线（两者皆假）不属于任何线路，名字再像也不算。
         if not (self.is_hsr or self.is_conventional):
             return False
@@ -584,8 +590,9 @@ def _quantized_bbox(bbox: Tuple[float, float, float, float]) -> Tuple[float, flo
 
 # 磁盘缓存的内容版本。tile 文件里存的东西一变就要 +1，并让文件名带上它——这些缓存
 # **没有任何新鲜度检查**（`RailSource.ways` 只看文件在不在），不改名就会静默读到旧
-# 格式的数据。v2 起每条 way 多存一个 name（普速腿的偏好靠它）。
-CACHE_FORMAT_VERSION = 2
+# 格式的数据。v2 起每条 way 多存一个 name（普速腿的偏好靠它）；v3 起 flags 多了
+# 「废弃旧线」一位（bit 2）。
+CACHE_FORMAT_VERSION = 3
 
 
 class RailSource:
@@ -630,6 +637,7 @@ def _read_cache(path: Path) -> List[CachedWay]:
                 is_conventional=bool(flags & 2),
                 coords=[tuple(c) for c in coords],
                 name=name,
+                deprecated=bool(flags & 4),
             )
         )
     return ways
@@ -638,7 +646,9 @@ def _read_cache(path: Path) -> List[CachedWay]:
 def _write_cache(path: Path, ways: List[CachedWay]) -> None:
     payload = [
         (
-            (1 if way.is_hsr else 0) | (2 if way.is_conventional else 0),
+            (1 if way.is_hsr else 0)
+            | (2 if way.is_conventional else 0)
+            | (4 if way.deprecated else 0),
             way.name,
             [[lat, lon] for lat, lon in way.coords],
         )
@@ -660,9 +670,22 @@ def _parse_overpass(payload: dict) -> List[CachedWay]:
             continue
         tags = element.get("tags") or {}
         is_hsr, is_conventional = _tags_to_flags(tags)
-        if not (is_hsr or is_conventional) and not geo.is_service_rail(tags):
+        deprecated = geo.is_deprecated_rail(tags)
+        if (
+            not (is_hsr or is_conventional)
+            and not geo.is_service_rail(tags)
+            and not deprecated
+        ):
             continue  # 地铁/电车等非正线，直接丢掉
-        ways.append(CachedWay(is_hsr, is_conventional, coords, geo.way_name(tags)))
+        ways.append(
+            CachedWay(
+                is_hsr,
+                is_conventional,
+                coords,
+                geo.way_name(tags),
+                deprecated=deprecated,
+            )
+        )
     return ways
 
 
@@ -671,10 +694,15 @@ def _parse_geojson(payload: dict) -> List[CachedWay]:
     ways: List[CachedWay] = []
     for feature in payload.get("features", []):
         properties = feature.get("properties") or {}
-        if properties.get("railway") != "rail":
+        deprecated = geo.is_deprecated_rail(properties)
+        if properties.get("railway") != "rail" and not deprecated:
             continue
         is_hsr, is_conventional = _tags_to_flags(properties)
-        if not (is_hsr or is_conventional) and not geo.is_service_rail(properties):
+        if (
+            not (is_hsr or is_conventional)
+            and not geo.is_service_rail(properties)
+            and not deprecated
+        ):
             continue
         geometry = feature.get("geometry") or {}
         if geometry.get("type") != "LineString":
@@ -683,7 +711,13 @@ def _parse_geojson(payload: dict) -> List[CachedWay]:
         if len(coords) < 2:
             continue
         ways.append(
-            CachedWay(is_hsr, is_conventional, coords, geo.way_name(properties))
+            CachedWay(
+                is_hsr,
+                is_conventional,
+                coords,
+                geo.way_name(properties),
+                deprecated=deprecated,
+            )
         )
     return ways
 
@@ -897,23 +931,33 @@ class PbfRailSource(RailSource):
         """
         import osmium
 
-        collected: List[Tuple[bool, bool, List[int], Optional[str]]] = []
+        collected: List[
+            Tuple[bool, bool, List[int], Optional[str], bool]
+        ] = []
         source = self
 
         class WayCollector(osmium.SimpleHandler):
             def way(self, w: osmium.osm.Way) -> None:
-                # 两者皆假有两种可能：真正的站场/侧线，或者根本不是正线（地铁、电车）。
-                # 前者要留着当连接线（见 geo.is_service_rail），后者才丢。
+                # 两者皆假有两种可能：真正的站场/侧线、废弃旧线，或者根本不是正线
+                # （地铁、电车）。前两种要留着当连接线（见 geo.is_service_rail 与
+                # geo.is_deprecated_rail），后一种才丢。
                 is_hsr, is_conventional = geo.way_flags(w.tags)
+                deprecated = geo.is_deprecated_rail(w.tags)
                 if not (is_hsr or is_conventional):
-                    if not geo.is_service_rail(w.tags):
+                    if not geo.is_service_rail(w.tags) and not deprecated:
                         return
                 node_ids = [node.ref for node in w.nodes]
                 if len(node_ids) < 2:
                     return
                 wanted.update(node_ids)
                 collected.append(
-                    (is_hsr, is_conventional, node_ids, geo.way_name(w.tags))
+                    (
+                        is_hsr,
+                        is_conventional,
+                        node_ids,
+                        geo.way_name(w.tags),
+                        deprecated,
+                    )
                 )
 
             def node(self, n: osmium.osm.Node) -> None:
@@ -973,11 +1017,25 @@ class PbfRailSource(RailSource):
 
         # 按下标走、用完就把槽位置空（不是 pop：顺序变了会影响路径的择优结果）。
         for index in range(len(raw_ways)):
-            is_hsr, is_conventional, node_ids, way_name = raw_ways[index]
+            (
+                is_hsr,
+                is_conventional,
+                node_ids,
+                way_name,
+                deprecated,
+            ) = raw_ways[index]
             raw_ways[index] = None
             coords = [locations[node_id] for node_id in node_ids if node_id in locations]
             if len(coords) >= 2:
-                self.grid.add(CachedWay(is_hsr, is_conventional, coords, way_name))
+                self.grid.add(
+                    CachedWay(
+                        is_hsr,
+                        is_conventional,
+                        coords,
+                        way_name,
+                        deprecated=deprecated,
+                    )
+                )
         del raw_ways, locations  # 两份坐标表都不能逐条 pop：相邻 way 共用接轨节点
 
         resolved_at = time.time()
@@ -1303,6 +1361,10 @@ class LineWayLookup:
             return cached
         best = float("inf")
         for way in self._ways_near(coordinate):
+            # 废弃旧线不能拿来给车站坐标作证：改线后旧线可能整条离现行站场很远，
+            # 拿它当「这条线」反而会把好好的坐标挪走。
+            if way.deprecated:
+                continue
             if not way.name or geo.line_match_key(way.name) != line_key:
                 continue
             distance = geo.path_distance_km(coordinate, way.coords)
@@ -1504,21 +1566,47 @@ def rail_data_for_leg(
         corridor_km = geo.corridor_km_for(leg.start, leg.end)
     bbox = geo.bbox_for_corridor(leg.start, leg.end, corridor_km)
     ways = source.ways(bbox)
+    # 废弃旧线只收「与本线严格同名」的那几条，当非偏好的连接线用：现行线位在 OSM 里
+    # 缺了一段时，旧线是唯一还留着那段几何的东西（见 geo.is_deprecated_rail）。别的
+    # 线路的旧线一律不进屋——否则它们会在没有名字证据的腿里和现行正线平起平坐。
+    # 进图之后由 `geo.plan_leg_with_fallback` 决定用不用：第一遍会先把它们剔除，
+    # 结果不可信时才拿含旧线的图重算一次。
+    strict_key = geo.line_match_key(leg.route_name)
+    ways = [
+        way
+        for way in ways
+        if not way.deprecated or (strict_key and way.line_key == strict_key)
+    ]
     lines = [way.coords for way in ways]
     # 偏好集以线路名为准（三档递进，见 [line_matches]）：名字一旦对上，就只认同名
     # way，高铁腿也不再并入等级标签（否则并行的高铁线会把两边的 ratio 一起刷到 1）。
     # 名字全线落空时，高铁腿才退回 OSM 标签；普速腿没有可用的标签，偏好集为空。
-    matched = line_way_flags(ways, leg.route_name)
-    any_match = any(matched)
-    preferred = [
-        way.preferred_for(leg.profile, is_matched, tags_fallback=not any_match)
-        for way, is_matched in zip(ways, matched)
-    ]
+    #
+    # 「名字对上了没有」只看现行正线：旧线永远不算本线，也不能因为它同名就关掉高铁腿
+    # 的标签兜底。
+    active = [way for way in ways if not way.deprecated]
+    active_matched = line_way_flags(active, leg.route_name)
+    any_match = any(active_matched)
+    preferred: List[bool] = []
+    active_index = 0
+    for way in ways:
+        if way.deprecated:
+            preferred.append(False)
+            continue
+        preferred.append(
+            way.preferred_for(
+                leg.profile,
+                active_matched[active_index],
+                tags_fallback=not any_match,
+            )
+        )
+        active_index += 1
     return geo.RailData(
         lines=lines,
         preferred=preferred,
         names=[way.name for way in ways],
         name_matched=any_match,
+        deprecated=[way.deprecated for way in ways],
     )
 
 
@@ -1599,7 +1687,7 @@ def plan_leg_with_source(
             basis = "tags"
         else:
             basis = "none"
-        plan = geo.plan_leg(
+        plan = geo.plan_leg_with_fallback(
             leg.start,
             leg.end,
             rail,
@@ -1636,139 +1724,185 @@ def plan_leg_with_source(
 
 
 # --------------------------------------------------------------------------
-# 多进程逐段规划
+# 逐段规划：父进程读一遍 PBF，按段把走廊数据随任务下发
 # --------------------------------------------------------------------------
 #
-# 逐段规划是纯 Python 的 CPU 活（ corridor 过滤 + 构图 + Yen k-最短路），线程池拿不
-# 到加速——GIL 挡着。所以用进程池，每个 worker 自己读一份 PBF。
+# 逐段规划是纯 Python 的 CPU 活（走廊过滤 + 构图 + Yen k-最短路），线程池拿不到加速
+# ——GIL 挡着，所以用进程池。
 #
-# Windows 只有 spawn，子进程不继承父进程的内存，`PbfRailSource` 那个几百 MB 的网格
-# 也就不可能传过去（也不可 pickle）。办法是 initializer：每个 worker 进程启动时各读
-# 一遍 PBF，之后一直复用它处理分到的所有段。读一遍约 25s，16 个进程并行读，换来的是
-# 整轮规划真正的 16 路并行。
+# 难点在数据怎么到 worker 手里。`PbfRailSource` 那座网格几百 MB，Windows 只有 spawn，
+# 子进程既继承不到也不能 pickle。原来的做法是每个 worker 启动时各读一遍 PBF：8 个
+# worker 就是 8 遍 1.6 GB 的顺序读，每遍 20~40s；内存紧时还要用信号量排队，光加载就
+# 吃掉五分钟以上。
 #
-# 代价是内存：每进程稳定后约 0.6GB（那座网格），但读 PBF 的那 20 来秒里，way 的节点号
-# 序列、待解析节点集合、解析出的坐标会同时在手——实测单进程瞬时私有内存到过 2.4GB。
-# 而 16 个 worker 是同时启动、同时开始读的，于是峰值不取决于 `--workers` 乘 0.6，
-# 而取决于乘 2.4，这台 32GB 的机器根本吃不下。
+# 现在改成**父进程读一遍**：`_leg_tasks` 在父进程里按 bbox 取走廊数据，把这一段要用的
+# `RailData` 连同参数发给 worker，worker 只算几何。走廊数据每段只有几百 KB 到几 MB，
+# 管道传得动；父进程取数是内存网格的索引查询，边取边发，与 worker 的规划流水并行。
+# 内存账从「worker 数 × 0.6GB」降到「父进程 0.6GB + 少量在途数据」，`--workers` 也不再
+# 受可用内存约束。
 #
-# 所以加载阶段用一个跨进程信号量排队：同时在读的进程数按可用内存算（见
-# `_load_slot_count`），其余的等前面读完再读。读完之后大家都只占那 0.6GB，
-# 规划阶段照样是 `--workers` 路并行。
-
-# 单个 worker 加载时的瞬时私有内存与稳定后的占用（实测值，用来估算能同时读几个）。
-WORKER_LOAD_PEAK_GB = 2.6
-WORKER_STEADY_GB = 0.6
-# 留给别的程序的内存比例：可用内存的 70% 才拿来给 worker 加载。
-LOAD_MEMORY_BUDGET_RATIO = 0.7
-
-_WORKER_SOURCE: Optional[RailSource] = None
-_WORKER_OPTIONS: Tuple[float, float, float] = (
-    400.0,
-    geo.DEFAULT_DETOUR_RATIO,
-    geo.DEFAULT_JUMP_RADIUS_KM,
-)
+# 宽走廊重试要换一个 bbox 重取数据，worker 手上没有数据源，所以它留在父进程：先按默认
+# 走廊算完，失败且属于 `WIDE_RETRY_REASONS` 的段再回到父进程重试（失败是少数，顺序
+# 重算不值一并行）。
 
 
-def _available_ram_bytes() -> Optional[int]:
-    """物理内存可用量；拿不到（非 Windows、API 不可用）返回 None。"""
-    try:
-        import ctypes
+@dataclass
+class LegTask:
+    """一段轨道的规划输入：数据由父进程取好，worker 只管算。
 
-        class _Status(ctypes.Structure):
-            _fields_ = [
-                ("dwLength", ctypes.c_ulong),
-                ("dwMemoryLoad", ctypes.c_ulong),
-                ("ullTotalPhys", ctypes.c_ulonglong),
-                ("ullAvailPhys", ctypes.c_ulonglong),
-                ("ullTotalPageFile", ctypes.c_ulonglong),
-                ("ullAvailPageFile", ctypes.c_ulonglong),
-                ("ullTotalVirtual", ctypes.c_ulonglong),
-                ("ullAvailVirtual", ctypes.c_ulonglong),
-                ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-            ]
+    `rail=None` 有两种情况：坐标不可信（`leg.suspect_reason`，枚举阶段就定好了）或
+    取数抛了异常（`fetch_error`）。两种情况都直接记失败，不进几何。
+    """
 
-        status = _Status()
-        status.dwLength = ctypes.sizeof(_Status)
-        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return None
-        return int(status.ullAvailPhys)
-    except (AttributeError, OSError):
-        return None
+    leg: Leg
+    rail: Optional[geo.RailData]
+    step_m: float
+    detour_ratio: float
+    jump_radius_km: float
+    # 宽走廊重试用：取数与 corridor 过滤都按这个宽度来；None 表示默认走廊。
+    corridor_km: Optional[float] = None
+    fetch_error: Optional[str] = None
 
 
-def _load_slot_count(workers: int, available_bytes: Optional[int]) -> int:
-    """允许多少个 worker 同时读 PBF。"""
-    if workers <= 1 or not available_bytes:
-        return workers
-    budget_gb = available_bytes / 2**30 * LOAD_MEMORY_BUDGET_RATIO
-    # 每个已经读完的 worker 还要留 0.6GB 常驻：先按满员扣掉，剩下的才够加载用。
-    for slots in range(workers, 0, -1):
-        if slots * WORKER_LOAD_PEAK_GB + (workers - slots) * WORKER_STEADY_GB <= budget_gb:
-            return slots
-    return 1
+def _preferred_basis(rail: geo.RailData) -> str:
+    if rail.name_matched:
+        return "way-name"
+    if any(rail.preferred):
+        return "tags"
+    return "none"
 
 
-def _init_worker(
-    source_kind: str,
-    cache_dir: str,
-    pbf: Optional[str],
-    endpoints: Sequence[str],
+def _prepare_leg_task(
+    source: RailSource,
+    leg: Leg,
     step_m: float,
     detour_ratio: float,
-    jump_radius_km: float = geo.DEFAULT_JUMP_RADIUS_KM,
-    load_slots: Optional[object] = None,
-    stations_context: Optional[Tuple[str, str]] = None,
-) -> None:
-    """worker 进程启动时建好自己的数据源（每个进程一次）。"""
-    global _WORKER_SOURCE, _WORKER_OPTIONS
-    # spawn 出来的进程没有父进程那份 UTF-8 包装，不补一下的话 worker 的进度行会按
-    # 系统默认编码写进同一份日志，和父进程的输出混成乱码。
-    _utf8_stdout()
-    if load_slots is not None:
-        load_slots.acquire()
+    jump_radius_km: float,
+    corridor_km: Optional[float] = None,
+) -> LegTask:
+    if leg.suspect_reason is not None:
+        return LegTask(leg, None, step_m, detour_ratio, jump_radius_km, corridor_km)
     try:
-        if source_kind == "pbf":
-            _WORKER_SOURCE = PbfRailSource(
-                Path(cache_dir),
-                Path(pbf) if pbf else DEFAULT_PBF,
-                stations_context=(
-                    (Path(stations_context[0]), Path(stations_context[1]))
-                    if stations_context
-                    else None
-                ),
+        rail = rail_data_for_leg(source, leg, corridor_km)
+    except Exception as exc:  # 取数失败不该带走整个进程池
+        return LegTask(
+            leg,
+            None,
+            step_m,
+            detour_ratio,
+            jump_radius_km,
+            corridor_km,
+            fetch_error=f"fetch_failed: {exc}",
+        )
+    return LegTask(leg, rail, step_m, detour_ratio, jump_radius_km, corridor_km)
+
+
+def _leg_tasks(
+    source: RailSource, legs: Iterable[Leg], args: argparse.Namespace
+) -> Iterator[LegTask]:
+    """惰性取数：取一段发一段，不在内存里攒整轮的数据。"""
+    for leg in legs:
+        yield _prepare_leg_task(
+            source, leg, args.step_m, args.detour_ratio, args.jump_radius_km
+        )
+
+
+def _plan_leg_task(task: LegTask) -> LegResult:
+    """worker 侧：只做 corridor 过滤、构图与寻路，不碰任何 I/O。"""
+    leg = task.leg
+    if leg.suspect_reason is not None:
+        return LegResult(leg, geo.LegPlan(ok=False, reason=leg.suspect_reason))
+    if task.fetch_error is not None or task.rail is None:
+        return LegResult(
+            leg, geo.LegPlan(ok=False, reason=task.fetch_error or "fetch_failed")
+        )
+    rail = task.rail
+    plan = geo.plan_leg_with_fallback(
+        leg.start,
+        leg.end,
+        rail,
+        leg.profile,
+        mileage_km=leg.mileage_km,
+        step_m=task.step_m,
+        detour_ratio=task.detour_ratio,
+        jump_radius_km=task.jump_radius_km,
+        corridor_km=task.corridor_km,
+    )
+    return LegResult(leg, plan, _preferred_basis(rail))
+
+
+def _retry_wide_failures(
+    source: RailSource,
+    results: List[LegResult],
+    args: argparse.Namespace,
+    plan_batch,
+) -> List[LegResult]:
+    """默认走廊失败的段放宽走廊重试。
+
+    取数仍然在父进程（worker 没有数据源），但**规划跟着第二批任务回到进程池**：宽走廊
+    的图大、Yen 枚举慢，几十段串行要十几分钟。每个失败段按 `WIDE_CORRIDOR_FACTORS`
+    生成 1~2 个任务，收集后按 factor 顺序取第一条「可信」的结果（与
+    `plan_leg_with_source` 的接受规则一致，见 `_wide_attempt_is_credible`）。
+    """
+    retry_tasks: List[LegTask] = []
+    owners: List[int] = []
+    for index, result in enumerate(results):
+        plan = result.plan
+        if plan.ok or plan.reason.split(":")[0] not in WIDE_RETRY_REASONS:
+            continue
+        base_km = geo.corridor_km_for(result.leg.start, result.leg.end)
+        for factor in WIDE_CORRIDOR_FACTORS:
+            width = min(WIDE_CORRIDOR_MAX_KM, base_km * factor)
+            if width <= base_km * 1.0001:  # 已经在上限上，再放宽没有意义
+                break
+            retry_tasks.append(
+                _prepare_leg_task(
+                    source,
+                    result.leg,
+                    args.step_m,
+                    args.detour_ratio,
+                    args.jump_radius_km,
+                    corridor_km=width,
+                )
             )
-        else:
-            _WORKER_SOURCE = OverpassRailSource(Path(cache_dir), list(endpoints))
-    finally:
-        if load_slots is not None:
-            load_slots.release()
-    _WORKER_OPTIONS = (step_m, detour_ratio, jump_radius_km)
+            owners.append(index)
+
+    if not retry_tasks:
+        return results
+
+    retried = plan_batch(retry_tasks)
+    by_leg: Dict[int, List[LegResult]] = {}
+    for index, item in zip(owners, retried):
+        by_leg.setdefault(index, []).append(item)
+
+    for index, items in by_leg.items():
+        for item in items:  # 已按 factor 顺序排好
+            if _wide_attempt_is_credible(item.plan, results[index].leg):
+                results[index] = item
+                break
+    return results
 
 
-def _plan_leg_in_worker(leg: Leg) -> LegResult:
-    source = _WORKER_SOURCE
-    if source is None:  # initializer 没跑成，说明进程池配置有问题
-        return LegResult(leg, geo.LegPlan(ok=False, reason="worker_not_initialized"))
-    step_m, detour_ratio, jump_radius_km = _WORKER_OPTIONS
-    return plan_leg_with_source(
-        source, leg, step_m, detour_ratio, jump_radius_km=jump_radius_km
-    )
-
-
-def _worker_initializer_args(args: argparse.Namespace, load_slots: object = None) -> Tuple:
-    context = stations_context_of(args) if args.source == "pbf" else None
-    return (
-        args.source,
-        str(args.cache_dir),
-        str(args.pbf) if args.pbf else None,
-        tuple(args.overpass_endpoints or OVERPASS_ENDPOINTS),
-        args.step_m,
-        args.detour_ratio,
-        args.jump_radius_km,
-        load_slots,
-        (str(context[0]), str(context[1])) if context else None,
-    )
+def _finish_planning(
+    source: RailSource,
+    results: List[LegResult],
+    args: argparse.Namespace,
+    plan_batch,
+) -> List[LegResult]:
+    """收尾：宽走廊重试并报数。`plan_batch` 由调用方按单进程/进程池给。"""
+    retry_candidates = [
+        item
+        for item in results
+        if not item.plan.ok and item.plan.reason.split(":")[0] in WIDE_RETRY_REASONS
+    ]
+    if retry_candidates:
+        print(f"  宽走廊重试   : {len(retry_candidates)} 段", flush=True)
+    before = sum(1 for item in results if item.plan.ok)
+    results = _retry_wide_failures(source, results, args, plan_batch)
+    recovered = sum(1 for item in results if item.plan.ok) - before
+    if recovered:
+        print(f"  宽走廊救回   : {recovered} 段", flush=True)
+    return results
 
 
 def _progress(results: Iterable[LegResult], total: int) -> Iterator[LegResult]:
@@ -2008,9 +2142,9 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--overpass-endpoint", action="append", dest="overpass_endpoints",
                         metavar="URL",
                         help="覆盖 Overpass 端点（可重复；缺省轮流用内置镜像列表）")
-    parser.add_argument("--workers", type=int, default=16,
-                        help="并行规划的进程数；每个进程各读一份 PBF，稳定后约 0.6GB，"
-                             "启动那 20 秒瞬时约 2.4GB（16 进程约需 36GB 富余内存）")
+    parser.add_argument("--workers", type=int, default=os.cpu_count() or 4,
+                        help="并行规划的进程数（默认 = 逻辑 CPU 数）；PBF 由父进程读一遍，"
+                             "worker 只拿走廊数据，内存占用与进程数基本无关")
     parser.add_argument("--step-m", type=float, default=400.0, help="折线重采样步长（米）")
     parser.add_argument("--detour-ratio", type=float, default=geo.DEFAULT_DETOUR_RATIO,
                         help="折线实长相对起终点直线距离的倍率上限，超出则记为失败"
@@ -2152,36 +2286,34 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("\n没有可处理的站间段。", file=sys.stderr)
         return 1
 
-    # 直接取类属性而不是 get_source().name：名字就是个字面量，而真去建一份源要读
-    # 20s PBF、占几百 MB——多进程分支马上要把父进程这份丢掉，读了纯属白读。
     source_name = PbfRailSource.name if args.source == "pbf" else OverpassRailSource.name
-    # 加载排队：同时在读 PBF 的进程数按可用内存定，避免 16 份瞬时内存同时压上来。
-    slots = _load_slot_count(args.workers, _available_ram_bytes()) if args.workers > 1 else 0
-    print(f"\n数据源         : {source_name}（缓存 {args.cache_dir / source_name}）")
+    print(f"\n数据源         : {source_name}（父进程读一遍，按段下发走廊数据）")
     print(f"并发           : {args.workers} 进程，重采样 {args.step_m:.0f} m")
-    if slots:
-        print(f"并发读 PBF     : 最多 {slots} 个进程同时加载（其余排队，读完转入规划）")
     print()
 
+    # 父进程读一遍 PBF（或建一次 Overpass 源）；worker 只拿数据、不再各自读盘。
+    source = get_source()
+    tasks = _leg_tasks(source, legs, args)
     if args.workers > 1:
-        # spawn 出来的子进程拿不到父进程那份网格（也不可 pickle），worker 会各自读一份，
-        # 父进程这份留着（如果有）也就没用了，白占几百 MB。
-        source = None
-        init_args = _worker_initializer_args(args, multiprocessing.Semaphore(slots))
         # 逐条分发而不是分块：段与段的耗时差得很远（短腿几十毫秒、长腿几秒），分块会让
-        # 某几个 worker 拖着长块跑完、其余早就空转。
-        with concurrent.futures.ProcessPoolExecutor(
-            max_workers=args.workers,
-            initializer=_init_worker,
-            initargs=init_args,
-        ) as pool:
-            finished = list(_progress(pool.map(_plan_leg_in_worker, legs, chunksize=1), len(legs)))
+        # 某几个 worker 拖着长块跑完、其余早就空转。`imap` 按需从生成器取任务，
+        # 在途的走廊数据只有管道缓冲那么多。宽走廊重试复用同一个池。
+        with multiprocessing.Pool(processes=args.workers) as pool:
+
+            def plan_batch(batch: Iterable[LegTask]) -> List[LegResult]:
+                return list(pool.imap(_plan_leg_task, batch, chunksize=1))
+
+            finished = list(
+                _progress(pool.imap(_plan_leg_task, tasks, chunksize=1), len(legs))
+            )
+            finished = _finish_planning(source, finished, args, plan_batch)
     else:
-        # 单进程就在本进程里建源：不必付一次进程启动 + 重读 PBF 的钱，也不必排队。
-        _init_worker(*_worker_initializer_args(args))
-        finished = list(
-            _progress((_plan_leg_in_worker(leg) for leg in legs), len(legs))
-        )
+
+        def plan_batch(batch: Iterable[LegTask]) -> List[LegResult]:
+            return [_plan_leg_task(task) for task in batch]
+
+        finished = list(_progress((_plan_leg_task(task) for task in tasks), len(legs)))
+        finished = _finish_planning(source, finished, args, plan_batch)
     ok_count = sum(1 for item in finished if item.plan.ok)
     reasons: Dict[str, int] = {}
     for item in finished:
@@ -2214,7 +2346,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "stations": len(stations_out),
         "coordinate_source": coordinate_source,
         # 影响结果的取数/算法口径，记下来才能分辨两份库是哪一套跑出来的。
-        "way_filter": "railway=rail；service=yard/siding 作为非 preferred 连接线保留",
+        "way_filter": (
+            "railway=rail；service=yard/siding 作为非 preferred 连接线保留；"
+            "railway=abandoned/disused 且与本线严格同名的旧线只在第一遍结果不可信时"
+            "作为第二遍的非 preferred 连接线"
+        ),
         "snap_fallback": (
             "最近吸附点不通、走廊里没有偏好 way、贴线比例低于 "
             f"{geo.EXTRA_SNAP_PROFILE_FLOOR}，或最短候选超过直线距离 "
