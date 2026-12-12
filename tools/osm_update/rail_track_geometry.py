@@ -396,7 +396,7 @@ def is_service_rail(tags: dict) -> bool:
 # 兜一个 16km 的回头路）。因此只把它们当**非偏好的连接线**收进来，且只收与本线同名的
 # 那几条——代价函数里离线里程按 5 倍计，能不用就不用。而且只在第一遍（不含旧线）结果
 # 不可信时才允许进图：旧线贴着站场会把吸附点带偏，见 `plan_leg_with_fallback`。
-DEPRECATED_RAILWAY = frozenset({"abandoned", "disused"})
+DEPRECATED_RAILWAY = frozenset({"abandoned", "disused", "construction"})
 
 
 def is_deprecated_rail(tags: dict) -> bool:
@@ -602,6 +602,8 @@ def _astar(
     banned_nodes: FrozenSet[Coord] = frozenset(),
     banned_edges: FrozenSet[EdgeKey] = frozenset(),
     max_cost: Optional[float] = None,
+    edge_penalty=0.0,
+    preferred_edges: Optional[FrozenSet[EdgeKey]] = None,
 ) -> Optional[Tuple[List[Coord], float]]:
     if start not in adjacency or goal not in adjacency:
         return None
@@ -629,9 +631,19 @@ def _astar(
         for neighbor, weight in adjacency.get(node, ()):
             if neighbor in banned_nodes:
                 continue
-            if edge_key(node, neighbor) in banned_edges:
+            key = edge_key(node, neighbor)
+            if key in banned_edges:
                 continue
-            next_cost = cost + weight
+            # 带惩罚的边权：非偏好边按 `weight + edge_penalty * weight` 计。用它跑
+            # 一次最短路，就能直接得到「长度 + 离线里程 × 倍率」意义下最优的那条
+            # 路径，不必指望它落在按长度枚举的前 k 条里（宁启线 永宁镇→林场 就是
+            # 一条更贴线、但比直抄京沪长 2km 的路，k=6/20 都枚举不到）。
+            edge_cost = (
+                weight
+                if preferred_edges is None or key in preferred_edges
+                else weight + edge_penalty * weight
+            )
+            next_cost = cost + edge_cost
             if max_cost is not None and next_cost > max_cost:
                 continue
             if next_cost < best_cost.get(neighbor, math.inf):
@@ -1040,6 +1052,12 @@ def _alternative_snaps(
 
 EXTRA_SNAP_PROFILE_FLOOR = 0.5
 
+# 加权最短路候选只有在**明显**更优时才收：代价至少降到现有最优的 85% 以下。
+# 与现有解几乎打平时，多出来的长度往往只是绕站场/联络线，画在地图上更像错线位，
+# 不值得为了几个百分点的评分换掉一条更直的走法（陇海线 零口→新丰镇 就是 0.96 的
+# 边际交换：多 5km 只为把 ratio 从 0.40 提到 0.67）。
+WEIGHTED_CANDIDATE_MARGIN = 0.85
+
 # 主吸附对的最短候选超过直线距离这么多倍时，同样当作可疑、去试备用吸附点。
 #
 # 这是纯几何判据，和里程无关：最近的那个图节点有时落在站场死端/环线上，从它出发只能
@@ -1094,7 +1112,7 @@ def _plan_attempt(
     raw_paths = k_shortest_paths(
         graph.adjacency, from_node, to_node, projection, k=k, max_cost=budget
     )
-    return [
+    candidates = [
         PathCandidate(
             path=path,
             length_km=path_length_km(path) + offset,
@@ -1103,6 +1121,51 @@ def _plan_attempt(
         )
         for path, _ in raw_paths
     ]
+    return candidates
+
+
+def _weighted_candidate(
+    graph: RailGraph,
+    projection: Projection,
+    from_node: Coord,
+    from_dist: float,
+    to_node: Coord,
+    to_dist: float,
+    max_length_km: Optional[float],
+) -> Optional[PathCandidate]:
+    """按「长度 + 离线里程 × 5」加权求一条最短路候选。
+
+    Yen 按**长度**枚举前 k 条，正确解如果比捷径长、又不在前 k 条里就会被漏掉
+    （宁启线 永宁镇→林场：沿宁启线 11.4km / ratio 0.58，比直抄京沪的 9.6km 长，
+    k=6、k=20 都枚举不到）。加权后的目标与 `_candidate_cost` 完全一致，这一条就是
+    该目标下的最优解。
+
+    只对主吸附对、且现有候选最高 ratio < 0.5 时调用一次：加权后 A* 的启发式被
+    摊薄（实际代价最高是几何距离的 6 倍），大走廊上比普通 A* 贵得多，每个吸附对
+    都算会把整轮拖慢数倍。
+    """
+    if not graph.preferred_edges:
+        return None
+    result = _astar(
+        graph.adjacency,
+        from_node,
+        to_node,
+        projection,
+        edge_penalty=OFF_NAME_PENALTY,
+        preferred_edges=graph.preferred_edges,
+    )
+    if result is None:
+        return None
+    path, _cost = result
+    offset = from_dist + to_dist
+    length = path_length_km(path) + offset
+    if max_length_km is not None and length > max_length_km:
+        return None
+    return PathCandidate(
+        path=path,
+        length_km=length,
+        preferred_ratio=_preferred_ratio(path, graph),
+    )
 
 
 def _jump_snap_candidates(
@@ -1280,6 +1343,28 @@ def search_paths(
                             seen={(item.path[0], item.path[-1]) for item in candidates},
                         )
                     )
+                # 加权最短路放在备用吸附与登乘跳**之后**：这两步可能已经给出更好的
+                # 同线解（宁西线 六安→长安集 靠登乘跳拿到 61.57km / ratio 1.0），
+                # 先加加权候选会让「已有 ratio ≥ 0.9」的门槛把跳线挡掉。
+                if (
+                    max(item.preferred_ratio for item in candidates)
+                    < EXTRA_SNAP_PROFILE_FLOOR
+                ):
+                    weighted = _weighted_candidate(
+                        graph,
+                        projection,
+                        from_node,
+                        from_dist,
+                        to_node,
+                        to_dist,
+                        max_length_km,
+                    )
+                    if weighted is not None and not any(
+                        item.path == weighted.path for item in candidates
+                    ):
+                        best_cost = min(_candidate_cost(item) for item in candidates)
+                        if _candidate_cost(weighted) < best_cost * WEIGHTED_CANDIDATE_MARGIN:
+                            candidates.append(weighted)
                 # 备用吸附对在 `_extra_snap_candidates` 里已经算过一遍了，这里可以收手。
                 candidates.sort(key=lambda item: item.length_km)
                 return candidates, None
@@ -1576,7 +1661,19 @@ def plan_leg(
     if not candidates:
         return LegPlan(ok=False, reason=reason or "no_path", mileage_km=mileage_km)
 
-    chosen = min(candidates, key=_candidate_cost)
+    straight_km = haversine_km(start, end)
+
+    def circuitous(item: PathCandidate) -> bool:
+        return (
+            straight_km >= DETOUR_MIN_STRAIGHT_KM
+            and item.length_km > detour_ratio * straight_km
+            and not mileage_corroborates(item.length_km, mileage_km)
+        )
+
+    # 绕路护栏在**选择之前**用：代价最低的那条可能绕得离谱，而另一条稍贵、几何
+    # 正常的候选就在手边。以前是选完才判，于是整段白白失败、App 退回直线。
+    viable = [item for item in candidates if not circuitous(item)]
+    chosen = min(viable or candidates, key=_candidate_cost)
     # 里程只作为诊断数据落库：折线实长与运价里程差多少，查库时能看到。它不再决定
     # 选哪条候选，也不再因为差得远而把整段判失败。
     if mileage_km is not None and mileage_km > 0:
@@ -1586,12 +1683,7 @@ def plan_leg(
         error_km = None
         error_ratio = None
 
-    straight_km = haversine_km(start, end)
-    if (
-        straight_km >= DETOUR_MIN_STRAIGHT_KM
-        and chosen.length_km > detour_ratio * straight_km
-        and not mileage_corroborates(chosen.length_km, mileage_km)
-    ):
+    if circuitous(chosen):
         return LegPlan(
             ok=False,
             reason="circuitous",

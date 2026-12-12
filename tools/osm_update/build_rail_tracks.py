@@ -164,6 +164,10 @@ def _station_keys(value: str) -> List[str]:
     normalized = _WHITESPACE_RE.sub("", normalized).lower()
     if normalized:
         keys.append(normalized)
+        # 客里表把「线路所」缩写成「所」：曹坊线路所 → 曹坊所。OSM 用全称，不补这个
+        # 别名，这些所就一直缺坐标（整条联络线、甚至正线段都会被跳过）。
+        if normalized.endswith("线路所"):
+            keys.append(normalized[: -len("线路所")] + "所")
     return keys
 
 
@@ -961,7 +965,12 @@ class PbfRailSource(RailSource):
                 )
 
             def node(self, n: osmium.osm.Node) -> None:
-                if n.tags.get("railway") not in ("station", "halt"):
+                railway = n.tags.get("railway")
+                # 线路所在 OSM 里是命名 junction 节点（曹坊线路所、裕民线路所…），
+                # 客里表把它们当车站列在正线/联络线上，不收就会整段缺坐标。
+                if railway not in ("station", "halt") and not (
+                    railway == "junction" and n.tags.get("name")
+                ):
                     return
                 if _is_metro_station(n.tags):
                     return
