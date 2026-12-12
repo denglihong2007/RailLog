@@ -67,7 +67,7 @@ internal static class CardboardTicketPolicy
     }
 
     // v1.1.02：2026-11-25 之前出发用「原字头号段」，之后用「新字头号段」。
-    // 原号段里 Z/T/K/Y 整段是特快；1-198 的号段限制只针对 N 字头（04～09 年常见的管内快速）。
+    // 原号段里 Z/T/K/Y/N 整段是特快；纯数字 1-198 也是特快，201-598 与 1001-5998 是普快。
     private static Acceleration ResolveAcceleration(string trainNumber, DateTime travelDate)
     {
         var letters = new string(trainNumber.TakeWhile(char.IsAsciiLetter).ToArray())
@@ -82,17 +82,14 @@ internal static class CardboardTicketPolicy
         {
             if (letters.Length == 0)
             {
-                if (hasNumber && number is (>= 1001 and <= 5998) or (>= 101 and <= 298))
+                if (hasNumber && number is (>= 1001 and <= 5998) or (>= 201 and <= 598))
                     return new Acceleration("普快", 1);
+                if (hasNumber && number is >= 1 and <= 198)
+                    return new Acceleration("特快", 2);
                 return new Acceleration(string.Empty, 0);
             }
-            // 1-198 的号段限制只针对 N 字头；Z/T/K/Y 按整段字头算特快。
-            if (letters is "Z" or "T" or "K" or "Y")
+            if (letters is "Z" or "T" or "K" or "Y" or "N")
                 return new Acceleration("特快", 2);
-            if (letters == "N")
-                return hasNumber && number is >= 1 and <= 198
-                    ? new Acceleration("特快", 2)
-                    : new Acceleration(string.Empty, 0);
             if (letters is "G" or "D" or "C" or "S")
                 return new Acceleration(string.Empty, 2);
             return new Acceleration(string.Empty, 0);
