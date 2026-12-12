@@ -4,7 +4,7 @@ import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/settings/settings_section.dart';
 import 'package:raillog/src/widgets/settings/settings_sub_page.dart';
 
-/// 线路图、地图与动画的全部显示偏好。
+/// 轨迹动画与车站显示的偏好。
 ///
 /// 简图、地图和这里读的是同一份 [MapSettings]，改完回到详情页立即生效；
 /// 缩放倍率这类细参数折叠起来，常用开关仍然一眼能看到。
@@ -14,7 +14,7 @@ class MapAnimationSettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SettingsSubPage(
-      title: '地图与动画',
+      title: '轨迹动画',
       children: const [
         _StationDisplayCard(),
         SizedBox(height: AppSpacing.md),
@@ -67,7 +67,6 @@ class _StationDisplayCard extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.xs),
             _hint(context, settings.nonStopDisplay.description),
-            _hint(context, '换线的接算站始终显示，方便对照经由。'),
           ],
         ),
       );
@@ -102,8 +101,6 @@ class _MapDisplayCard extends StatelessWidget {
                   settings.setDisplayMode(selection.single),
             ),
             const SizedBox(height: AppSpacing.xs),
-            _hint(context, settings.displayMode.description),
-            const SizedBox(height: AppSpacing.sm),
             SegmentedButton<MapFollowMode>(
               segments: [
                 for (final mode in MapFollowMode.values)
@@ -115,8 +112,6 @@ class _MapDisplayCard extends StatelessWidget {
                   ? (selection) => settings.setFollowMode(selection.single)
                   : null,
             ),
-            const SizedBox(height: AppSpacing.xs),
-            _hint(context, settings.followMode.description),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('智能缩放'),
@@ -124,7 +119,6 @@ class _MapDisplayCard extends StatelessWidget {
               value: settings.autoZoom,
               onChanged: animated ? settings.setAutoZoom : null,
             ),
-            if (!animated) _hint(context, '静态地图不播放动画，跟随与缩放暂不生效'),
           ],
         ),
       );
@@ -150,12 +144,7 @@ class _ZoomCard extends StatelessWidget {
           shape: const Border(),
           collapsedShape: const Border(),
           title: const Text('放大倍率与过渡'),
-          subtitle: _hint(
-            context,
-            '播放前地图显示整条线路；点播放后镜头拉到普通区间的视角，'
-            '1x 表示整条行程铺满可见区域。到站倍率在这个视角上再放大，'
-            '1x 即与普通区间相同。过渡速度决定放大缩回的时长。',
-          ),
+          subtitle: _hint(context, '倍率相对整条行程铺满可见区域时的视角。'),
           children: [
             _zoomRow(
               context,
@@ -189,18 +178,6 @@ class _ZoomCard extends StatelessWidget {
             ),
             _durationRow(context, settings: settings),
             _cooldownRow(context, settings: settings),
-            const SizedBox(height: AppSpacing.xs),
-            _hint(
-              context,
-              '到站视角的可见范围另有上限：起终到 18 公里、换线站 22 公里、'
-              '经停站 30 公里。长途行程的倍率再大也不会缩放到看不出车站，'
-              '短途行程的倍率更近时仍按倍率来。',
-            ),
-            _hint(
-              context,
-              '连续停站或连续换线时，两次放大之间至少间隔「冷却时间」，'
-              '镜头不会一停一站地来回抽动；设为 0 表示不冷却。',
-            ),
           ],
         ),
       );
@@ -331,17 +308,7 @@ class _PlaybackCard extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _hint(
-          context,
-          '播放条上的倍速：1x 真实时间（1 秒 = 1 秒）、1 秒 = 1 分、5 分、15 分、30 分。'
-          '默认按行进方向播放，停站与通过时间都走同一条时间轴。',
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        _hint(
-          context,
-          '1x 下每 1 秒真实时间推进 1 秒模拟时间，适合按真实节奏回顾旅程；'
-          '时间推进按帧间隔累计，界面刷新或设备卡顿都不会让时间轴漂移。',
-        ),
+        _hint(context, '1x 为真实时间，最快 1 秒 = 30 分。'),
       ],
     ),
   );
@@ -368,11 +335,6 @@ class _TimetableCard extends StatelessWidget {
               subtitle: const Text('按出发日期列出最近的两个历史时刻表版本，优先推荐能查到本趟车的一版'),
               value: settings.autoRecommendTimetableVersion,
               onChanged: settings.setAutoRecommendTimetableVersion,
-            ),
-            _hint(
-              context,
-              '当前使用的版本显示在行程详情页「时刻表版本」一栏，也可以在那里手动切换；'
-              '不同行程、不同版本之间互不影响。',
             ),
           ],
         ),

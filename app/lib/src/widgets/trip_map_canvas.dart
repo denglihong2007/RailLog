@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/trip_map_service.dart';
+import 'package:raillog/src/widgets/trip_details/via_route_style.dart';
 import 'package:raillog/src/widgets/trip_map_webview.dart';
 
 /// 把一份已经算好的 [TripMapData] 画成地图。底图层级设置变化时会立即生效。
@@ -67,17 +68,22 @@ class _TripMapCanvasState extends State<TripMapCanvas> {
 
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    final settings = MapSettings.instance;
+    final colorByRoute = settings.colorByRoute;
     return TripMapWebView(
       backgroundColor: theme.colorScheme.surface,
       onOpenTrip: widget.onOpenTrip,
       html: buildAmapHtml(
-        data.routes,
+        colorByRoute
+            ? _colorRoutesByLine(data.routes, theme.colorScheme)
+            : data.routes,
         darkMode: isDark,
         backgroundColor: _cssColor(theme.colorScheme.surface),
         showStationMarkers: widget.showStationMarkers,
         showLegend: widget.showLegend,
         endpoints: data.endpoints,
-        detailLevel: MapSettings.instance.detailLevel,
+        detailLevel: settings.detailLevel,
+        colorByRoute: colorByRoute,
         fitPadding: widget.fitPadding,
       ),
     );
@@ -122,4 +128,28 @@ class TripMapStatus extends StatelessWidget {
 String _cssColor(Color color) {
   final value = color.toARGB32().toRadixString(16).padLeft(8, '0');
   return '#${value.substring(2)}';
+}
+
+/// 按线路原名分配颜色；同一条线路的多个区段共用一个颜色。
+///
+/// 与简图的配色同一套种子色，主页/全量地图和行程详情看起来才是一回事。
+/// 没有线路名的区段统一用一种中性灰，不会在每段之间反复换方向色。
+List<TripMapRoute> _colorRoutesByLine(
+  List<TripMapRoute> routes,
+  ColorScheme colors,
+) {
+  final palette = viaRoutePalette(colors);
+  final fallback = _cssColor(colors.outline);
+  final assigned = <String, String>{};
+  return [
+    for (final route in routes)
+      route.withColor(() {
+        final line = route.lineName?.trim() ?? '';
+        if (line.isEmpty) return fallback;
+        return assigned.putIfAbsent(
+          line,
+          () => _cssColor(palette[assigned.length % palette.length]),
+        );
+      }()),
+  ];
 }

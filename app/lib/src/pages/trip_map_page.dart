@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/services/db_helper.dart';
+import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/trip_map_service.dart';
 import 'package:raillog/src/services/trip_map_source.dart';
 import 'package:raillog/src/widgets/trip_map_canvas.dart';
@@ -31,12 +32,28 @@ class _TripMapPageState extends State<TripMapPage> {
   late Future<TripMapSourceData> _sourceFuture;
   _DatePreset _preset = _DatePreset.all;
   DateTimeRange? _customRange;
-  bool _showStationMarkers = true;
+  bool _colorByRoute = MapSettings.instance.colorByRoute;
 
   @override
   void initState() {
     super.initState();
     _sourceFuture = _loadSource();
+    // 「按线路着色」要按线路拆开轨迹才能各段上色，切换时重算一次地图数据。
+    MapSettings.instance.addListener(_onMapSettingsChanged);
+  }
+
+  @override
+  void dispose() {
+    MapSettings.instance.removeListener(_onMapSettingsChanged);
+    super.dispose();
+  }
+
+  void _onMapSettingsChanged() {
+    // 其余显示设置由地图画布自己响应，这里只关心会影响分段方式的着色开关。
+    final colorByRoute = MapSettings.instance.colorByRoute;
+    if (colorByRoute == _colorByRoute) return;
+    _colorByRoute = colorByRoute;
+    if (mounted) setState(() {});
   }
 
   Future<TripMapSourceData> _loadSource() async {
@@ -82,6 +99,8 @@ class _TripMapPageState extends State<TripMapPage> {
           snapshot.data!.coordinates,
           journeyStations: snapshot.data!.journeyStations,
           tracks: snapshot.data!.tracks,
+          // 按线路着色时不能跨线合并，否则一条跨线行程会被涂成同一种颜色。
+          mergeAcrossLines: !MapSettings.instance.colorByRoute,
           start: range?.start,
           endExclusive: range == null
               ? null
@@ -93,18 +112,11 @@ class _TripMapPageState extends State<TripMapPage> {
               preset: _preset,
               customRange: _customRange,
               data: data,
-              showStationMarkers: _showStationMarkers,
               onPresetChanged: (preset) => setState(() => _preset = preset),
               onCustomRange: () => _selectCustomRange(snapshot.data!.trips),
-              onShowStationMarkersChanged: (value) =>
-                  setState(() => _showStationMarkers = value),
             ),
             Expanded(
-              child: TripMapCanvas(
-                data: data,
-                showStationMarkers: _showStationMarkers,
-                onOpenTrip: _openTrip,
-              ),
+              child: TripMapCanvas(data: data, onOpenTrip: _openTrip),
             ),
           ],
         );
@@ -165,19 +177,15 @@ class _FilterBar extends StatelessWidget {
     required this.preset,
     required this.customRange,
     required this.data,
-    required this.showStationMarkers,
     required this.onPresetChanged,
     required this.onCustomRange,
-    required this.onShowStationMarkersChanged,
   });
 
   final _DatePreset preset;
   final DateTimeRange? customRange;
   final TripMapData data;
-  final bool showStationMarkers;
   final ValueChanged<_DatePreset> onPresetChanged;
   final VoidCallback onCustomRange;
-  final ValueChanged<bool> onShowStationMarkersChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -208,12 +216,6 @@ class _FilterBar extends StatelessWidget {
                       ),
                       selected: preset == _DatePreset.custom,
                       onSelected: (_) => onCustomRange(),
-                    ),
-                    const SizedBox(width: 12),
-                    Text('车站标记', style: Theme.of(context).textTheme.labelLarge),
-                    Switch(
-                      value: showStationMarkers,
-                      onChanged: onShowStationMarkersChanged,
                     ),
                   ],
                 ),

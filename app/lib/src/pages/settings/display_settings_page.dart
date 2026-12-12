@@ -101,7 +101,7 @@ class _MapCard extends StatelessWidget {
       builder: (context, _) {
         final settings = MapSettings.instance;
         return SettingsCard(
-          title: '底图显示层级',
+          title: '地图显示',
           icon: Icons.map_outlined,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -122,6 +122,15 @@ class _MapCard extends StatelessWidget {
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: const Icon(Icons.route_outlined),
+                title: const Text('按线路着色'),
+                subtitle: const Text('不同线路使用不同颜色；关闭时按经过次数着色'),
+                value: settings.colorByRoute,
+                onChanged: settings.setColorByRoute,
               ),
             ],
           ),

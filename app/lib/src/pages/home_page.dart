@@ -26,6 +26,7 @@ import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/achievement_service.dart';
 import 'package:raillog/src/services/entity_review_navigation.dart';
 import 'package:raillog/src/services/entity_review_service.dart';
+import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/notification_service.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/services/partner_application_service.dart';
@@ -1351,11 +1352,28 @@ class _HomeMapLayerState extends State<_HomeMapLayer> {
   Object? _error;
   int? _tripSignature;
   int _requestId = 0;
+  bool _colorByRoute = MapSettings.instance.colorByRoute;
 
   @override
   void initState() {
     super.initState();
     _load();
+    // 「按线路着色」要按线路拆开轨迹才能各段上色，切换时重算一次地图数据。
+    MapSettings.instance.addListener(_onMapSettingsChanged);
+  }
+
+  @override
+  void dispose() {
+    MapSettings.instance.removeListener(_onMapSettingsChanged);
+    super.dispose();
+  }
+
+  void _onMapSettingsChanged() {
+    // 其余显示设置由地图画布自己响应，这里只关心会影响分段方式的着色开关。
+    final colorByRoute = MapSettings.instance.colorByRoute;
+    if (colorByRoute == _colorByRoute) return;
+    _colorByRoute = colorByRoute;
+    if (mounted) setState(() {});
   }
 
   @override
@@ -1420,6 +1438,8 @@ class _HomeMapLayerState extends State<_HomeMapLayer> {
       source.coordinates,
       journeyStations: source.journeyStations,
       tracks: source.tracks,
+      // 按线路着色时不能跨线合并，否则一条跨线行程会被涂成同一种颜色。
+      mergeAcrossLines: !MapSettings.instance.colorByRoute,
     );
     return TripMapCanvas(
       data: data,
