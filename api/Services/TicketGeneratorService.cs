@@ -379,7 +379,8 @@ public sealed partial class TicketGeneratorService(
     private static string FormatSeatClass(string? value, string? rollingStock,
         string airConditioning)
     {
-        var seatClass = string.IsNullOrWhiteSpace(value) ? "未记录" : value.Trim();
+        var seatClass = SeatTypeDisplay.NormalizeSubstitute(
+            string.IsNullOrWhiteSpace(value) ? "未记录" : value.Trim());
         var air = TicketAirConditioningClassifier.Resolve(
             airConditioning, rollingStock, seatClass);
         var prefix = air switch

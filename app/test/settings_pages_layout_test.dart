@@ -72,7 +72,8 @@ void main() {
   testWidgets('外观与显示页渲染无异常', (tester) async {
     await pumpNarrow(tester, const DisplaySettingsPage());
     expect(find.text('跟随系统主题色'), findsOneWidget);
-    expect(find.text('底图显示层级'), findsOneWidget);
+    expect(find.text('地图显示'), findsOneWidget);
+    expect(find.text('按线路着色'), findsOneWidget);
     expect(tester.takeException(), isNull);
   }, timeout: const Timeout(Duration(seconds: 30)));
 

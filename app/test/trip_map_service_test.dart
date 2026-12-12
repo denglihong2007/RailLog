@@ -254,6 +254,40 @@ void main() {
       expect(byTrain['G12']!.ticketId, 77);
     });
 
+    test('counts how often each endpoint was departed from or arrived at', () {
+      final index = StationCoordinateIndex.fromCsv(csv);
+      final trips = [
+        _trip(id: 1, date: DateTime(2026, 1, 1)),
+        _trip(id: 2, date: DateTime(2026, 1, 2)),
+        _trip(
+          id: 3,
+          date: DateTime(2026, 1, 3),
+          fromStation: '上海虹桥站',
+          toStation: '北京站',
+        ),
+      ];
+
+      final data = TripMapService.buildData(trips, index);
+      final visits = {
+        for (final endpoint in data.endpoints)
+          endpoint.station: endpoint.visits,
+      };
+
+      // 圆圈半径按这个次数缩放：三次经过同一站，圆就比只经过一次的大。
+      expect(visits['北京站'], 3);
+      expect(visits['上海虹桥站'], 3);
+      // 点开车站要能列出这些行程，和点线路一样。
+      final beijing = data.endpoints.firstWhere(
+        (endpoint) => endpoint.station == '北京站',
+      );
+      expect(beijing.entries, hasLength(3));
+      expect(beijing.entries.map((entry) => entry.trainNumber), containsAll([
+        'G1',
+        'G2',
+        'G3',
+      ]));
+    });
+
     test('reports missing stations while retaining a drawable route', () {
       final index = StationCoordinateIndex.fromCsv(csv);
       final trip = _trip(
@@ -968,10 +1002,19 @@ void main() {
     expect(html, contains(r'\u003c/script>'));
     expect(html, contains(r'G1\u003cscript>'));
     expect(route.points.first.amapPosition[0], closeTo(116.4062, 0.001));
-    expect(html, contains("label.textContent = endpoint.station"));
-    expect(html, contains('markers/n/mark_r.png'));
-    expect(html, isNot(contains('dir-via-marker.png')));
-    expect(html, contains("offset: new AMap.Pixel(-13, -30)"));
+    // 车站圆点沿用动画地图的白底彩环样式，尺寸按到发次数对数增长；
+    // 站名不常显，点击圆点才弹出来。
+    expect(html, contains('new AMap.Marker'));
+    expect(html, contains('stationSize(endpoint.visits)'));
+    expect(html, contains('map-station-dot'));
+    expect(html, contains("dot.style.setProperty('--dot', color)"));
+    expect(html, contains("name.textContent = endpoint.station"));
+    // 点击车站列出经过的行程，行与线路弹窗共用同一套点击跳转。
+    expect(html, contains('appendEntryRow(list, entry, false)'));
+    expect(html, contains("' 次经过'"));
+    expect(html, contains('station-popup'));
+    expect(html, isNot(contains('markers/n/mark_r.png')));
+    expect(html, isNot(contains('label.textContent = endpoint.station')));
     expect(html, contains('pointer-events: none'));
     expect(html, contains('scrollWheel: true'));
     expect(html, contains('touchZoomCenter: 1'));
@@ -1037,6 +1080,10 @@ void main() {
     expect(html, contains('"color":"#FF0000"'));
     expect(html, contains('strokeColor: route.color'));
     expect(html, contains("route.color || directionColor(route.direction)"));
+    // 彩色线下面是浅色描边，并排的线路能分开。
+    // 彩线复刻动画地图的描边：白色衬底 7px，彩色线芯 4px。
+    expect(html, contains("strokeColor: '#FFFFFF'"));
+    expect(html, contains('strokeWeight: 7'));
   });
 
   group('buildAmapHtml 生成的脚本', () {
@@ -1282,10 +1329,7 @@ void main() {
       expect(html, contains('const playbackEnabled = true;'));
       expect(html, contains('map.setZoomAndCenter'));
       // 按线路着色的折线要收进 routePolylines，动画才能把它们压暗。
-      expect(
-        html,
-        contains('polylines.forEach((line) => routePolylines.push(line));'),
-      );
+      expect(html, contains('routePolylines.push(casing, line);'));
       expect(html, contains('strokeColor: route.color'));
       // 底部留出播放条的高度；比例尺和工具栏也要抬到播放条上面。
       expect(

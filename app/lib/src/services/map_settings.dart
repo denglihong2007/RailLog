@@ -84,6 +84,7 @@ class MapSettings extends ChangeNotifier {
   static const _displayModeKey = 'map_display_mode';
   static const _followModeKey = 'map_follow_mode';
   static const _autoZoomKey = 'map_auto_zoom';
+  static const _colorByRouteKey = 'map_color_by_route';
   static const _initialZoomKey = 'map_zoom_initial';
   static const _originZoomKey = 'map_zoom_origin';
   static const _terminalZoomKey = 'map_zoom_terminal';
@@ -100,6 +101,7 @@ class MapSettings extends ChangeNotifier {
   MapDisplayMode _displayMode = MapDisplayMode.animated;
   MapFollowMode _followMode = MapFollowMode.centered;
   bool _autoZoom = true;
+  bool _colorByRoute = false;
   // 播放前地图铺满整条线路；点播放后镜头拉到普通区间的视角。整条行程
   // 铺满时级别很低，列车周围只剩一条细线，所以默认再放大一倍。到站倍率
   // 是在这个视角上再乘的倍数，四倍左右才能把站场拉到看得清的尺度。
@@ -122,6 +124,9 @@ class MapSettings extends ChangeNotifier {
   MapFollowMode get followMode => _followMode;
 
   bool get autoZoom => _autoZoom;
+
+  /// 全量地图与主页地图是否按线路名分色。关闭时沿用按经过次数着色的脉冲线。
+  bool get colorByRoute => _colorByRoute;
 
   /// 播放后普通区间的缩放倍率，相对「整条行程铺满可见区域」的基准，
   /// 1 表示整条行程正好铺满；播放前的静止视角始终是整条线路。
@@ -164,6 +169,7 @@ class MapSettings extends ChangeNotifier {
       orElse: () => MapFollowMode.centered,
     );
     _autoZoom = preferences.getBool(_autoZoomKey) ?? true;
+    _colorByRoute = preferences.getBool(_colorByRouteKey) ?? false;
     _initialZoom = _clampZoom(
       preferences.getDouble(_initialZoomKey) ?? _initialZoom,
     );
@@ -220,6 +226,13 @@ class MapSettings extends ChangeNotifier {
     _autoZoom = value;
     notifyListeners();
     unawaited(_preferences?.setBool(_autoZoomKey, value));
+  }
+
+  void setColorByRoute(bool value) {
+    if (_colorByRoute == value) return;
+    _colorByRoute = value;
+    notifyListeners();
+    unawaited(_preferences?.setBool(_colorByRouteKey, value));
   }
 
   void setInitialZoom(double value) => _setZoom(

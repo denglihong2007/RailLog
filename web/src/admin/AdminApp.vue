@@ -8,6 +8,7 @@ import {
   Copy,
   Database,
   FileKey,
+  HandCoins,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -23,6 +24,7 @@ import { api, clearToken, readAdminName, readToken, storeAdminName, storeToken, 
 import LoginView from './components/LoginView.vue'
 import OverviewView from './components/OverviewView.vue'
 import AnnouncementsView from './components/AnnouncementsView.vue'
+import ContributorsView from './components/ContributorsView.vue'
 import NotificationsView from './components/NotificationsView.vue'
 import LeaderboardsView from './components/LeaderboardsView.vue'
 import ReviewsView from './components/ReviewsView.vue'
@@ -42,6 +44,7 @@ import { toast } from './toast'
 type ViewName =
   | 'overview'
   | 'announcements'
+  | 'contributors'
   | 'notifications'
   | 'leaderboards'
   | 'reviews'
@@ -93,6 +96,7 @@ const navGroups: NavGroup[] = [
     label: '内容运营',
     items: [
       { view: 'announcements', label: '公告管理', path: '/announcements', icon: Megaphone },
+      { view: 'contributors', label: '资金贡献者', path: '/contributors', icon: HandCoins },
       { view: 'notifications', label: '系统通知', path: '/notifications', icon: BellRing },
       { view: 'leaderboards', label: '排行榜', path: '/leaderboards', icon: Trophy },
       { view: 'reviews', label: '评价管理', path: '/reviews', icon: MessageSquareText },
@@ -122,6 +126,7 @@ const navGroups: NavGroup[] = [
 const titles: Record<ViewName, { title: string; subtitle: string }> = {
   overview: { title: '概览', subtitle: '站务数据、数据健康与最近动态' },
   announcements: { title: '公告管理', subtitle: '维护 App 主页轮播的系统公告' },
+  contributors: { title: '资金贡献者', subtitle: '维护鸣谢页的赞助者名单与累计金额，App 直接读取这里的数据' },
   notifications: { title: '系统通知', subtitle: '向全部或指定用户发送纯文字通知，写入其 App 收件箱' },
   leaderboards: { title: '排行榜', subtitle: '点选排行中的用户或行程，可直接定位并修正数据' },
   reviews: { title: '评价管理', subtitle: '检索、查看与删除用户评价及其回应，并查看评价用户排行' },
@@ -144,6 +149,7 @@ function parseRoute(): Route {
   const parts = path.split('/').filter(Boolean)
   const first = parts[0]
   if (first === 'announcements') return { view: 'announcements' }
+  if (first === 'contributors') return { view: 'contributors' }
   if (first === 'notifications') return { view: 'notifications' }
   if (first === 'leaderboards') return { view: 'leaderboards' }
   if (first === 'achievements') return { view: 'achievements' }
@@ -312,6 +318,7 @@ onBeforeUnmount(() => {
           @open-trip="(userId, tripId) => navigate(`/users/${userId}/trips?trip=${tripId}`)"
         />
         <AnnouncementsView v-else-if="route.view === 'announcements'" />
+        <ContributorsView v-else-if="route.view === 'contributors'" />
         <NotificationsView v-else-if="route.view === 'notifications'" />
         <LeaderboardsView
           v-else-if="route.view === 'leaderboards'"

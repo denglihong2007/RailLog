@@ -354,6 +354,18 @@ class ParseSourceTest(unittest.TestCase):
         self.assertEqual([(w.is_hsr, w.is_conventional) for w in restored], [(True, False), (False, True)])
         self.assertEqual(restored[0].coords, [(30.0, 104.0), (30.1, 104.0)])
 
+    def test_station_keys_map_line_depots_to_the_short_form(self) -> None:
+        # 客里表写「曹坊所」，OSM 的命名 junction 节点写「曹坊线路所」。
+        self.assertIn("曹坊所", builder._station_keys("曹坊线路所"))
+        self.assertIn("裕民所", builder._station_keys("裕民线路所"))
+        # 不能把「裕民线路所」也映射到「裕民」——那是云南的一个真实车站。
+        self.assertNotIn("裕民", builder._station_keys("裕民线路所"))
+
+    def test_construction_ways_count_as_fallback_rail(self) -> None:
+        self.assertTrue(geo.is_deprecated_rail({"railway": "construction"}))
+        self.assertTrue(geo.is_deprecated_rail({"railway": "abandoned"}))
+        self.assertFalse(geo.is_deprecated_rail({"railway": "rail"}))
+
     def test_deprecated_way_is_kept_but_never_preferred(self) -> None:
         # 改线后 OSM 留在原地的旧线：几何要留着当连接线，但它不是本线。
         way = builder.CachedWay(

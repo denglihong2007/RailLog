@@ -6,8 +6,8 @@ namespace RailLog.API.Services;
 
 /// <summary>
 /// 硬纸板票面的文案推导：席别、加快席别、经由换线站、有效期。
-/// 规则来自《仿硬纸板车票内容与版式说明 v1.1》，与车票样例.ai 的样张对照实现。
-/// 票价不做推算：全价与半价都直接使用行程记录的票价。
+/// 规则来自《仿硬纸板车票内容与版式说明 v1.1.02》，与车票样例.ai 的样张对照实现。
+/// 全价直接使用行程记录的票价；半价按说明的席别百分比表计算。
 /// </summary>
 internal static class CardboardTicketPolicy
 {
@@ -21,15 +21,15 @@ internal static class CardboardTicketPolicy
         bool showHalfPrice, string validityBasis, string airConditioning)
     {
         var seatType = TicketAirConditioningClassifier.StripPrefix(
-            NormalizeSeat(trip.SeatType));
+            SeatTypeDisplay.NormalizeSubstitute(NormalizeSeat(trip.SeatType)));
         var berth = ParseBerth(trip.SeatNumber);
         var seatKind = TicketAirConditioningClassifier.SeatKind(seatType);
         var air = ResolveAirConditioning(trip.RollingStock, seatType, airConditioning);
-        var trainNumber = TrainNumberClassifier.Normalize(trip.TrainNumber);
+        var trainNumber = RecognizeTrainNumber(trip.TrainNumber);
         var acceleration = ResolveAcceleration(trainNumber, travelDate);
         var seatClass = BuildSeatClass(seatType, berth, air.Field, acceleration.Field);
         var halfPrice = ResolveHalfPrice(trip.Price, seatType, berth, air, acceleration);
-        var validity = ResolveValidityDays(trip, validityBasis);
+        var validity = ResolveValidityDays(trip, validityBasis, travelDate);
 
         return new CardboardTicketData(
             seatClass,
@@ -66,36 +66,38 @@ internal static class CardboardTicketPolicy
         };
     }
 
-    // 加快等级按发车日期取「原字头」或「新字头」一列：2026-11-25 0 时起字母体系调整，
-    // 旧体系里的 T、K 是特快，新体系里的 T、K 已改作动车组字头，不能混用同一张表。
+    // v1.1.02：2026-11-25 之前出发用「原字头号段」，之后用「新字头号段」。
+    // 原号段里 Z/T/K/Y/N 整段是特快；纯数字 1-198 也是特快，201-598 与 1001-5998 是普快。
     private static Acceleration ResolveAcceleration(string trainNumber, DateTime travelDate)
     {
         var letters = new string(trainNumber.TakeWhile(char.IsAsciiLetter).ToArray())
             .ToUpperInvariant();
         var digits = new string(trainNumber.Skip(letters.Length)
             .TakeWhile(char.IsAsciiDigit).ToArray());
-        if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number))
-            return new Acceleration(string.Empty, 0);
+        var hasNumber = int.TryParse(
+            digits, NumberStyles.None, CultureInfo.InvariantCulture, out var number);
+        var beforeCutover = travelDate.Date < TrainNumberClassifier.ConventionalCutover;
 
-        if (letters.Length == 0)
+        if (beforeCutover)
         {
-            if (number is (>= 1001 and <= 5998) or (>= 101 and <= 298))
-                return new Acceleration("普快", 1);
-            return new Acceleration(string.Empty, 0);
-        }
-
-        if (travelDate < TrainNumberClassifier.ConventionalCutover)
-        {
-            if (letters is "Z" or "T" or "K" or "Y")
+            if (letters.Length == 0)
+            {
+                if (hasNumber && number is (>= 1001 and <= 5998) or (>= 201 and <= 598))
+                    return new Acceleration("普快", 1);
+                if (hasNumber && number is >= 1 and <= 198)
+                    return new Acceleration("特快", 2);
+                return new Acceleration(string.Empty, 0);
+            }
+            if (letters is "Z" or "T" or "K" or "Y" or "N")
                 return new Acceleration("特快", 2);
-            return letters is "G" or "D" or "C" or "S"
-                ? new Acceleration(string.Empty, 2)
-                : new Acceleration(string.Empty, 0);
+            if (letters is "G" or "D" or "C" or "S")
+                return new Acceleration(string.Empty, 2);
+            return new Acceleration(string.Empty, 0);
         }
 
-        if (letters == "V" && number is >= 6001 and <= 6998)
+        if (letters == "V" && hasNumber && number is >= 6001 and <= 6998)
             return new Acceleration("普快", 1);
-        if (letters == "V" && number is >= 7001 and <= 7998)
+        if (letters == "V" && hasNumber && number is >= 7001 and <= 7998)
             return new Acceleration(string.Empty, 0);
         if (letters is "Z" or "N" or "V" or "Y")
             return new Acceleration("特快", 2);
@@ -223,7 +225,8 @@ internal static class CardboardTicketPolicy
 
     // 有效期依据由用户在生成器设置里选：默认「实际」按发到日期算，
     // 「里程」沿用说明里的 2 日 + 每 500km 加 1 日（上限 9 日）。
-    private static int ResolveValidityDays(PublicTrip trip, string validityBasis)
+    private static int ResolveValidityDays(PublicTrip trip, string validityBasis,
+        DateTime travelDate)
     {
         if (string.Equals(validityBasis, "mileage", StringComparison.OrdinalIgnoreCase))
         {
@@ -233,14 +236,22 @@ internal static class CardboardTicketPolicy
             return Math.Clamp(mileageDays, 2, 9);
         }
 
-        var departure = trip.DepartureTime ?? trip.CreatedAt;
-        var arrival = trip.ArrivalTime ?? departure;
-        return Math.Clamp((arrival.Date - departure.Date).Days + 1, 1, 9);
+        var arrival = trip.ArrivalTime ?? travelDate;
+        return Math.Clamp((arrival.Date - travelDate.Date).Days + 1, 1, 9);
+    }
+
+    // 车次识别：遇到第一个斜杠（全角或半角）即截断，再过滤非西文字符。
+    // 例：V1296/7/6 → V1296；丰40022/3 → 40022。
+    private static string RecognizeTrainNumber(string trainNumber)
+    {
+        var separator = trainNumber.IndexOfAny(['/', '／']);
+        var value = separator >= 0 ? trainNumber[..separator] : trainNumber;
+        return new string(value.Where(char.IsAsciiLetterOrDigit).ToArray());
     }
 
     private static string FilterTrainNumber(string trainNumber)
     {
-        var filtered = new string(trainNumber.Where(char.IsAsciiLetterOrDigit).ToArray());
+        var filtered = RecognizeTrainNumber(trainNumber);
         return filtered.Length <= 5 ? filtered : filtered[^5..];
     }
 

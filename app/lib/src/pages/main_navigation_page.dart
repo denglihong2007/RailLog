@@ -45,6 +45,9 @@ class MainNavigationPage extends StatefulWidget {
 class _MainNavigationPageState extends State<MainNavigationPage> {
   int _currentIdx = 0;
   int _homeRefreshToken = 0;
+
+  /// 页面第一次被选中后才真正构建；之后一直留在树上（主页地图尤其不能再重建）。
+  final Set<int> _visitedPages = {0};
   late final List<Widget> _pages;
 
   @override
@@ -52,7 +55,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     super.initState();
     _pages = [
       HomePage(onAddTrip: _openAddTrip),
-      AddTripPage(onTripSaved: _showHomeAfterSave),
+      AddTripPage(key: UniqueKey(), onTripSaved: _showHomeAfterSave),
       const StatisticsPage(),
       const SettingsPage(),
     ];
@@ -87,7 +90,10 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
   /// 主页首屏没有行程时，用「添加第一段行程」直接切到录入页。
   void _openAddTrip() {
     if (_currentIdx == 1) return;
-    setState(() => _currentIdx = 1);
+    setState(() {
+      _currentIdx = 1;
+      _visitedPages.add(1);
+    });
   }
 
   void _showHomeAfterSave() {
@@ -95,6 +101,12 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
       _pages[0] = HomePage(
         onAddTrip: _openAddTrip,
         refreshToken: ++_homeRefreshToken,
+      );
+      // 页面现在常驻挂载，不会再因为切走而销毁。保存后换一个新 key，录入页
+      // 才会回到空白表单，而不是留着上一次填过的内容。
+      _pages[1] = AddTripPage(
+        key: UniqueKey(),
+        onTripSaved: _showHomeAfterSave,
       );
       _currentIdx = 0;
     });
@@ -123,19 +135,77 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
       selectedIndex: _currentIdx,
       onSelectedIndexChange: (index) {
         setState(() {
+          // 回到主页时自动刷新，不再提供手动刷新按钮。
+          if (index == 0 && _currentIdx != 0) {
+            _pages[0] = HomePage(
+              onAddTrip: _openAddTrip,
+              refreshToken: ++_homeRefreshToken,
+            );
+          }
           _currentIdx = index;
+          _visitedPages.add(index);
         });
       },
       destinations: _mainDestinations,
       body: SafeArea(
         bottom: false,
-        child: M3FadeThroughSwitcher(
-          child: KeyedSubtree(
-            key: ValueKey(_currentIdx),
-            child: _pages[_currentIdx],
-          ),
+        child: _KeepAlivePageStack(
+          index: _currentIdx,
+          pages: _pages,
+          visited: _visitedPages,
         ),
       ),
+    );
+  }
+}
+
+/// 四个主页面全部保持挂载，只对当前页做淡入淡出。
+///
+/// 主页现在是常驻地图：如果沿用 [AnimatedSwitcher] 的做法，切到录入/统计再
+/// 回来会销毁并重建 WebView，地图要重新装载一遍。这里改成「都活着、只切换
+/// 可见性」，返回主页时地图与滚动位置都还在原处。
+class _KeepAlivePageStack extends StatelessWidget {
+  const _KeepAlivePageStack({
+    required this.index,
+    required this.pages,
+    required this.visited,
+  });
+
+  final int index;
+  final List<Widget> pages;
+  final Set<int> visited;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    final duration = reduceMotion ? Duration.zero : m3MotionDuration;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        for (var pageIndex = 0; pageIndex < pages.length; pageIndex++)
+          IgnorePointer(
+            ignoring: pageIndex != index,
+            child: AnimatedOpacity(
+              opacity: pageIndex == index ? 1 : 0,
+              duration: duration,
+              curve: Easing.emphasizedDecelerate,
+              child: AnimatedScale(
+                scale: pageIndex == index ? 1 : 0.96,
+                duration: duration,
+                curve: Easing.emphasizedDecelerate,
+                // TickerMode 只包页面内容：如果连淡出动画一起停掉，离场页会
+                // 永远停在 opacity 1，盖住新页面。
+                child: TickerMode(
+                  enabled: pageIndex == index,
+                  child: visited.contains(pageIndex)
+                      ? pages[pageIndex]
+                      : const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -943,6 +943,76 @@ class JumpSnapTest(unittest.TestCase):
 # --------------------------------------------------------------------------
 
 
+class WeightedCandidateTest(unittest.TestCase):
+    """k-短路按长度枚举会漏掉「略长但贴线」的路，加权最短路把它补回来。"""
+
+    def setUp(self) -> None:
+        self.start = (30.0, 104.0)
+        self.end = (30.0, 104.3)
+        self.off_line = [(30.0, 104.0), (30.0, 104.15), (30.0, 104.3)]
+        self.preferred = [
+            (30.0, 104.0),
+            (30.05, 104.15),
+            (30.0, 104.3),
+        ]
+
+    def _graph(self):
+        return geo.build_graph(
+            [self.off_line, self.preferred],
+            [False, True],
+            ["联络线", "目标线"],
+        )
+
+    def test_weighted_path_is_added_even_with_k_one(self) -> None:
+        graph = self._graph()
+        projection = geo.Projection(30.0)
+
+        candidates, reason = geo.search_paths(
+            graph,
+            self.start,
+            self.end,
+            projection,
+            k=1,
+            extra_snaps=0,
+        )
+
+        self.assertIsNone(reason)
+
+        self.assertGreaterEqual(len(candidates), 2)
+        self.assertEqual(max(item.preferred_ratio for item in candidates), 1.0)
+
+    def test_plan_picks_the_on_line_path(self) -> None:
+        rail = geo.RailData(
+            lines=[self.off_line, self.preferred],
+            preferred=[False, True],
+            names=["联络线", "目标线"],
+        )
+
+        plan = geo.plan_leg(self.start, self.end, rail, geo.CONVENTIONAL)
+
+        self.assertTrue(plan.ok, plan.reason)
+        self.assertGreater(plan.preferred_ratio, 0.9)
+        self.assertGreater(plan.length_km, geo.path_length_km(self.off_line))
+
+    def test_circuitous_cheapest_does_not_fail_the_leg(self) -> None:
+        # 绕行线代价最低（更长但全在偏好线上），直线是备选；绕路护栏应当在
+        # 选择之前生效，改用几何正常的直线，而不是把整段判失败。
+        straight = [(30.0, 104.0), (30.0, 104.3)]
+        detour = [(30.0, 104.0), (30.5, 104.15), (30.0, 104.3)]
+        rail = geo.RailData(
+            lines=[straight, detour],
+            preferred=[False, True],
+            names=["联络线", "目标线"],
+        )
+
+        plan = geo.plan_leg(self.start, self.end, rail, geo.CONVENTIONAL)
+
+        self.assertTrue(plan.ok, plan.reason)
+        self.assertAlmostEqual(
+            plan.length_km, geo.path_length_km(straight), delta=0.05
+        )
+
+
 class DeprecatedFallbackTest(unittest.TestCase):
     """旧线只当第二遍的兜底：第一遍（不含旧线）不可信时才允许进图。"""
 

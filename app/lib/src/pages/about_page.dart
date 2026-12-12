@@ -1,24 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:raillog/src/models/financial_contributor.dart';
 import 'package:raillog/src/services/api_client.dart';
+import 'package:raillog/src/services/contributor_service.dart';
 import 'package:raillog/src/services/update_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/cached_avatar.dart';
+import 'package:raillog/src/widgets/leaderboard_row.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/update_prompt.dart';
 import 'package:url_launcher/url_launcher.dart';
-
-const _financialSponsors = [
-  '冰镇杨梅汁儿',
-  '星星不闪包退包换',
-  '依神Sh1on',
-  '枫糖',
-  '爱发电用户_vtDT',
-  '爱发电用户_9a6ec',
-  '爱发电用户_VPwv',
-  '晨晨酱',
-  '爱发电用户_9ec4e',
-  '爱发电用户_9a6ec'
-];
 
 class AboutPage extends StatefulWidget {
   const AboutPage({super.key});
@@ -29,6 +20,8 @@ class AboutPage extends StatefulWidget {
 
 class _AboutPageState extends State<AboutPage> {
   late final Future<PackageInfo> _packageInfo = PackageInfo.fromPlatform();
+  late final Future<List<FinancialContributor>> _contributors =
+      ContributorService.fetch();
   bool _checkingUpdate = false;
   String _updateSubtitle = '从 RailLog 云服务检查最新版本';
 
@@ -232,15 +225,26 @@ class _AboutPageState extends State<AboutPage> {
                     _AboutSection(
                       title: '鸣谢',
                       children: [
-                        _InfoTile(
-                          icon: Icons.money_outlined,
-                          title: '资金赞助者',
-                          subtitle: '感谢 ${_financialSponsors.length} 位赞助者的支持',
-                          onTap: () => Navigator.of(context).push<void>(
-                            m3PageRoute(
-                              builder: (_) => const _FinancialSponsorsPage(),
-                            ),
-                          ),
+                        FutureBuilder<List<FinancialContributor>>(
+                          future: _contributors,
+                          builder: (context, snapshot) {
+                            final subtitle = snapshot.hasData
+                                ? '感谢 ${snapshot.data!.length} 位赞助者的支持'
+                                : snapshot.hasError
+                                ? '暂时无法读取赞助者名单'
+                                : '正在读取赞助者名单';
+                            return _InfoTile(
+                              icon: Icons.money_outlined,
+                              title: '资金赞助者',
+                              subtitle: subtitle,
+                              onTap: () => Navigator.of(context).push<void>(
+                                m3PageRoute(
+                                  builder: (_) =>
+                                      const _FinancialSponsorsPage(),
+                                ),
+                              ),
+                            );
+                          },
                         ),
                         const _InfoTile(
                           icon: Icons.emoji_events_outlined,
@@ -319,8 +323,19 @@ class _InfoTile extends StatelessWidget {
   }
 }
 
-class _FinancialSponsorsPage extends StatelessWidget {
+class _FinancialSponsorsPage extends StatefulWidget {
   const _FinancialSponsorsPage();
+
+  @override
+  State<_FinancialSponsorsPage> createState() => _FinancialSponsorsPageState();
+}
+
+class _FinancialSponsorsPageState extends State<_FinancialSponsorsPage> {
+  late Future<List<FinancialContributor>> _future = ContributorService.fetch();
+
+  void _reload() {
+    setState(() => _future = ContributorService.fetch(forceRefresh: true));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -332,14 +347,103 @@ class _FinancialSponsorsPage extends StatelessWidget {
             constraints: const BoxConstraints(
               maxWidth: AppLayout.contentMaxWidth,
             ),
-            child: ListView.separated(
-              padding: AppSpacing.page,
-              itemCount: _financialSponsors.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (context, index) =>
-                  ListTile(title: Text(_financialSponsors[index])),
+            child: FutureBuilder<List<FinancialContributor>>(
+              future: _future,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return _SponsorLoadError(onRetry: _reload);
+                }
+                final sponsors =
+                    snapshot.data ?? const <FinancialContributor>[];
+                if (sponsors.isEmpty) {
+                  return const Center(child: Text('暂无赞助者'));
+                }
+                return ListView(
+                  padding: AppSpacing.page,
+                  children: _buildRows(sponsors),
+                );
+              },
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildRows(List<FinancialContributor> sponsors) {
+    final rows = <Widget>[];
+    var rank = 0;
+    double? previousAmount;
+    for (var index = 0; index < sponsors.length; index++) {
+      final sponsor = sponsors[index];
+      if (sponsor.amount != previousAmount) {
+        rank = index + 1;
+        previousAmount = sponsor.amount;
+      }
+      if (index > 0) rows.add(const SizedBox(height: 8));
+      rows.add(_SponsorRow(rank: rank, sponsor: sponsor));
+    }
+    return rows;
+  }
+}
+
+class _SponsorRow extends StatelessWidget {
+  const _SponsorRow({required this.rank, required this.sponsor});
+
+  final int rank;
+  final FinancialContributor sponsor;
+
+  @override
+  Widget build(BuildContext context) {
+    final since = sponsor.since;
+    final userId = sponsor.userId;
+    return LeaderboardRow(
+      rank: rank,
+      avatar: CachedAvatar(
+        name: sponsor.name,
+        imageUrl: sponsor.avatarUrl,
+        size: 40,
+      ),
+      title: sponsor.name,
+      subtitle: since == null ? null : '自 $since 起支持',
+      value: '¥${sponsor.amount.toStringAsFixed(2)}',
+      onTap: userId == null
+          ? null
+          : () => Navigator.of(
+              context,
+            ).pushNamed('/users/${Uri.encodeComponent(userId)}'),
+    );
+  }
+}
+
+class _SponsorLoadError extends StatelessWidget {
+  const _SponsorLoadError({required this.onRetry});
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Padding(
+        padding: AppSpacing.page,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('无法读取赞助者名单', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            Text(
+              '请检查网络连接后重试',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.tonal(onPressed: onRetry, child: const Text('重试')),
+          ],
         ),
       ),
     );

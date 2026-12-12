@@ -53,6 +53,27 @@ export interface AnnouncementInput {
   sortOrder: number
 }
 
+export interface AdminFinancialContributor {
+  id: string
+  name: string
+  amount: number
+  since: string | null
+  userId: string | null
+  avatarUrl: string | null
+  isActive: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface FinancialContributorInput {
+  id?: string | null
+  name: string
+  amount: number
+  since: string | null
+  userId: string | null
+  isActive: boolean
+}
+
 export interface AdminNotificationResult {
   recipientCount: number
 }
@@ -737,6 +758,20 @@ export const api = {
   },
   deleteAnnouncement(id: string) {
     return request<void>(`/api/admin/announcements/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+  },
+  contributors() {
+    return request<AdminFinancialContributor[]>('/api/admin/contributors')
+  },
+  saveContributor(input: FinancialContributorInput) {
+    return request<AdminFinancialContributor>('/api/admin/contributors', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    })
+  },
+  deleteContributor(id: string) {
+    return request<void>(`/api/admin/contributors/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     })
   },

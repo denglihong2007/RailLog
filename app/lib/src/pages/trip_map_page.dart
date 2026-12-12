@@ -1,12 +1,10 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:raillog/src/models/journey_stations.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/map_settings.dart';
-import 'package:raillog/src/services/rail_track_service.dart';
-import 'package:raillog/src/services/route_service.dart';
 import 'package:raillog/src/services/trip_map_service.dart';
-import 'package:raillog/src/widgets/trip_map_webview.dart';
+import 'package:raillog/src/services/trip_map_source.dart';
+import 'package:raillog/src/widgets/trip_map_canvas.dart';
 
 enum _DatePreset { all, thisYear, recentYear, custom }
 
@@ -31,17 +29,16 @@ class TripMapPage extends StatefulWidget {
 }
 
 class _TripMapPageState extends State<TripMapPage> {
-  late Future<_MapSourceData> _sourceFuture;
+  late Future<TripMapSourceData> _sourceFuture;
   _DatePreset _preset = _DatePreset.all;
   DateTimeRange? _customRange;
-  bool _showStationMarkers = true;
+  bool _colorByRoute = MapSettings.instance.colorByRoute;
 
   @override
   void initState() {
     super.initState();
     _sourceFuture = _loadSource();
-    // 底图显示层级（文字标注、POI）改在设置里，回到地图要立刻生效，
-    // 不能等下次重新打开页面。
+    // 「按线路着色」要按线路拆开轨迹才能各段上色，切换时重算一次地图数据。
     MapSettings.instance.addListener(_onMapSettingsChanged);
   }
 
@@ -52,32 +49,16 @@ class _TripMapPageState extends State<TripMapPage> {
   }
 
   void _onMapSettingsChanged() {
+    // 其余显示设置由地图画布自己响应，这里只关心会影响分段方式的着色开关。
+    final colorByRoute = MapSettings.instance.colorByRoute;
+    if (colorByRoute == _colorByRoute) return;
+    _colorByRoute = colorByRoute;
     if (mounted) setState(() {});
   }
 
-  Future<_MapSourceData> _loadSource() async {
+  Future<TripMapSourceData> _loadSource() async {
     final trips = widget.trips ?? await DbHelper.instance.getAllTrips();
-    // 轨道折线是可选增强：读不到也不影响地图，站间退回直线。
-    final results = await Future.wait([
-      RouteService.resolveTripStations(trips),
-      RailTrackService.loadData().catchError(
-        (_) => const RailTrackData.empty(),
-      ),
-      TripMapService.loadCoordinatesCsv(),
-    ]);
-    final railData = results[1] as RailTrackData;
-    return _MapSourceData(
-      trips: trips,
-      // rail_tracks.db 的 stations 表是权威：它已按线路几何消歧过同名车站，无条件
-      // 采信（见 StationCoordinateIndex.fromSources）。coordinates.csv 只补它没有的
-      // 站；没有管线数据时 stations 为空，等价于只用 CSV。
-      coordinates: StationCoordinateIndex.fromSources(
-        railData.stations.all,
-        results[2] as String,
-      ),
-      journeyStations: results[0] as Map<String, JourneyStations>,
-      tracks: railData.tracks,
-    );
+    return loadTripMapSourceData(trips);
   }
 
   Future<void> _retry() async {
@@ -98,18 +79,18 @@ class _TripMapPageState extends State<TripMapPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('地图')),
-    body: FutureBuilder<_MapSourceData>(
+    body: FutureBuilder<TripMapSourceData>(
       future: _sourceFuture,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return _MapStatus(
+          return TripMapStatus(
             icon: Icons.error_outline,
             message: '读取行程地图失败',
             onRetry: _retry,
           );
         }
         if (!snapshot.hasData) {
-          return const _MapStatus(message: '正在生成铁路行程轨迹');
+          return const TripMapStatus(message: '正在生成铁路行程轨迹');
         }
 
         final range = _selectedRange();
@@ -118,50 +99,24 @@ class _TripMapPageState extends State<TripMapPage> {
           snapshot.data!.coordinates,
           journeyStations: snapshot.data!.journeyStations,
           tracks: snapshot.data!.tracks,
+          // 按线路着色时不能跨线合并，否则一条跨线行程会被涂成同一种颜色。
+          mergeAcrossLines: !MapSettings.instance.colorByRoute,
           start: range?.start,
           endExclusive: range == null
               ? null
               : DateTime(range.end.year, range.end.month, range.end.day + 1),
         );
-        final theme = Theme.of(context);
-        final isDark = theme.brightness == Brightness.dark;
         return Column(
           children: [
             _FilterBar(
               preset: _preset,
               customRange: _customRange,
               data: data,
-              showStationMarkers: _showStationMarkers,
               onPresetChanged: (preset) => setState(() => _preset = preset),
               onCustomRange: () => _selectCustomRange(snapshot.data!.trips),
-              onShowStationMarkersChanged: (value) =>
-                  setState(() => _showStationMarkers = value),
             ),
             Expanded(
-              child: data.tripCount == 0
-                  ? const _MapStatus(
-                      icon: Icons.route_outlined,
-                      message: '所选日期内没有铁路行程',
-                    )
-                  : data.routes.isEmpty
-                  ? _MapStatus(
-                      icon: Icons.location_off_outlined,
-                      message: data.missingViaRouteCount == data.tripCount
-                          ? '所选行程缺少经由线路，无法绘制'
-                          : '所选行程的车站暂时无法定位',
-                    )
-                  : TripMapWebView(
-                      backgroundColor: theme.colorScheme.surface,
-                      onOpenTrip: _openTrip,
-                      html: buildAmapHtml(
-                        data.routes,
-                        darkMode: isDark,
-                        backgroundColor: _cssColor(theme.colorScheme.surface),
-                        showStationMarkers: _showStationMarkers,
-                        endpoints: data.endpoints,
-                        detailLevel: MapSettings.instance.detailLevel,
-                      ),
-                    ),
+              child: TripMapCanvas(data: data, onOpenTrip: _openTrip),
             ),
           ],
         );
@@ -217,38 +172,20 @@ class _TripMapPageState extends State<TripMapPage> {
   }
 }
 
-class _MapSourceData {
-  const _MapSourceData({
-    required this.trips,
-    required this.coordinates,
-    required this.journeyStations,
-    required this.tracks,
-  });
-
-  final List<TripRecord> trips;
-  final StationCoordinateIndex coordinates;
-  final Map<String, JourneyStations> journeyStations;
-  final RailTrackIndex tracks;
-}
-
 class _FilterBar extends StatelessWidget {
   const _FilterBar({
     required this.preset,
     required this.customRange,
     required this.data,
-    required this.showStationMarkers,
     required this.onPresetChanged,
     required this.onCustomRange,
-    required this.onShowStationMarkersChanged,
   });
 
   final _DatePreset preset;
   final DateTimeRange? customRange;
   final TripMapData data;
-  final bool showStationMarkers;
   final ValueChanged<_DatePreset> onPresetChanged;
   final VoidCallback onCustomRange;
-  final ValueChanged<bool> onShowStationMarkersChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -279,12 +216,6 @@ class _FilterBar extends StatelessWidget {
                       ),
                       selected: preset == _DatePreset.custom,
                       onSelected: (_) => onCustomRange(),
-                    ),
-                    const SizedBox(width: 12),
-                    Text('车站标记', style: Theme.of(context).textTheme.labelLarge),
-                    Switch(
-                      value: showStationMarkers,
-                      onChanged: onShowStationMarkersChanged,
                     ),
                   ],
                 ),
@@ -320,40 +251,5 @@ class _FilterBar extends StatelessWidget {
   );
 }
 
-class _MapStatus extends StatelessWidget {
-  const _MapStatus({required this.message, this.icon, this.onRetry});
-
-  final String message;
-  final IconData? icon;
-  final Future<void> Function()? onRetry;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon == null)
-            const CircularProgressIndicator()
-          else
-            Icon(icon, size: 40, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(height: 12),
-          Text(message, textAlign: TextAlign.center),
-          if (onRetry != null) ...[
-            const SizedBox(height: 16),
-            FilledButton.tonal(onPressed: onRetry, child: const Text('重试')),
-          ],
-        ],
-      ),
-    ),
-  );
-}
-
 String _date(DateTime date) =>
     '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-
-String _cssColor(Color color) {
-  final value = color.toARGB32().toRadixString(16).padLeft(8, '0');
-  return '#${value.substring(2)}';
-}

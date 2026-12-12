@@ -51,10 +51,21 @@ class TripMapTripRef {
 }
 
 class TripMapEndpoint {
-  const TripMapEndpoint({required this.station, required this.coordinate});
+  const TripMapEndpoint({
+    required this.station,
+    required this.coordinate,
+    this.visits = 1,
+    this.entries = const [],
+  });
 
   final String station;
   final StationCoordinate coordinate;
+
+  /// 在这个站始发或终到的行程数，地图上的圆点按它放大。
+  final int visits;
+
+  /// 在这个站始发或终到的行程，点击圆点时按时间倒序列出。
+  final List<TripMapRouteEntry> entries;
 }
 
 class TripMapRoute {
@@ -379,8 +390,30 @@ class TripMapService {
       }
       if (locatedStations.length < 2) continue;
       mappedTripCount++;
-      _addEndpoint(endpoints, trip.fromStation, coordinates);
-      _addEndpoint(endpoints, trip.toStation, coordinates);
+      _addEndpoint(
+        endpoints,
+        trip.fromStation,
+        coordinates,
+        entry: TripMapRouteEntry(
+          trainNumber: trip.trainNumber.trim(),
+          departureDate: trip.departureTime,
+          direction: TripMapDirection.direction1,
+          tripId: trip.id,
+          ticketId: trip.ticketId,
+        ),
+      );
+      _addEndpoint(
+        endpoints,
+        trip.toStation,
+        coordinates,
+        entry: TripMapRouteEntry(
+          trainNumber: trip.trainNumber.trim(),
+          departureDate: trip.departureTime,
+          direction: TripMapDirection.direction2,
+          tripId: trip.id,
+          ticketId: trip.ticketId,
+        ),
+      );
 
       for (var index = 0; index < locatedStations.length - 1; index++) {
         final from = locatedStations[index];
@@ -481,6 +514,7 @@ String buildAmapHtml(
   required bool darkMode,
   required String backgroundColor,
   required bool showStationMarkers,
+  bool showLegend = true,
   List<TripMapEndpoint> endpoints = const [],
   MapDetailLevel detailLevel = MapDetailLevel.normal,
   bool colorByRoute = false,
@@ -489,6 +523,10 @@ String buildAmapHtml(
 
   /// 是否带播放器（播放条、列车图标、帧循环）。静态地图传 false。
   bool playback = true,
+
+  /// `setFitView` 的 [上, 下, 左, 右] 留白。主页的折叠面板会盖住地图下沿，
+  /// 需要把这段高度让出来；不传时按是否带播放条取默认值。
+  List<int>? fitPadding,
   NonStopStationDisplay nonStopDisplay = NonStopStationDisplay.normal,
 
   MapFollowMode followMode = MapFollowMode.off,
@@ -536,12 +574,25 @@ String buildAmapHtml(
   ).replaceAll('<', r'\u003c');
   final endpointJson = jsonEncode(
     endpoints
-        .map(
-          (endpoint) => {
+        .map((endpoint) {
+          final entries = [...endpoint.entries]
+            ..sort((a, b) => b.departureDate.compareTo(a.departureDate));
+          return {
             'station': endpoint.station,
             'position': endpoint.coordinate.amapPosition,
-          },
-        )
+            'visits': endpoint.visits,
+            'entries': [
+              for (final entry in entries)
+                {
+                  'trainNumber': entry.trainNumber,
+                  'departureDate': _dateOnly(entry.departureDate),
+                  'direction': entry.direction.name,
+                  'tripId': entry.tripId,
+                  'ticketId': entry.ticketId,
+                },
+            ],
+          };
+        })
         .toList(),
   ).replaceAll('<', r'\u003c');
   // 动画数据只在详情页的地图上启用；不传时整段播放 UI 都不生成，
@@ -696,7 +747,8 @@ String buildAmapHtml(
   // 只有带播放器的动画地图才有压在底部的播放条；静态地图沿用了同一份动画
   // 数据，但条子不显示，留白和控件就不能替一条不存在的条子让位。
   final hasPlaybackBar = animation != null && playback;
-  final fitPadding = hasPlaybackBar ? '[48, 150, 48, 48]' : '[48, 48, 48, 48]';
+  final resolvedFitPadding =
+      '[${(fitPadding ?? (hasPlaybackBar ? <int>[48, 150, 48, 48] : <int>[48, 48, 48, 48])).join(', ')}]';
   // 播放条同样压住左下角的比例尺和右下角的工具栏，把它们抬到条子上面。
   // 不留播放条时保持原来的控件参数，避免动到全量地图的观感。
   final scaleControl = hasPlaybackBar
@@ -708,6 +760,15 @@ String buildAmapHtml(
   final playbackScript = animation == null
       ? ''
       : _buildAnimationScript(animationJson, playback);
+  // 主页地图的面板会盖住大部分底图，左上角的图例既挤又没意义。
+  final legendMarkup = showLegend
+      ? '''<div class="map-legend" aria-hidden="true">
+    <span class="map-legend-title">经过次数</span>
+    <span class="map-legend-item"><i class="map-legend-sample sample-low"></i>少</span>
+    <span class="map-legend-item"><i class="map-legend-sample sample-high"></i>多</span>
+  </div>
+  '''
+      : '';
 
   return '''<!doctype html>
 <html lang="zh-CN">
@@ -728,6 +789,14 @@ String buildAmapHtml(
     .route-popup-row strong { overflow: hidden; text-overflow: ellipsis; }
     .route-popup-row span { color: rgba(255,255,255,.76); }
     .route-popup-row .open-hint { color: rgba(255,255,255,.5); text-align: right; font-size: 14px; line-height: 1; }
+    /* 车站圆点直接沿用动画地图的样式：白底彩环加中心点，点击弹出站名与行程。 */
+    .station-popup-head { padding: 3px 5px 5px; margin-bottom: 2px; border-bottom: 1px solid rgba(255,255,255,.14); }
+    .station-popup-head strong { font-size: 13px; }
+    .station-popup-head span { margin-left: 6px; color: rgba(255,255,255,.62); font-size: 11px; }
+    /* 车站圆点直接沿用动画地图的样式：白底彩环加中心点，点击弹出站名。 */
+    .map-station-hit { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; cursor: pointer; }
+    .map-station-dot { position: relative; display: block; box-sizing: border-box; border: 1.5px solid var(--dot, #0E1A24); border-radius: 50%; background: #FFF; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+    .map-station-dot-core { position: absolute; top: 50%; left: 50%; width: 4.5px; height: 4.5px; margin: -2.25px 0 0 -2.25px; border-radius: 50%; background: var(--dot, #0E1A24); }
     .map-legend { position: absolute; top: 12px; left: 12px; z-index: 30; display: flex; align-items: center; gap: 10px; padding: 5px 9px; border-radius: 4px; box-shadow: 0 1px 6px rgba(0,0,0,.25); font: 11px/1.2 sans-serif; pointer-events: none; background: ${darkMode ? 'rgba(10,16,22,.74)' : 'rgba(255,255,255,.9)'}; color: ${darkMode ? '#FFF' : 'rgba(10,16,22,.78)'}; }
     .map-legend-title { opacity: .72; }
     .map-legend-item { display: inline-flex; align-items: center; gap: 4px; }
@@ -738,12 +807,7 @@ $animationCss$playbackThemeCss  </style>
 </head>
 <body>
   <div id="map"></div>
-$animationMarkup  <div class="map-legend" aria-hidden="true">
-    <span class="map-legend-title">经过次数</span>
-    <span class="map-legend-item"><i class="map-legend-sample sample-low"></i>少</span>
-    <span class="map-legend-item"><i class="map-legend-sample sample-high"></i>多</span>
-  </div>
-  <script src="$apiBaseUrl/api/amap/sdk/maps.js"></script>
+$animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></script>
   <script src="$apiBaseUrl/api/amap/sdk/loca.js"></script>
   <script>
     const routes = $routeJson;
@@ -832,24 +896,37 @@ $animationMarkup  <div class="map-legend" aria-hidden="true">
         geometry: { type: 'LineString', coordinates: line.coordinates }
       })));
       if (colorByRoute) {
-        // 单趟行程的地图：每段折线直接使用简图里同一条线路的颜色（实线），
-        // 不再按经过次数做脉冲着色。地图内的「经过次数」图例也随之隐藏，
-        // 线路颜色与里程由地图下方的图例说明。
+        // 按线路着色的地图：每条线路一条实线，底下垫一圈浅色描边，并排的
+        // 多条线也能分开。上下行共用同一条中心线，不再把同一条几何叠画两遍。
         const legend = document.querySelector('.map-legend');
         if (legend) legend.style.display = 'none';
-        const polylines = routes.flatMap((route) => routeLines(route).map((line) =>
-          new AMap.Polyline({
-            path: line.coordinates,
+        const polylines = [];
+        routes.forEach((route) => {
+          if (!route.coordinates.length) return;
+          const casing = new AMap.Polyline({
+            path: route.coordinates,
+            strokeColor: '#FFFFFF',
+            strokeOpacity: 0.38,
+            strokeWeight: 7,
+            lineJoin: 'round',
+            lineCap: 'round',
+            zIndex: 10,
+            bubble: false
+          });
+          const line = new AMap.Polyline({
+            path: route.coordinates,
             strokeColor: route.color || directionColor(route.direction),
-            strokeOpacity: 0.95,
-            strokeWeight: 5,
+            strokeOpacity: 1,
+            strokeWeight: 4,
             lineJoin: 'round',
             lineCap: 'round',
             zIndex: 11,
             bubble: false
-          })));
+          });
+          routePolylines.push(casing, line);
+          polylines.push(casing, line);
+        });
         map.add(polylines);
-        polylines.forEach((line) => routePolylines.push(line));
       } else {
         const source = new Loca.GeoJSONSource({
           data: { type: 'FeatureCollection', features }
@@ -899,6 +976,48 @@ $animationMarkup  <div class="map-legend" aria-hidden="true">
         loca.animate.start();
       }
 
+      // 有 id 才能跳到行程详情：自己的行程用本地 id，他人主页的公开行程用
+      // 票据 id，由 Flutter 那侧按来源决定打开哪一种详情页。线路与车站共用
+      // 同一种行。
+      const appendEntryRow = (list, entry, colored) => {
+        const row = document.createElement('div');
+        const canOpen = tripLinks &&
+          (entry.tripId != null || entry.ticketId != null);
+        row.className = canOpen ? 'route-popup-row is-link' : 'route-popup-row';
+        const train = document.createElement('strong');
+        train.textContent = entry.trainNumber || '未填写车次';
+        const date = document.createElement('span');
+        date.textContent = entry.departureDate;
+        if (colored) {
+          date.style.color = directionColor(entry.direction);
+          train.style.color = directionColor(entry.direction);
+        }
+        row.append(train, date);
+        if (canOpen) {
+          row.tabIndex = 0;
+          const hint = document.createElement('span');
+          hint.className = 'open-hint';
+          hint.textContent = '›';
+          row.append(hint);
+          const openTrip = () => postToHost({
+            type: 'openTrip',
+            tripId: entry.tripId,
+            ticketId: entry.ticketId
+          });
+          row.addEventListener('click', (clickEvent) => {
+            clickEvent.stopPropagation();
+            openTrip();
+          });
+          row.addEventListener('keydown', (keyEvent) => {
+            if (keyEvent.key === 'Enter' || keyEvent.key === ' ') {
+              keyEvent.preventDefault();
+              openTrip();
+            }
+          });
+        }
+        list.append(row);
+      };
+
       // Loca renders the animated line but does not expose a consistent hit
       // target across WebView platforms. Add a transparent, wider AMap
       // polyline for reliable click handling.
@@ -930,44 +1049,7 @@ $animationMarkup  <div class="map-legend" aria-hidden="true">
           }
           const list = document.createElement('div');
           list.className = 'route-popup-list';
-          route.entries.forEach((entry) => {
-            const row = document.createElement('div');
-            // 有 id 才能跳到行程详情：自己的行程用本地 id，他人主页的公开行程用
-            // 票据 id，由 Flutter 那侧按来源决定打开哪一种详情页。
-            const canOpen = tripLinks &&
-              (entry.tripId != null || entry.ticketId != null);
-            row.className = canOpen ? 'route-popup-row is-link' : 'route-popup-row';
-            const train = document.createElement('strong');
-            train.textContent = entry.trainNumber || '未填写车次';
-            const date = document.createElement('span');
-            date.textContent = entry.departureDate;
-            date.style.color = directionColor(entry.direction);
-            train.style.color = directionColor(entry.direction);
-            row.append(train, date);
-            if (canOpen) {
-              row.tabIndex = 0;
-              const hint = document.createElement('span');
-              hint.className = 'open-hint';
-              hint.textContent = '›';
-              row.append(hint);
-              const openTrip = () => postToHost({
-                type: 'openTrip',
-                tripId: entry.tripId,
-                ticketId: entry.ticketId
-              });
-              row.addEventListener('click', (clickEvent) => {
-                clickEvent.stopPropagation();
-                openTrip();
-              });
-              row.addEventListener('keydown', (keyEvent) => {
-                if (keyEvent.key === 'Enter' || keyEvent.key === ' ') {
-                  keyEvent.preventDefault();
-                  openTrip();
-                }
-              });
-            }
-            list.append(row);
-          });
+          route.entries.forEach((entry) => appendEntryRow(list, entry, true));
           list.addEventListener('wheel', (wheelEvent) => wheelEvent.stopPropagation(), { passive: true });
           if (!route.entries.length) list.textContent = '未填写车次';
           content.append(list);
@@ -985,31 +1067,88 @@ $animationMarkup  <div class="map-legend" aria-hidden="true">
       map.add(hitLines);
 
       ${showStationMarkers ? '''const endpoints = $endpointJson;
+      const endpointMaxVisits = endpoints.reduce(
+        (max, endpoint) => Math.max(max, Number(endpoint.visits) || 1), 1);
+      // 车站圆点沿用动画地图的外观，直径随「始发/终到」次数按对数增长，
+      // 并夹在固定上下限内。站名不常显，点击圆点才弹出来。
+      const stationSize = (visits) => {
+        const value = Math.max(1, Number(visits) || 1);
+        const maxValue = Math.max(1, endpointMaxVisits);
+        const minSize = 10;
+        const maxSize = 14;
+        if (maxValue <= 1) return minSize;
+        const ratio = Math.log(value) / Math.log(maxValue);
+        return Math.min(maxSize, Math.max(minSize, minSize + (maxSize - minSize) * ratio));
+      };
+      const positionsEqual = (a, b) => Array.isArray(a) && Array.isArray(b) &&
+        Math.abs(a[0] - b[0]) < 0.000001 && Math.abs(a[1] - b[1]) < 0.000001;
+      // 圆点颜色跟着经过这个站的线路走；按线路着色关闭时退回中性的强调色。
+      const lineColorAt = (position) => {
+        for (const route of routes) {
+          if (!route.color) continue;
+          if (positionsEqual(route.fromPosition, position) ||
+              positionsEqual(route.toPosition, position)) {
+            return route.color;
+          }
+        }
+        return null;
+      };
       const markers = endpoints.map((endpoint) => {
-        const label = document.createElement('span');
-            label.textContent = endpoint.station;
-        return new AMap.Marker({
+        const color = lineColorAt(endpoint.position) ||
+          '${darkMode ? '#ECFFB1' : '#7A4B00'}';
+        const size = stationSize(endpoint.visits);
+        const hit = document.createElement('span');
+        hit.className = 'map-station-hit';
+        const dot = document.createElement('span');
+        dot.className = 'map-station-dot';
+        dot.style.width = size + 'px';
+        dot.style.height = size + 'px';
+        dot.style.setProperty('--dot', color);
+        const core = document.createElement('span');
+        core.className = 'map-station-dot-core';
+        dot.append(core);
+        hit.append(dot);
+        const marker = new AMap.Marker({
           position: new AMap.LngLat(endpoint.position[0], endpoint.position[1]),
-          icon: new AMap.Icon({
-            size: new AMap.Size(25, 34),
-            image: 'https://webapi.amap.com/theme/v1.3/markers/n/mark_r.png',
-            imageSize: new AMap.Size(25, 34)
-          }),
-          offset: new AMap.Pixel(-13, -30),
-          label: {
-            content: label.outerHTML,
-            direction: 'right',
-            offset: new AMap.Pixel(8, 0)
-          },
-          zIndex: 20
+          content: hit,
+          anchor: 'center',
+          zIndex: 20,
+          bubble: false
         });
+        marker.on('click', () => {
+          const content = document.createElement('div');
+          content.className = 'route-popup';
+          const head = document.createElement('div');
+          head.className = 'station-popup-head';
+          const name = document.createElement('strong');
+          name.textContent = endpoint.station;
+          const count = document.createElement('span');
+          count.textContent = (endpoint.entries ? endpoint.entries.length : 0) + ' 次经过';
+          head.append(name, count);
+          content.append(head);
+          const list = document.createElement('div');
+          list.className = 'route-popup-list';
+          const entries = endpoint.entries || [];
+          entries.forEach((entry) => appendEntryRow(list, entry, false));
+          if (!entries.length) list.textContent = '未填写车次';
+          list.addEventListener('wheel', (wheelEvent) => wheelEvent.stopPropagation(), { passive: true });
+          content.append(list);
+          new AMap.InfoWindow({
+            isCustom: true,
+            autoMove: true,
+            closeWhenClickMap: true,
+            content: content,
+            offset: new AMap.Pixel(0, -8)
+          }).open(map, endpoint.position);
+        });
+        return marker;
       });
       map.add(markers);''' : ''}
 
       // 默认视角要装得下整条轨迹。内嵌 WebView 在脚本刚执行时容器可能还没
       // 拿到最终尺寸，setFitView 会按错误视口计算缩放，所以布局完成后再套一次；
       // 窗口尺寸变化时也重新套。
-      const fitRoute = () => map.setFitView(hitLines, false, $fitPadding);
+      const fitRoute = () => map.setFitView(hitLines, false, $resolvedFitPadding);
       fitRoute();
       setTimeout(fitRoute, 200);
       window.addEventListener('resize', fitRoute);
@@ -2344,16 +2483,26 @@ bool _sameCoordinate(StationCoordinate a, StationCoordinate b) =>
 void _addEndpoint(
   Map<String, TripMapEndpoint> endpoints,
   String station,
-  StationCoordinateIndex coordinates,
-) {
+  StationCoordinateIndex coordinates, {
+  required TripMapRouteEntry entry,
+}) {
   final coordinate = coordinates.find(station);
   if (coordinate == null) return;
   final key =
       '${station.trim()}|${coordinate.latitude}|${coordinate.longitude}';
-  endpoints.putIfAbsent(
-    key,
-    () => TripMapEndpoint(station: station, coordinate: coordinate),
-  );
+  final existing = endpoints[key];
+  endpoints[key] = existing == null
+      ? TripMapEndpoint(
+          station: station,
+          coordinate: coordinate,
+          entries: [entry],
+        )
+      : TripMapEndpoint(
+          station: existing.station,
+          coordinate: existing.coordinate,
+          visits: existing.visits + 1,
+          entries: [...existing.entries, entry],
+        );
 }
 
 String _dateOnly(DateTime date) =>
@@ -2377,7 +2526,13 @@ Iterable<String> _stationKeys(String value) sync* {
   var normalized = trimmed.replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '');
   normalized = normalized.replaceFirst(RegExp(r'(火车站|站)$'), '');
   normalized = normalized.replaceAll(RegExp(r'\s+'), '').toLowerCase();
-  if (normalized.isNotEmpty) yield normalized;
+  if (normalized.isNotEmpty) {
+    yield normalized;
+    // 与管线侧 _station_keys 一致：线路所 → 所（曹坊线路所 ↔ 曹坊所）。
+    if (normalized.endsWith('线路所')) {
+      yield '${normalized.substring(0, normalized.length - 3)}所';
+    }
+  }
 }
 
 List<double> _wgs84ToGcj02(double latitude, double longitude) {

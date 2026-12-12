@@ -144,6 +144,225 @@ public sealed partial class RailLogDatabase
         return await command.ExecuteNonQueryAsync() > 0;
     }
 
+    // ---- 资金贡献者 ----
+
+    private static readonly (string Name, double Amount, string? Since, string? UserId)[]
+        InitialContributors =
+    [
+        ("星星不闪包退包换", 125.94, "2026-08-17", "6bde47272cca430a838e58f789aeb471"),
+        ("枫糖", 89.32, "2026-07-31", "4955d259-5799-4771-af39-83011a36223d"),
+        ("晨晨酱", 66.99, "2026-10-03", "a0074e0204114d9e90b79c2e3aaeb73e"),
+        ("冰镇杨梅汁儿", 50, null, null),
+        ("爱发电用户_9a6ec", 39.96, "2026-08-07", null),
+        ("爱发电用户_en6h", 19.98, "2025-08-30", null),
+        ("车迷小黄", 9.99, "2025-03-14", null),
+        ("依神Sh1on", 9.99, "2026-07-30", "1d3f416b4eac4945897454de5be38b56"),
+        ("武汉东站客运值班员", 9.99, "2026-08-06", null),
+        ("爱发电用户_VPwv", 9.99, "2026-08-10", null),
+        ("爱发电用户_9ec4e", 9.99, "2026-10-09", null),
+        ("Eson", 9.99, "2026-12-05", "0e38252eb82040dc9335a9ce9d6ca762"),
+        ("爱发电用户_vtDT", 9.99, null, null),
+    ];
+
+    /// <summary>
+    /// 首次建表时把此前写死在 App 里的名单搬进数据库。用 AppSettings 标记
+    /// 记录已执行，避免管理员清空名单后重启又被重新灌入。
+    /// </summary>
+    private static async Task SeedFinancialContributorsAsync(SqliteConnection connection)
+    {
+        const string seedKey = "FinancialContributors:Seeded";
+        await using (var check = connection.CreateCommand())
+        {
+            check.CommandText = "SELECT 1 FROM AppSettings WHERE Key = $key LIMIT 1;";
+            check.Parameters.AddWithValue("$key", seedKey);
+            if (await check.ExecuteScalarAsync() is not null) return;
+        }
+
+        var now = ToDb(DateTime.Now);
+        using var transaction = connection.BeginTransaction();
+        foreach (var (name, amount, since, userId) in InitialContributors)
+        {
+            await using var insert = connection.CreateCommand();
+            insert.Transaction = transaction;
+            insert.CommandText = """
+                INSERT INTO FinancialContributors
+                    (Id, Name, Amount, Since, UserId, IsActive, CreatedAt, UpdatedAt)
+                VALUES ($id, $name, $amount, $since, $userId, 1, $now, $now);
+                """;
+            insert.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("N"));
+            insert.Parameters.AddWithValue("$name", name);
+            insert.Parameters.AddWithValue("$amount", amount);
+            insert.Parameters.AddWithValue("$since", (object?)since ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$userId", (object?)userId ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$now", now);
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        await using (var marker = connection.CreateCommand())
+        {
+            marker.Transaction = transaction;
+            marker.CommandText = """
+                INSERT OR REPLACE INTO AppSettings (Key, Value, UpdatedAt)
+                VALUES ($key, '1', $now);
+                """;
+            marker.Parameters.AddWithValue("$key", seedKey);
+            marker.Parameters.AddWithValue("$now", now);
+            await marker.ExecuteNonQueryAsync();
+        }
+        await transaction.CommitAsync();
+    }
+
+    public async Task<IReadOnlyList<AdminFinancialContributor>> GetContributorsAsync()
+    {
+        await using var connection = OpenConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT c.Id, c.Name, c.Amount, c.Since, c.UserId, u.AvatarUrl,
+                   c.IsActive, c.CreatedAt, c.UpdatedAt
+            FROM FinancialContributors c
+            LEFT JOIN AspNetUsers u ON u.Id = c.UserId
+            ORDER BY c.Amount DESC,
+                     CASE WHEN c.Since IS NULL THEN 1 ELSE 0 END,
+                     c.Since ASC, c.Name ASC;
+            """;
+        var items = new List<AdminFinancialContributor>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            items.Add(new AdminFinancialContributor(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetDouble(2),
+                NullableString(reader, 3),
+                NullableString(reader, 4),
+                NullableString(reader, 5),
+                reader.GetInt32(6) == 1,
+                FromDb(reader.GetString(7)),
+                FromDb(reader.GetString(8))));
+        }
+        return items;
+    }
+
+    public async Task<IReadOnlyList<PublicFinancialContributor>> GetActiveContributorsAsync()
+    {
+        await using var connection = OpenConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT c.Id, c.Name, c.Amount, c.Since, c.UserId, u.AvatarUrl
+            FROM FinancialContributors c
+            LEFT JOIN AspNetUsers u ON u.Id = c.UserId
+            WHERE c.IsActive = 1
+            ORDER BY c.Amount DESC,
+                     CASE WHEN c.Since IS NULL THEN 1 ELSE 0 END,
+                     c.Since ASC, c.Name ASC;
+            """;
+        var items = new List<PublicFinancialContributor>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            items.Add(new PublicFinancialContributor(
+                reader.GetString(0),
+                reader.GetString(1),
+                reader.GetDouble(2),
+                NullableString(reader, 3),
+                NullableString(reader, 4),
+                NullableString(reader, 5)));
+        }
+        return items;
+    }
+
+    public async Task<(AdminFinancialContributor? Item, string? Error)> SaveContributorAsync(
+        FinancialContributorRequest request)
+    {
+        var name = request.Name?.Trim() ?? string.Empty;
+        if (name.Length is < 1 or > 50)
+            return (null, "昵称应为 1 至 50 个字符");
+        var amount = Math.Round(request.Amount, 2);
+        if (!double.IsFinite(amount) || amount is <= 0 or > 1_000_000)
+            return (null, "金额应大于 0 且不超过 1000000");
+
+        string? since = null;
+        if (!string.IsNullOrWhiteSpace(request.Since))
+        {
+            if (!DateOnly.TryParseExact(
+                    request.Since.Trim(), "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var parsedSince))
+                return (null, "首次支持日期格式应为 yyyy-MM-dd");
+            since = parsedSince.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        }
+
+        var userId = string.IsNullOrWhiteSpace(request.UserId)
+            ? null
+            : request.UserId.Trim();
+        if (userId is { Length: > 64 })
+            return (null, "用户 ID 过长");
+
+        var now = DateTime.Now;
+        var id = string.IsNullOrWhiteSpace(request.Id)
+            ? Guid.NewGuid().ToString("N")
+            : request.Id.Trim();
+
+        await using var connection = OpenConnection();
+        await connection.OpenAsync();
+        await using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                INSERT INTO FinancialContributors
+                    (Id, Name, Amount, Since, UserId, IsActive, CreatedAt, UpdatedAt)
+                VALUES ($id, $name, $amount, $since, $userId, $active, $now, $now)
+                ON CONFLICT(Id) DO UPDATE SET
+                    Name = excluded.Name,
+                    Amount = excluded.Amount,
+                    Since = excluded.Since,
+                    UserId = excluded.UserId,
+                    IsActive = excluded.IsActive,
+                    UpdatedAt = excluded.UpdatedAt;
+                """;
+            command.Parameters.AddWithValue("$id", id);
+            command.Parameters.AddWithValue("$name", name);
+            command.Parameters.AddWithValue("$amount", amount);
+            command.Parameters.AddWithValue("$since", (object?)since ?? DBNull.Value);
+            command.Parameters.AddWithValue("$userId", (object?)userId ?? DBNull.Value);
+            command.Parameters.AddWithValue("$active", request.IsActive ? 1 : 0);
+            command.Parameters.AddWithValue("$now", ToDb(now));
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await using var read = connection.CreateCommand();
+        read.CommandText = """
+            SELECT c.Id, c.Name, c.Amount, c.Since, c.UserId, u.AvatarUrl,
+                   c.IsActive, c.CreatedAt, c.UpdatedAt
+            FROM FinancialContributors c
+            LEFT JOIN AspNetUsers u ON u.Id = c.UserId
+            WHERE c.Id = $id LIMIT 1;
+            """;
+        read.Parameters.AddWithValue("$id", id);
+        await using var reader = await read.ExecuteReaderAsync();
+        if (!await reader.ReadAsync()) return (null, "贡献者保存失败");
+        return (new AdminFinancialContributor(
+            reader.GetString(0),
+            reader.GetString(1),
+            reader.GetDouble(2),
+            NullableString(reader, 3),
+            NullableString(reader, 4),
+            NullableString(reader, 5),
+            reader.GetInt32(6) == 1,
+            FromDb(reader.GetString(7)),
+            FromDb(reader.GetString(8))), null);
+    }
+
+    public async Task<bool> DeleteContributorAsync(string id)
+    {
+        await using var connection = OpenConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM FinancialContributors WHERE Id = $id;";
+        command.Parameters.AddWithValue("$id", id);
+        return await command.ExecuteNonQueryAsync() > 0;
+    }
+
     // ---- PDF 下载密码 ----
 
     /// <summary>

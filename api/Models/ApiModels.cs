@@ -199,6 +199,14 @@ public sealed record PublicUser(
     string? Email,
     int AchievementExperience = 0);
 
+public sealed record PublicFinancialContributor(
+    string Id,
+    string Name,
+    double Amount,
+    string? Since,
+    string? UserId,
+    string? AvatarUrl);
+
 public sealed record PublicTrip(
     long TicketId,
     DateTime CreatedAt,

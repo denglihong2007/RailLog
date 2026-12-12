@@ -242,7 +242,7 @@ class _DisplayEntry extends StatelessWidget {
   Widget build(BuildContext context) => SettingsNavTile(
     icon: Icons.palette_outlined,
     title: '外观与显示',
-    subtitle: '主题、底图显示层级与行程详情',
+    subtitle: '主题、地图配色与行程列表',
     onTap: () => _push(context, const DisplaySettingsPage()),
   );
 }
@@ -264,9 +264,9 @@ class _MapAnimationEntry extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SettingsNavTile(
-    icon: Icons.map_outlined,
-    title: '地图与动画',
-    subtitle: '不停靠站、地图跟随、自动缩放与时刻表版本',
+    icon: Icons.movie_outlined,
+    title: '轨迹动画',
+    subtitle: '车站显示、跟随缩放与时刻表版本',
     onTap: () => _push(context, const MapAnimationSettingsPage()),
   );
 }

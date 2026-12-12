@@ -24,6 +24,25 @@ public sealed record AdminAnnouncement(
     DateTime CreatedAt,
     DateTime UpdatedAt);
 
+public sealed record FinancialContributorRequest(
+    string? Id,
+    string Name,
+    double Amount,
+    string? Since,
+    string? UserId,
+    bool IsActive);
+
+public sealed record AdminFinancialContributor(
+    string Id,
+    string Name,
+    double Amount,
+    string? Since,
+    string? UserId,
+    string? AvatarUrl,
+    bool IsActive,
+    DateTime CreatedAt,
+    DateTime UpdatedAt);
+
 public sealed record AdminNotificationRequest(
     string Message,
     bool AllUsers,
