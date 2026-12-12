@@ -675,6 +675,10 @@ IconData dashboardAchievementIconKey(String key) => switch (key) {
   'foundation' => Icons.foundation,
   'grid_on_outlined' => Icons.grid_on_outlined,
   'view_module_outlined' => Icons.view_module_outlined,
+  'local_offer' => Icons.local_offer,
+  'attractions' => Icons.attractions,
+  'flight_land' => Icons.flight_land,
+  'content_copy' => Icons.content_copy,
   _ => Icons.emoji_events_outlined,
 };
 

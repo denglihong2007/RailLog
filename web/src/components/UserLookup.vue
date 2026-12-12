@@ -271,6 +271,10 @@ const achievementIconCodepoints: Record<string, number> = {
   autorenew: 0xe0c1,
   history_toggle_off: 0xe316,
   sensor_occupied: 0xf07c1,
+  local_offer: 0xe39c,
+  attractions: 0xe0b4,
+  flight_land: 0xe298,
+  content_copy: 0xe190,
 }
 
 const userInitial = computed(() => dashboard.value?.user.displayName.trim().charAt(0) || '旅')
