@@ -1808,9 +1808,10 @@ public static partial class AchievementEngine
                 VisitedStationCount(trips, ScenicStations), ScenicStations.Count),
             Requirements: trips => StationRequirements(trips, ScenicStations),
             Tier: new(
-                trips => Percent(VisitedStationCount(trips, ScenicStations), 5),
+                trips => Percent(VisitedStationCount(trips, ScenicStations), ScenicStations.Count),
                 p => 0.4 * p - 5),
-            ChangeNote: new("到访 5 座景区车站", "到访的景区车站越多，经验越高（线性递增）"),
+            ChangeNote: new($"{ScenicStations.Count} 座景区车站全部到访",
+                "到访的景区车站越多，经验越高（线性递增）"),
             Trigger: i => FirstStationThresholdCompletion(i.Trips, ScenicStations, 5)),
         new("youthPriceless", ExtremeChallenges, "airline_seat_recline_normal", "欲试天高",
             "从北京、上海或广州出发，乘坐全程硬座列车到达拉萨站", 40,
@@ -2048,9 +2049,10 @@ public static partial class AchievementEngine
                 PassengerDepotBrands.Select(entry => (Key: entry.Depot, Label: entry.Depot)),
                 trip => PassengerDepotForTrip(trip) is { } depot ? [depot] : []),
             Tier: new(
-                trips => Percent(PassengerDepotCount(trips), 10),
+                trips => Percent(PassengerDepotCount(trips), PassengerDepotBrands.Count),
                 p => 0.45 * p - 15),
-            ChangeNote: new("乘坐 10 个客运段的品牌车次", "乘坐的客运段越多，经验越高（线性递增）"),
+            ChangeNote: new($"{PassengerDepotBrands.Count} 个客运段的品牌车次全部乘坐",
+                "乘坐的客运段越多，经验越高（线性递增）"),
             Trigger: i => FirstPassengerDepotCompletion(i.Trips, 10)),
         new("miniTurnaround", ExtremeChallenges, "timer_outlined", "迷你运转", "单次旅程时间在 10 分钟以内", 10,
             MaxExperience: 50,
@@ -5351,22 +5353,31 @@ public static partial class AchievementEngine
         return null;
     }
 
-    /// <summary>「燕归南浦」：同一车号（车型 + 车号）最多坐过几次。</summary>
+    /// <summary>「燕归南浦」：同一车号最多坐过几次；车号只认解析器识别的 Numbers。</summary>
     private static int MaxSameRollingStockNumberCount(IEnumerable<PublicTrip> trips)
     {
         var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var trip in trips)
-        foreach (var identity in RollingStockNumberIdentities(trip.RollingStock))
-            counts[identity] = counts.GetValueOrDefault(identity) + 1;
+        foreach (var number in SameCarNumberIdentities(trip.RollingStock))
+            counts[number] = counts.GetValueOrDefault(number) + 1;
         return counts.Count == 0 ? 0 : counts.Values.Max();
     }
 
-    /// <summary>只取填了车号的车型段；「车厢」与「列车」都按「型号 车号」认。</summary>
-    private static HashSet<string> RollingStockNumberIdentities(string? value) =>
-        TrainModelParser.ParseTrainString(value)
-            .Where(model => model.Numbers.Count > 0)
-            .SelectMany(RollingStockIdentities)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+    /// <summary>「燕归南浦」的车号只认内置解析器识别出的 Numbers。
+    /// 分隔符规则与车型解析保持一致，不额外猜测未识别的数字。</summary>
+    private static HashSet<string> SameCarNumberIdentities(string? value)
+    {
+        var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var model in TrainModelParser.ParseTrainString(value))
+        foreach (var rawNumber in model.Numbers)
+        {
+            var number = rawNumber.Trim();
+            if (number.Length == 0) continue;
+            var normalized = number.TrimStart('0');
+            identities.Add(normalized.Length > 0 ? normalized : "0");
+        }
+        return identities;
+    }
 
     private static PublicTrip? FirstSameRollingStockNumberCompletion(
         List<PublicTrip> trips, int target)
@@ -5375,10 +5386,10 @@ public static partial class AchievementEngine
         foreach (var trip in trips)
         {
             var reached = false;
-            foreach (var identity in RollingStockNumberIdentities(trip.RollingStock))
+            foreach (var number in SameCarNumberIdentities(trip.RollingStock))
             {
-                var count = counts.GetValueOrDefault(identity) + 1;
-                counts[identity] = count;
+                var count = counts.GetValueOrDefault(number) + 1;
+                counts[number] = count;
                 if (count >= target) reached = true;
             }
             if (reached) return trip;
