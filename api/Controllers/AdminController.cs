@@ -118,6 +118,34 @@ public sealed class AdminController(
         return NoContent();
     }
 
+    // ---- 资金贡献者 ----
+
+    [HttpGet("contributors")]
+    public async Task<ActionResult<IReadOnlyList<AdminFinancialContributor>>> GetContributors() =>
+        Ok(await database.GetContributorsAsync());
+
+    [HttpPost("contributors")]
+    public async Task<ActionResult<AdminFinancialContributor>> SaveContributor(
+        FinancialContributorRequest request)
+    {
+        var result = await database.SaveContributorAsync(request);
+        if (result.Item is null)
+            return BadRequest(new MessageResponse(result.Error!));
+        await AuditAsync(
+            "contributor.save",
+            result.Item.Id,
+            string.IsNullOrWhiteSpace(request.Id) ? "新建资金贡献者" : "修改资金贡献者");
+        return Ok(result.Item);
+    }
+
+    [HttpDelete("contributors/{id}")]
+    public async Task<IActionResult> DeleteContributor(string id)
+    {
+        if (!await database.DeleteContributorAsync(id)) return NotFound();
+        await AuditAsync("contributor.delete", id);
+        return NoContent();
+    }
+
     // ---- 系统通知 ----
 
     /// <summary>

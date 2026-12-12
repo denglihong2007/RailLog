@@ -252,6 +252,16 @@ public sealed partial class RailLogDatabase
                 CreatedAt TEXT NOT NULL,
                 UpdatedAt TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS FinancialContributors (
+                Id TEXT NOT NULL PRIMARY KEY,
+                Name TEXT NOT NULL,
+                Amount REAL NOT NULL,
+                Since TEXT NULL,
+                UserId TEXT NULL,
+                IsActive INTEGER NOT NULL DEFAULT 1,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS AppSettings (
                 Key TEXT NOT NULL PRIMARY KEY,
                 Value TEXT NOT NULL,
@@ -381,6 +391,8 @@ public sealed partial class RailLogDatabase
                 ON UserAchievements (AchievementId);
             CREATE INDEX IF NOT EXISTS IX_AdminAuditLogs_CreatedAt
                 ON AdminAuditLogs (CreatedAt DESC);
+            CREATE INDEX IF NOT EXISTS IX_FinancialContributors_ActiveAmount
+                ON FinancialContributors (IsActive, Amount DESC);
             CREATE INDEX IF NOT EXISTS IX_OAuthAuthorizationCodes_ExpiresAt
                 ON OAuthAuthorizationCodes (ExpiresAt);
             CREATE INDEX IF NOT EXISTS IX_OAuthAccessTokens_UserClient
@@ -390,6 +402,7 @@ public sealed partial class RailLogDatabase
             CREATE INDEX IF NOT EXISTS IX_OAuthConsents_UserId
                 ON OAuthConsents (UserId);
             """);
+        await SeedFinancialContributorsAsync(connection);
     }
 
     public async Task CreateTicketPdfDownloadAsync(
