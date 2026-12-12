@@ -21,7 +21,7 @@ internal static class CardboardTicketPolicy
         bool showHalfPrice, string validityBasis, string airConditioning)
     {
         var seatType = TicketAirConditioningClassifier.StripPrefix(
-            NormalizeSeat(trip.SeatType));
+            SeatTypeDisplay.NormalizeSubstitute(NormalizeSeat(trip.SeatType)));
         var berth = ParseBerth(trip.SeatNumber);
         var seatKind = TicketAirConditioningClassifier.SeatKind(seatType);
         var air = ResolveAirConditioning(trip.RollingStock, seatType, airConditioning);
