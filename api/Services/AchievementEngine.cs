@@ -5734,9 +5734,11 @@ public static partial class AchievementEngine
         return null;
     }
 
-    /// <summary>「似曾相识」「昨日重现」不计无座与不对号入座的行程。</summary>
+    /// <summary>「似曾相识」「昨日重现」「恰若彼时」只认真正的对号入座：
+    /// 无座、不对号入座，以及没填具体座号的行程都不计。</summary>
     private static bool CountsTowardRepeatedTrip(PublicTrip trip) =>
-        !IsNoSeat(trip) && !IsNonReservedSeat(trip);
+        !IsNoSeat(trip) && !IsNonReservedSeat(trip) &&
+        SeatNumberInCarriage(trip.SeatNumber) is not null;
 
     private static PublicTrip? FirstUniqueRouteMileageCompletion(
         List<PublicTrip> trips, double target)
