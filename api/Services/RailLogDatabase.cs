@@ -3190,16 +3190,27 @@ public sealed partial class RailLogDatabase
             .ThenBy(item => item.User.Id, StringComparer.Ordinal);
         var leaderboard = new List<UserRankingEntry>(LeaderboardSize + 1);
         UserRankingEntry? currentUser = null;
+        var currentUserListed = false;
+        var position = 0;
         var rank = 0;
+        double? previousValue = null;
         foreach (var item in ordered)
         {
-            rank++;
+            position++;
+            // 并列名次：数值相同共享名次，下一位按位次跳号（1、2、2、4）。
+            if (previousValue is null || item.Value != previousValue.Value) rank = position;
+            previousValue = item.Value;
             var entry = new UserRankingEntry(rank, item.User, item.Value);
-            if (rank <= LeaderboardSize) leaderboard.Add(entry);
-            if (item.User.Id == currentUserId) currentUser = entry;
-            if (rank >= LeaderboardSize && currentUser is not null) break;
+            if (position <= LeaderboardSize) leaderboard.Add(entry);
+            if (item.User.Id == currentUserId)
+            {
+                currentUser = entry;
+                currentUserListed = position <= LeaderboardSize;
+            }
+            if (position >= LeaderboardSize && currentUser is not null) break;
         }
-        if (currentUser?.Rank > LeaderboardSize) leaderboard.Add(currentUser);
+        // 自己不在前 LeaderboardSize 位时补在末尾；与榜尾并列而未进榜的也要能看到自己。
+        if (currentUser is not null && !currentUserListed) leaderboard.Add(currentUser);
         return leaderboard;
     }
 
@@ -3243,21 +3254,31 @@ public sealed partial class RailLogDatabase
             : values.OrderBy(item => item.Value);
         var leaderboard = new List<TripRankingEntry>(LeaderboardSize + 1);
         TripRankingEntry? currentTrip = null;
+        var currentTripListed = false;
+        var position = 0;
         var rank = 0;
+        double? previousValue = null;
         foreach (var item in ordered.ThenBy(item => item.Trip.Trip.TicketId))
         {
-            rank++;
-            if (rank <= LeaderboardSize ||
+            position++;
+            // 并列名次：数值相同共享名次，下一位按位次跳号（1、2、2、4）。
+            if (previousValue is null || item.Value != previousValue.Value) rank = position;
+            previousValue = item.Value;
+            if (position <= LeaderboardSize ||
                 (currentTrip is null && item.Trip.User.Id == currentUserId))
             {
                 var entry = new TripRankingEntry(
                     rank, item.Trip.User, ToSummary(item.Trip.Trip), item.Value);
-                if (rank <= LeaderboardSize) leaderboard.Add(entry);
-                if (item.Trip.User.Id == currentUserId) currentTrip = entry;
+                if (position <= LeaderboardSize) leaderboard.Add(entry);
+                if (item.Trip.User.Id == currentUserId)
+                {
+                    currentTrip = entry;
+                    currentTripListed = position <= LeaderboardSize;
+                }
             }
-            if (rank >= LeaderboardSize && currentTrip is not null) break;
+            if (position >= LeaderboardSize && currentTrip is not null) break;
         }
-        if (currentTrip?.Rank > LeaderboardSize) leaderboard.Add(currentTrip);
+        if (currentTrip is not null && !currentTripListed) leaderboard.Add(currentTrip);
         return leaderboard;
     }
 
@@ -3894,20 +3915,31 @@ public sealed partial class RailLogDatabase
     private static IReadOnlyList<ElementRankingEntry> RankElements(
         IReadOnlyDictionary<string, int> counts,
         IReadOnlyDictionary<string, EntityRatingAggregate> ratings,
-        string entityType) => counts
-        .OrderByDescending(item => item.Value)
-        .ThenBy(item => item.Key, StringComparer.Ordinal)
-        .Take(LeaderboardSize)
-        .Select((item, index) =>
+        string entityType)
+    {
+        var ordered = counts
+            .OrderByDescending(item => item.Value)
+            .ThenBy(item => item.Key, StringComparer.Ordinal)
+            .Take(LeaderboardSize)
+            .ToList();
+        var entries = new List<ElementRankingEntry>(ordered.Count);
+        var rank = 0;
+        int? previousCount = null;
+        for (var index = 0; index < ordered.Count; index++)
         {
+            var item = ordered[index];
+            // 并列名次：次数相同共享名次，下一位按位次跳号（1、2、2、4）。
+            if (previousCount != item.Value) rank = index + 1;
+            previousCount = item.Value;
             var lookupKey = RatingLookupKey(entityType, item.Key);
             var average = lookupKey is not null &&
                           ratings.TryGetValue(lookupKey, out var aggregate)
                 ? aggregate.Average
                 : (double?)null;
-            return new ElementRankingEntry(index + 1, item.Key, item.Value, average);
-        })
-        .ToList();
+            entries.Add(new ElementRankingEntry(rank, item.Key, item.Value, average));
+        }
+        return entries;
+    }
 
     private static void Increment(IDictionary<string, int> counts, string name)
     {
