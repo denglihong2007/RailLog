@@ -481,6 +481,7 @@ String buildAmapHtml(
   required bool darkMode,
   required String backgroundColor,
   required bool showStationMarkers,
+  bool showLegend = true,
   List<TripMapEndpoint> endpoints = const [],
   MapDetailLevel detailLevel = MapDetailLevel.normal,
   bool colorByRoute = false,
@@ -489,6 +490,10 @@ String buildAmapHtml(
 
   /// 是否带播放器（播放条、列车图标、帧循环）。静态地图传 false。
   bool playback = true,
+
+  /// `setFitView` 的 [上, 下, 左, 右] 留白。主页的折叠面板会盖住地图下沿，
+  /// 需要把这段高度让出来；不传时按是否带播放条取默认值。
+  List<int>? fitPadding,
   NonStopStationDisplay nonStopDisplay = NonStopStationDisplay.normal,
 
   MapFollowMode followMode = MapFollowMode.off,
@@ -696,7 +701,8 @@ String buildAmapHtml(
   // 只有带播放器的动画地图才有压在底部的播放条；静态地图沿用了同一份动画
   // 数据，但条子不显示，留白和控件就不能替一条不存在的条子让位。
   final hasPlaybackBar = animation != null && playback;
-  final fitPadding = hasPlaybackBar ? '[48, 150, 48, 48]' : '[48, 48, 48, 48]';
+  final resolvedFitPadding =
+      '[${(fitPadding ?? (hasPlaybackBar ? <int>[48, 150, 48, 48] : <int>[48, 48, 48, 48])).join(', ')}]';
   // 播放条同样压住左下角的比例尺和右下角的工具栏，把它们抬到条子上面。
   // 不留播放条时保持原来的控件参数，避免动到全量地图的观感。
   final scaleControl = hasPlaybackBar
@@ -708,6 +714,15 @@ String buildAmapHtml(
   final playbackScript = animation == null
       ? ''
       : _buildAnimationScript(animationJson, playback);
+  // 主页地图的面板会盖住大部分底图，左上角的图例既挤又没意义。
+  final legendMarkup = showLegend
+      ? '''<div class="map-legend" aria-hidden="true">
+    <span class="map-legend-title">经过次数</span>
+    <span class="map-legend-item"><i class="map-legend-sample sample-low"></i>少</span>
+    <span class="map-legend-item"><i class="map-legend-sample sample-high"></i>多</span>
+  </div>
+  '''
+      : '';
 
   return '''<!doctype html>
 <html lang="zh-CN">
@@ -738,12 +753,7 @@ $animationCss$playbackThemeCss  </style>
 </head>
 <body>
   <div id="map"></div>
-$animationMarkup  <div class="map-legend" aria-hidden="true">
-    <span class="map-legend-title">经过次数</span>
-    <span class="map-legend-item"><i class="map-legend-sample sample-low"></i>少</span>
-    <span class="map-legend-item"><i class="map-legend-sample sample-high"></i>多</span>
-  </div>
-  <script src="$apiBaseUrl/api/amap/sdk/maps.js"></script>
+$animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></script>
   <script src="$apiBaseUrl/api/amap/sdk/loca.js"></script>
   <script>
     const routes = $routeJson;
@@ -1009,7 +1019,7 @@ $animationMarkup  <div class="map-legend" aria-hidden="true">
       // 默认视角要装得下整条轨迹。内嵌 WebView 在脚本刚执行时容器可能还没
       // 拿到最终尺寸，setFitView 会按错误视口计算缩放，所以布局完成后再套一次；
       // 窗口尺寸变化时也重新套。
-      const fitRoute = () => map.setFitView(hitLines, false, $fitPadding);
+      const fitRoute = () => map.setFitView(hitLines, false, $resolvedFitPadding);
       fitRoute();
       setTimeout(fitRoute, 200);
       window.addEventListener('resize', fitRoute);
