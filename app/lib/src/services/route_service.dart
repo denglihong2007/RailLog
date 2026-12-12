@@ -503,7 +503,11 @@ class _RouteGraph {
   }
 
   String? _resolveStationName(String value) {
-    final normalized = value.trim();
+    var normalized = value.trim();
+    if (adjacency.containsKey(normalized)) return normalized;
+    // 站名改名的兼容：旧行程里还是旧名。新名已经在线路库里时，上面的精确命中先
+    // 生效，别名只兜底——将来雄忻高铁的五台山站进库后，这条会自动让位。
+    normalized = _stationNameAliases[normalized] ?? normalized;
     if (adjacency.containsKey(normalized)) return normalized;
     if (normalized.endsWith('站')) {
       final withoutSuffix = normalized.substring(0, normalized.length - 1);
@@ -565,6 +569,12 @@ class _RouteGraph {
   int? _routeStationPosition(List<_RouteStationEntry> ordered, String value) {
     final station = value.trim();
     var position = ordered.indexWhere((entry) => entry.name == station);
+    if (position < 0) {
+      final alias = _stationNameAliases[station];
+      if (alias != null) {
+        position = ordered.indexWhere((entry) => entry.name == alias);
+      }
+    }
     if (position >= 0) return position;
     final alternate = station.endsWith('站')
         ? station.substring(0, station.length - 1)
@@ -960,6 +970,14 @@ class _RouteStateStep {
 
 String _routeStateKey(String station, String? routeName) =>
     '$station\u0000${routeName ?? ''}';
+
+/// 站名改名的兼容表（旧名 → 新名）。只在新名查不到时使用，所以站名真正回到
+/// 线路库后（例如雄忻高铁的「五台山」站）不会影响新站。
+const Map<String, String> _stationNameAliases = {
+  // 京原线五台山站已改名五台山北；旧行程仍写五台山，且 coordinates.csv 里的
+  // 「五台山」是尚未开通的雄忻高铁站，不兼容会把线画到那座站上。
+  '五台山': '五台山北',
+};
 
 /// 各版线路库之间改了名的线路：旧经由名 → 当前库里的线路名。
 ///

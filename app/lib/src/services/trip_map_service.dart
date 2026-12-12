@@ -2526,7 +2526,13 @@ Iterable<String> _stationKeys(String value) sync* {
   var normalized = trimmed.replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '');
   normalized = normalized.replaceFirst(RegExp(r'(火车站|站)$'), '');
   normalized = normalized.replaceAll(RegExp(r'\s+'), '').toLowerCase();
-  if (normalized.isNotEmpty) yield normalized;
+  if (normalized.isNotEmpty) {
+    yield normalized;
+    // 与管线侧 _station_keys 一致：线路所 → 所（曹坊线路所 ↔ 曹坊所）。
+    if (normalized.endsWith('线路所')) {
+      yield '${normalized.substring(0, normalized.length - 3)}所';
+    }
+  }
 }
 
 List<double> _wgs84ToGcj02(double latitude, double longitude) {

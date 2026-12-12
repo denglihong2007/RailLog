@@ -497,6 +497,19 @@ void main() {
       });
     });
   });
+
+  group('站名改名的兼容', () {
+    test('京原线的旧名 五台山 按 五台山北 解析', () async {
+      final stations = await RouteService.getStationsBetweenRoute(
+        '京原线',
+        '大营',
+        '五台山',
+      );
+
+      expect(stations.map((station) => station.name), contains('五台山北'));
+      expect(stations.map((station) => station.name), isNot(contains('五台山')));
+    });
+  });
 }
 
 TripRecord _trip(
