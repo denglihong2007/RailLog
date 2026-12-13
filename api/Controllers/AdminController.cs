@@ -615,12 +615,16 @@ public sealed class AdminController(
     {
         if (timetableSync.IsRunning)
             return Conflict(new MessageResponse("历史时刻表正在同步中，请稍后再试"));
+        // 先占住闸门再返回：定时任务正占着闸门时，必须让管理员看到「同步中」，
+        // 而不是回一句「已开始同步」却什么都没跑。
+        if (!timetableSync.TryReserveRun())
+            return Conflict(new MessageResponse("历史时刻表正在同步中，请稍后再试"));
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await timetableSync.TryRunAsync("manual", lifetime.ApplicationStopping);
+                await timetableSync.RunReservedAsync("manual", lifetime.ApplicationStopping);
             }
             catch (OperationCanceledException)
             {

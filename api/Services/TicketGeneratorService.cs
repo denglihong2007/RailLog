@@ -267,22 +267,22 @@ public sealed partial class TicketGeneratorService(
     /// </summary>
     private async Task ValidatePdfPasswordAsync(string? supplied)
     {
-        byte[] expectedHash;
+        if (string.IsNullOrEmpty(supplied) || supplied.Length > 256)
+            throw new TicketPdfPasswordException();
+
         var stored = await database.GetTicketPasswordHashAsync();
         if (stored is not null)
         {
-            expectedHash = Convert.FromHexString(stored.Value.Hash);
-        }
-        else
-        {
-            var configured = pdfOptions.Value.DownloadPassword;
-            if (string.IsNullOrWhiteSpace(configured))
-                throw new TicketAssetException("服务端未配置 TicketPdf:DownloadPassword");
-            expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(configured));
+            // 数据库里存的是摘要：新版是带盐的 PBKDF2，旧版是无盐 SHA-256。
+            if (!TicketPasswordHasher.Verify(supplied, stored.Value.Hash))
+                throw new TicketPdfPasswordException();
+            return;
         }
 
-        if (string.IsNullOrEmpty(supplied) || supplied.Length > 256)
-            throw new TicketPdfPasswordException();
+        var configured = pdfOptions.Value.DownloadPassword;
+        if (string.IsNullOrWhiteSpace(configured))
+            throw new TicketAssetException("服务端未配置 TicketPdf:DownloadPassword");
+        var expectedHash = SHA256.HashData(Encoding.UTF8.GetBytes(configured));
         var suppliedHash = SHA256.HashData(Encoding.UTF8.GetBytes(supplied));
         if (!CryptographicOperations.FixedTimeEquals(expectedHash, suppliedHash))
             throw new TicketPdfPasswordException();
@@ -344,8 +344,8 @@ public sealed partial class TicketGeneratorService(
         };
         if (!Enum.IsDefined(style)) return "车票样式只能是 red、blue、red06、blue10 或 cardboard";
         if (request.TripId <= 0) return "行程 ID 无效";
-        if (request.Passenger.Trim().Length > 30) return "乘车人长度不能超过 30 个字符";
-        if (request.MaskedId.Trim().Length > 30) return "脱敏身份证号码长度不能超过 30 个字符";
+        if ((request.Passenger ?? string.Empty).Trim().Length > 30) return "乘车人长度不能超过 30 个字符";
+        if ((request.MaskedId ?? string.Empty).Trim().Length > 30) return "脱敏身份证号码长度不能超过 30 个字符";
         if (string.IsNullOrWhiteSpace(request.SerialPrefix)) return "请输入票号前缀";
         if (!SerialPrefixRegex().IsMatch(request.SerialPrefix.Trim())) return "票号前缀必须是 10 位数字";
         return null;

@@ -34,6 +34,8 @@ const offset = ref(0)
 const data = ref<AdminRollingStockPage | null>(null)
 const loading = ref(true)
 const error = ref('')
+/** 只接受最后一次 load() 的结果，避免旧响应覆盖新筛选结果。 */
+let loadSequence = 0
 
 const pageStart = computed(() =>
   data.value && data.value.totalValues > 0 ? offset.value + 1 : 0,
@@ -47,14 +49,19 @@ const hasNext = computed(
 )
 
 async function load(silent = false): Promise<void> {
+  // 请求序号：快速切换筛选/分页时，先发的慢响应不能覆盖后发的快响应。
+  const sequence = ++loadSequence
   if (!silent) loading.value = true
   error.value = ''
   try {
-    data.value = await api.rollingStocks(submittedQuery.value, offset.value, PAGE_SIZE)
+    const page = await api.rollingStocks(submittedQuery.value, offset.value, PAGE_SIZE)
+    if (sequence !== loadSequence) return
+    data.value = page
   } catch (exception) {
+    if (sequence !== loadSequence) return
     error.value = exception instanceof ApiError ? exception.message : '读取车型记录失败'
   } finally {
-    if (!silent) loading.value = false
+    if (!silent && sequence === loadSequence) loading.value = false
   }
 }
 

@@ -123,6 +123,8 @@ const query = ref('')
 const submittedQuery = ref('')
 const revokingId = ref('')
 const cleaning = ref(false)
+/** 只接受最后一次 loadRequests() 的结果，避免旧响应覆盖新筛选结果。 */
+let loadSequence = 0
 
 const pageStart = computed(() =>
   requests.value && requests.value.total > 0 ? offset.value + 1 : 0,
@@ -136,21 +138,26 @@ const hasNext = computed(
 )
 
 async function loadRequests(silent = false): Promise<void> {
+  // 请求序号：快速切换排序/筛选时，先发的慢响应不能覆盖后发的快响应。
+  const sequence = ++loadSequence
   if (!silent) requestsLoading.value = true
   requestsError.value = ''
   try {
-    requests.value = await api.pdfRequests(
+    const page = await api.pdfRequests(
       submittedQuery.value,
       offset.value,
       PAGE_SIZE,
       sort.value,
     )
+    if (sequence !== loadSequence) return
+    requests.value = page
   } catch (exception) {
+    if (sequence !== loadSequence) return
     requestsError.value = exception instanceof ApiError
       ? exception.message
       : '读取下载请求失败'
   } finally {
-    if (!silent) requestsLoading.value = false
+    if (!silent && sequence === loadSequence) requestsLoading.value = false
   }
 }
 
@@ -208,6 +215,10 @@ async function revoke(request: AdminPdfRequest): Promise<void> {
   try {
     await api.deletePdfRequest(request.id)
     toast('已撤销该下载请求', 'info')
+    // 撤销掉的正好是本页最后一条时，本页会变成空页；先回退一页再刷新。
+    if (requests.value && requests.value.items.length <= 1 && offset.value > 0) {
+      offset.value = Math.max(0, offset.value - PAGE_SIZE)
+    }
     await loadRequests(true)
   } catch (exception) {
     toast(exception instanceof ApiError ? exception.message : '撤销失败', 'error')

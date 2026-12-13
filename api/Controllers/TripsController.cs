@@ -57,9 +57,10 @@ public sealed class TripsController(
     [HttpPost("sync")]
     public async Task<ActionResult<SyncResponse>> Sync(SyncRequest request)
     {
-        if (request.Trips.Count > 10_000)
+        if (request.Trips is null || request.Trips.Count > 10_000)
             return BadRequest(new MessageResponse("单次同步的行程数量过多"));
         if (request.Trips.Any(trip =>
+                trip is null ||
                 sensitiveWords.ContainsSensitiveWord(trip.Notes) ||
                 sensitiveWords.ContainsSensitiveWord(trip.GroupName)))
             return BadRequest(new MessageResponse("内容不合法"));

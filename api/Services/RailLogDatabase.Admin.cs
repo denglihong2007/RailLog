@@ -386,8 +386,8 @@ public sealed partial class RailLogDatabase
 
     public async Task SetTicketPasswordAsync(string password)
     {
-        var hash = Convert.ToHexString(
-            SHA256.HashData(Encoding.UTF8.GetBytes(password)));
+        // 带盐的 PBKDF2 摘要；旧版的无盐 SHA-256 仍可被校验（见 TicketPasswordHasher）。
+        var hash = TicketPasswordHasher.Hash(password);
         await _writeLock.WaitAsync();
         try
         {

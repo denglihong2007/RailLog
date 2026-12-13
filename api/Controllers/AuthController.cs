@@ -16,6 +16,11 @@ public sealed class AuthController(
     [HttpPost("register")]
     public async Task<ActionResult<AuthResponse>> Register(RegisterRequest request)
     {
+        if (string.IsNullOrWhiteSpace(request.Email) ||
+            string.IsNullOrWhiteSpace(request.DisplayName) ||
+            string.IsNullOrWhiteSpace(request.Password) ||
+            string.IsNullOrWhiteSpace(request.VerificationCode))
+            return BadRequest(new MessageResponse("请填写邮箱、昵称、密码和验证码"));
         if (sensitiveWords.ContainsSensitiveWord(request.DisplayName))
             return BadRequest(new MessageResponse("内容不合法"));
         if (!await verificationService.VerifyAndConsumeAsync(
@@ -30,6 +35,8 @@ public sealed class AuthController(
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponse>> Login(LoginRequest request)
     {
+        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
+            return Unauthorized(new MessageResponse("邮箱或密码错误"));
         var response = await database.LoginAsync(request);
         return response is null
             ? Unauthorized(new MessageResponse("邮箱或密码错误"))
@@ -50,6 +57,8 @@ public sealed class AuthController(
         SendVerificationCodeRequest request,
         CancellationToken cancellationToken)
     {
+        if (string.IsNullOrWhiteSpace(request.Email))
+            return BadRequest(new MessageResponse("请输入邮箱"));
         if (!EmailVerificationService.TryParsePurpose(request.Purpose, out var purpose))
             return BadRequest(new MessageResponse("不支持的验证码用途"));
         try
@@ -74,8 +83,12 @@ public sealed class AuthController(
     [HttpPost("reset-password")]
     public async Task<ActionResult<MessageResponse>> ResetPassword(ResetPasswordRequest request)
     {
+        if (string.IsNullOrWhiteSpace(request.NewPassword))
+            return BadRequest(new MessageResponse("请输入新密码"));
         if (request.NewPassword.Length < 8)
             return BadRequest(new MessageResponse("密码至少需要 8 个字符"));
+        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.VerificationCode))
+            return BadRequest(new MessageResponse("请输入邮箱和验证码"));
         if (!await verificationService.VerifyAndConsumeAsync(
                 request.Email,
                 VerificationPurpose.ResetPassword,

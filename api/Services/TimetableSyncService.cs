@@ -58,6 +58,22 @@ public sealed class TimetableSyncService(
     public async Task<bool> TryRunAsync(string trigger, CancellationToken cancellationToken)
     {
         if (!await _runGate.WaitAsync(0, cancellationToken)) return false;
+        await RunReservedAsync(trigger, cancellationToken);
+        return true;
+    }
+
+    /// <summary>
+    /// 先占住同步闸门再决定要不要真的开始。手动触发时用它把「能不能开始」
+    /// 这个判断挪到接口返回之前：否则闸门被定时任务占着时，接口仍会返回
+    /// 「已开始同步」，而实际上一轮都没跑起来。
+    /// </summary>
+    public bool TryReserveRun() => _runGate.Wait(0);
+
+    /// <summary>
+    /// 执行一轮已经预留好闸门的同步；结束时负责释放闸门。
+    /// </summary>
+    public async Task RunReservedAsync(string trigger, CancellationToken cancellationToken)
+    {
         lock (_stateGate)
         {
             _running = true;
@@ -75,7 +91,6 @@ public sealed class TimetableSyncService(
                 _lastMissingCount = missing;
                 _lastFinishedAt = DateTime.Now;
             }
-            return true;
         }
         catch (Exception exception) when (
             exception is not OperationCanceledException ||
@@ -89,7 +104,6 @@ public sealed class TimetableSyncService(
                 _lastFinishedAt = DateTime.Now;
             }
             logger.LogError(exception, "Historical timetable sync failed.");
-            return true;
         }
         finally
         {

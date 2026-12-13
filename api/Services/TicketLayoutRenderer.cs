@@ -313,13 +313,25 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
 
     private static PrivateFontResource? LoadPrivateFont(string path)
     {
+        PrivateFontCollection? collection = null;
         try
         {
-            var collection = new PrivateFontCollection();
+            collection = new PrivateFontCollection();
             collection.AddFontFile(path);
-            return collection.Families.Length == 0 ? null : new(collection, collection.Families[0]);
+            // 失败分支必须释放集合：它持有 GDI+ 字体句柄，而渲染器是每请求新建的，
+            // 不释放的话每次失败的车票生成都会漏掉一个句柄。
+            if (collection.Families.Length == 0)
+            {
+                collection.Dispose();
+                return null;
+            }
+            return new(collection, collection.Families[0]);
         }
-        catch { return null; }
+        catch
+        {
+            collection?.Dispose();
+            return null;
+        }
     }
 
     private sealed record PrivateFontResource(PrivateFontCollection Collection, FontFamily Family);

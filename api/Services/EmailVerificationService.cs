@@ -16,7 +16,7 @@ public sealed class EmailVerificationService(
     private readonly VerificationOptions _options = options.Value.Verification;
 
     public async Task RequestCodeAsync(
-        string rawEmail,
+        string? rawEmail,
         VerificationPurpose purpose,
         CancellationToken cancellationToken)
     {
@@ -62,12 +62,12 @@ public sealed class EmailVerificationService(
     }
 
     public async Task<bool> VerifyAndConsumeAsync(
-        string rawEmail,
+        string? rawEmail,
         VerificationPurpose purpose,
-        string rawCode)
+        string? rawCode)
     {
         var email = NormalizeEmail(rawEmail);
-        var code = rawCode.Trim();
+        var code = rawCode?.Trim() ?? string.Empty;
         if (!IsValidEmail(email) || !code.All(char.IsAsciiDigit) || code.Length != 6)
             return false;
 
@@ -88,9 +88,9 @@ public sealed class EmailVerificationService(
         return await database.ConsumeVerificationCodeAsync(stored.Id);
     }
 
-    public static bool TryParsePurpose(string value, out VerificationPurpose purpose)
+    public static bool TryParsePurpose(string? value, out VerificationPurpose purpose)
     {
-        purpose = value.Trim().ToLowerInvariant() switch
+        purpose = value?.Trim().ToLowerInvariant() switch
         {
             "register" => VerificationPurpose.Register,
             "reset-password" => VerificationPurpose.ResetPassword,
@@ -108,7 +108,7 @@ public sealed class EmailVerificationService(
             Encoding.UTF8.GetBytes($"{email}\n{PurposeValue(purpose)}\n{code}")));
     }
 
-    private static string NormalizeEmail(string value) => value.Trim().ToLowerInvariant();
+    private static string NormalizeEmail(string? value) => (value ?? string.Empty).Trim().ToLowerInvariant();
     private static bool IsValidEmail(string value) =>
         value.Length <= 254 && value.Contains('@') && !value.StartsWith('@') && !value.EndsWith('@');
     private static string PurposeValue(VerificationPurpose purpose) => purpose switch

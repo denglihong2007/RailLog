@@ -82,6 +82,8 @@ const editing = ref<AdminReview | null>(null)
 const editRating = ref(5)
 const editComment = ref('')
 const savingEdit = ref(false)
+/** 只接受最后一次 load() 的结果，避免旧响应覆盖新筛选结果。 */
+let loadSequence = 0
 
 const hasAuthorFilter = computed(() => props.userId.length > 0)
 const authorLabel = computed(() => props.userName || props.userId || '该用户')
@@ -93,10 +95,12 @@ const hasPrevious = computed(() => offset.value > 0)
 const hasNext = computed(() => data.value !== null && offset.value + PAGE_SIZE < data.value.total)
 
 async function load(): Promise<void> {
+  // 请求序号：快速切换筛选/排序时，先发的慢响应不能覆盖后发的快响应。
+  const sequence = ++loadSequence
   loading.value = true
   error.value = ''
   try {
-    data.value = await api.reviews({
+    const page = await api.reviews({
       query: submittedQuery.value,
       entityType: entityType.value,
       reviewType: reviewType.value,
@@ -105,10 +109,13 @@ async function load(): Promise<void> {
       limit: PAGE_SIZE,
       sort: sort.value,
     })
+    if (sequence !== loadSequence) return
+    data.value = page
   } catch (exception) {
+    if (sequence !== loadSequence) return
     error.value = exception instanceof ApiError ? exception.message : '读取评价失败'
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 

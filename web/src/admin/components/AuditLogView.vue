@@ -44,6 +44,8 @@ const sort = ref<SortState>({ key: 'created', direction: 'desc' })
 const data = ref<AdminAuditPage | null>(null)
 const loading = ref(true)
 const error = ref('')
+/** 只接受最后一次 load() 的结果，避免旧响应覆盖新筛选结果。 */
+let loadSequence = 0
 
 const pageStart = computed(() =>
   data.value && data.value.total > 0 ? offset.value + 1 : 0,
@@ -61,14 +63,19 @@ function actionLabel(action: string): string {
 }
 
 async function load(): Promise<void> {
+  // 请求序号：快速切换筛选/分页时，先发的慢响应不能覆盖后发的快响应。
+  const sequence = ++loadSequence
   loading.value = true
   error.value = ''
   try {
-    data.value = await api.auditLogs(submittedQuery.value, offset.value, PAGE_SIZE, sort.value)
+    const page = await api.auditLogs(submittedQuery.value, offset.value, PAGE_SIZE, sort.value)
+    if (sequence !== loadSequence) return
+    data.value = page
   } catch (exception) {
+    if (sequence !== loadSequence) return
     error.value = exception instanceof ApiError ? exception.message : '读取操作日志失败'
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 

@@ -114,12 +114,16 @@ def normalize_train_code(part: str) -> str | None:
 
 
 def split_train_codes(raw: str) -> tuple[str, str] | None:
-    """`1008/1009` → (1008, 1009)；两段相同则第二段留空。"""
-    parts = [normalize_train_code(part) for part in raw.split("/")]
-    if not parts or parts[0] is None:
+    """`1008/1009` → (1008, 1009)；两段相同则第二段留空。
+
+    源数据里偶尔混进无法识别的段（例如前后带空格或多余符号），
+    这里跳过它们取仍然可用的两段，避免整行被判成「无法识别的车次」。
+    """
+    usable = [code for code in (normalize_train_code(part) for part in raw.split("/")) if code]
+    if not usable:
         return None
-    first = parts[0]
-    second = parts[1] if len(parts) > 1 and parts[1] is not None else ""
+    first = usable[0]
+    second = usable[1] if len(usable) > 1 else ""
     if second == first:
         second = ""
     return first, second
@@ -189,12 +193,15 @@ def load_version(path: Path) -> tuple[list[tuple], dict[str, int]]:
             seq = int(row[1])
         except ValueError:
             seq = len(block) + 1
-        if seq == len(block) + 1:
-            block.append(row)
-        else:
+        if seq <= len(block):
+            # seq 回退：同一车次的第二份时刻表开始，按需求丢弃后面那块。
             finished.add(key)
             stats["extra_blocks"] += 1
             stats["extra_rows"] += 1
+        else:
+            # seq 递增（哪怕中间缺号）都还算同一块：源数据少写一站只是缺号，
+            # 不能因此把后面所有站都当成新块丢掉。
+            block.append(row)
 
     for (code1, code2), block in blocks.items():
         stats["trains"] += 1
@@ -367,6 +374,18 @@ def validate_database(database: Path, expected: dict[str, int]) -> None:
             raise ValueError(f"SQLite integrity check failed: {integrity}")
 
 
+def restore_durable_journal_mode(database: Path) -> None:
+    """把构建期关掉的 journal 复位。
+
+    `PRAGMA journal_mode = OFF` 是**持久化**设置，会写进库文件头。
+    构建阶段用它换速度没问题，但交付的库如果还带着 OFF，
+    以后任何一次写入都没有回滚与崩溃保护，进程被杀就可能留下损坏文件。
+    """
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("PRAGMA journal_mode = DELETE")
+        connection.execute("PRAGMA synchronous = FULL")
+
+
 def collect_versions(source_dir: Path, limit: int | None) -> list[tuple[str, Path]]:
     versions: list[tuple[str, Path]] = []
     for path in sorted(source_dir.glob("*.csv")):
@@ -492,6 +511,9 @@ def main() -> None:
             connection.commit()
         index_elapsed = time.perf_counter() - started
         print(f"阶段 3 建索引：{index_elapsed:.1f}s")
+
+        # 交付前把 journal 复位：构建期的 OFF 是持久化设置，会留在文件头里。
+        restore_durable_journal_mode(database)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 

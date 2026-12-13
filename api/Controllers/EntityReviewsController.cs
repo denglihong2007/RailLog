@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using RailLog.API.Models;
 using RailLog.API.Services;
 
@@ -20,11 +21,14 @@ public sealed class EntityReviewsController(
     [HttpGet("{type}/{key}/count")]
     [AllowAnonymous]
     [EnableCors("public-api")]
+    // 计数要扫全站行程表（还要逐行解析车型），匿名接口必须限流。
+    [EnableRateLimiting("public-entity")]
     public async Task<ActionResult<EntityCountResponse>> Count(string type, string key) => Ok(new EntityCountResponse(type, key, await database.GetEntityCountAsync(type, key)));
 
     [HttpGet("{type}/{key}/rating")]
     [AllowAnonymous]
     [EnableCors("public-api")]
+    [EnableRateLimiting("public-entity")]
     public async Task<ActionResult<EntityRatingResponse>> Rating(string type, string key) =>
         Ok(await database.GetEntityRatingAsync(type, key));
 

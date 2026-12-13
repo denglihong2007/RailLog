@@ -124,11 +124,21 @@ def collect_db_chars() -> set[str]:
         if not path.exists():
             print(f"  ! 跳过 {db_name}：文件不在")
             continue
-        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        # 直接把磁盘路径拼进 file: URI 会在路径含 ?、# 或空格时被当成查询串/片段，
+        # as_uri() 会把这些字符正确转义。
+        uri = f"{path.resolve().as_uri()}?mode=ro"
+        try:
+            connection = sqlite3.connect(uri, uri=True)
+        except sqlite3.Error as error:
+            print(f"  ! 跳过 {db_name}：{error}")
+            continue
         try:
             for query in queries:
                 for (value,) in connection.execute(query):
                     take(value)
+        except sqlite3.Error as error:
+            # 旧版 routes.db 可能没有 tracks/stations 表，跳过即可。
+            print(f"  ! 跳过 {db_name}：{error}")
         finally:
             connection.close()
 

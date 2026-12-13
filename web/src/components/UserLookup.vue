@@ -353,6 +353,14 @@ function formatDate(value: string | null): string {
 function formatNumber(value: number): string {
   return new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value)
 }
+
+/** 金额要保留真实的小数位：票价是 0.5 元这种档位，不能被舍成 0.5 → 1 位显示。 */
+function formatMoney(value: number): string {
+  return new Intl.NumberFormat('zh-CN', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(value)
+}
 </script>
 
 <template>
@@ -405,7 +413,7 @@ function formatNumber(value: number): string {
       <section class="user-metrics" aria-label="铁路行程汇总">
         <div><TrainFront :size="22" /><span>铁路行程</span><strong>{{ railwayTrips.length }}</strong></div>
         <div><Route :size="22" /><span>累计里程</span><strong>{{ formatNumber(totalMileage) }} km</strong></div>
-        <div><WalletCards :size="22" /><span>累计票价</span><strong>¥{{ formatNumber(totalSpending) }}</strong></div>
+        <div><WalletCards :size="22" /><span>累计票价</span><strong>¥{{ formatMoney(totalSpending) }}</strong></div>
         <div><Award :size="22" /><span>已解锁成就</span><strong>{{ unlockedAchievements.length }}</strong></div>
       </section>
 
@@ -423,7 +431,7 @@ function formatNumber(value: number): string {
         <ol v-else class="user-trip-list">
           <li v-for="trip in dashboard.trips" :key="trip.ticketId">
             <a :href="tripUrl(trip.ticketId)">
-              <div class="trip-date"><CalendarDays :size="17" /><time>{{ formatDate(trip.departureTime ?? trip.createdAt) }}</time></div>
+              <div class="trip-date"><CalendarDays :size="17" /><time>{{ formatDate(trip.departureTime) }}</time></div>
               <div class="trip-main"><strong>{{ trip.trainNumber || (trip.isRailTrip ? '铁路行程' : '其他行程') }}</strong><p><MapPin :size="15" />{{ trip.fromStation }} → {{ trip.toStation }}</p></div>
               <span class="trip-mileage">{{ trip.mileageKm > 0 ? `${formatNumber(trip.mileageKm)} km` : '里程未记录' }}</span>
               <ArrowRight :size="19" aria-hidden="true" />

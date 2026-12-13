@@ -39,6 +39,8 @@ const error = ref('')
 const offset = ref(0)
 const busy = ref(false)
 const resolving = ref(false)
+/** 只接受最后一次 load() 的结果，避免旧响应覆盖新结果。 */
+let loadSequence = 0
 
 const pageStart = computed(() => (data.value && data.value.totalGroups > 0 ? offset.value + 1 : 0))
 const pageEnd = computed(() =>
@@ -50,14 +52,19 @@ const hasNext = computed(
 )
 
 async function load(silent = false): Promise<void> {
+  // 请求序号：翻页时先发的慢响应不能覆盖后发的快响应。
+  const sequence = ++loadSequence
   if (!silent) loading.value = true
   error.value = ''
   try {
-    data.value = await api.duplicates(offset.value, PAGE_SIZE)
+    const page = await api.duplicates(offset.value, PAGE_SIZE)
+    if (sequence !== loadSequence) return
+    data.value = page
   } catch (exception) {
+    if (sequence !== loadSequence) return
     error.value = exception instanceof ApiError ? exception.message : '读取重复行程失败'
   } finally {
-    if (!silent) loading.value = false
+    if (!silent && sequence === loadSequence) loading.value = false
   }
 }
 

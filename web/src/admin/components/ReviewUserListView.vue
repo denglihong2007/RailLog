@@ -37,6 +37,8 @@ const sort = ref<SortState>({ key: 'reviews', direction: 'desc' })
 const data = ref<AdminReviewUserPage | null>(null)
 const loading = ref(true)
 const error = ref('')
+/** 只接受最后一次 load() 的结果，避免旧响应覆盖新筛选结果。 */
+let loadSequence = 0
 
 const pageStart = computed(() => (data.value && data.value.total > 0 ? offset.value + 1 : 0))
 const pageEnd = computed(() =>
@@ -46,19 +48,24 @@ const hasPrevious = computed(() => offset.value > 0)
 const hasNext = computed(() => data.value !== null && offset.value + PAGE_SIZE < data.value.total)
 
 async function load(): Promise<void> {
+  // 请求序号：快速切换排序/分页时，先发的慢响应不能覆盖后发的快响应。
+  const sequence = ++loadSequence
   loading.value = true
   error.value = ''
   try {
-    data.value = await api.reviewUsers({
+    const page = await api.reviewUsers({
       query: submittedQuery.value,
       offset: offset.value,
       limit: PAGE_SIZE,
       sort: sort.value,
     })
+    if (sequence !== loadSequence) return
+    data.value = page
   } catch (exception) {
+    if (sequence !== loadSequence) return
     error.value = exception instanceof ApiError ? exception.message : '读取评价用户失败'
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 

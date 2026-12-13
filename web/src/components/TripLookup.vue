@@ -64,7 +64,9 @@ const avatarFailed = ref(false)
 let activeRequest = 0
 
 const trip = computed(() => details.value?.trip ?? null)
-const departureTime = computed(() => trip.value ? parseDate(trip.value.departureTime ?? trip.value.createdAt) : null)
+// 出发时间缺失时就显示「未记录」：回退到录入时间会让票面把「录入那天」
+// 当成乘车日期，还可能与到达时间对不上（出发晚于到达）。
+const departureTime = computed(() => trip.value ? parseDate(trip.value.departureTime) : null)
 const arrivalTime = computed(() => parseDate(trip.value?.arrivalTime))
 const durationMs = computed(() => {
   if (!departureTime.value || !arrivalTime.value) return null

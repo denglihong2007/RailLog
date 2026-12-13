@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using RailLog.API.Models;
 using RailLog.API.Services;
 
@@ -9,6 +10,7 @@ namespace RailLog.API.Controllers;
 [ApiController]
 [AllowAnonymous]
 [EnableCors("public-api")]
+[EnableRateLimiting("public-search")]
 [Route("api/search")]
 public sealed class SearchController(RailLogDatabase database) : ControllerBase
 {

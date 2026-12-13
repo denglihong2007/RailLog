@@ -75,6 +75,8 @@ const loading = ref(true)
 const error = ref('')
 const detail = ref<AdminReaction | null>(null)
 const deletingKey = ref('')
+/** 只接受最后一次 load() 的结果，避免旧响应覆盖新筛选结果。 */
+let loadSequence = 0
 
 const hasUserFilter = computed(() => props.reactorId.length > 0 || props.authorId.length > 0)
 const pageStart = computed(() => (data.value && data.value.total > 0 ? offset.value + 1 : 0))
@@ -89,10 +91,12 @@ function rowKey(item: AdminReaction): string {
 }
 
 async function load(): Promise<void> {
+  // 请求序号：快速切换筛选/排序时，先发的慢响应不能覆盖后发的快响应。
+  const sequence = ++loadSequence
   loading.value = true
   error.value = ''
   try {
-    data.value = await api.reactions({
+    const page = await api.reactions({
       query: submittedQuery.value,
       emoji: emoji.value,
       entityType: entityType.value,
@@ -102,10 +106,13 @@ async function load(): Promise<void> {
       limit: PAGE_SIZE,
       sort: sort.value,
     })
+    if (sequence !== loadSequence) return
+    data.value = page
   } catch (exception) {
+    if (sequence !== loadSequence) return
     error.value = exception instanceof ApiError ? exception.message : '读取回应失败'
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 

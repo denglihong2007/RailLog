@@ -54,6 +54,8 @@ const locating = ref(false)
 const editing = ref<AdminUserSummary | null>(null)
 const saving = ref(false)
 const deletingId = ref('')
+/** 只接受最后一次 load() 的结果，避免旧响应覆盖新筛选结果。 */
+let loadSequence = 0
 
 interface EditForm {
   displayName: string
@@ -79,20 +81,25 @@ const hasPrevious = computed(() => offset.value > 0)
 const hasNext = computed(() => data.value !== null && offset.value + PAGE_SIZE < data.value.total)
 
 async function load(): Promise<void> {
+  // 请求序号：快速切换排序/筛选时，先发的慢响应不能覆盖后发的快响应。
+  const sequence = ++loadSequence
   loading.value = true
   error.value = ''
   try {
-    data.value = await api.users(
+    const page = await api.users(
       submittedQuery.value,
       selectedLevel.value,
       offset.value,
       PAGE_SIZE,
       sort.value,
     )
+    if (sequence !== loadSequence) return
+    data.value = page
   } catch (exception) {
+    if (sequence !== loadSequence) return
     error.value = exception instanceof ApiError ? exception.message : '读取用户列表失败'
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 
@@ -227,6 +234,11 @@ async function removeUser(user: AdminUserSummary): Promise<void> {
   try {
     await api.deleteUser(user.id)
     toast('用户已删除', 'info')
+    // 删掉的正好是本页最后一条时，本页会变成空页；先回退一页再刷新，
+    // 否则页面会显示「没有找到用户」，而库里其实还有数据。
+    if (data.value && data.value.items.length <= 1 && offset.value > 0) {
+      offset.value = Math.max(0, offset.value - PAGE_SIZE)
+    }
     await load()
   } catch (exception) {
     toast(exception instanceof ApiError ? exception.message : '删除失败', 'error')

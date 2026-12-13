@@ -51,6 +51,8 @@ const editingTrip = ref<AdminTrip | null>(null)
 const sort = ref<SortState | null>(null)
 // 从排行榜/评价管理跳过来时只自动打开一次，之后保存或刷新不再打扰。
 let focusHandled = false
+/** 只接受最后一次 load() 的结果，避免旧响应覆盖新结果。 */
+let loadSequence = 0
 
 const activeCount = computed(() => trips.value.filter((trip) => trip.deletedAt === null).length)
 const deletedCount = computed(() => trips.value.filter((trip) => trip.deletedAt !== null).length)
@@ -103,6 +105,8 @@ function changeSort(key: string): void {
 }
 
 async function load(): Promise<void> {
+  // 请求序号：切换「含已删除」等选项时，先发的慢响应不能覆盖后发的快响应。
+  const sequence = ++loadSequence
   loading.value = true
   error.value = ''
   try {
@@ -110,6 +114,7 @@ async function load(): Promise<void> {
       api.user(props.userId),
       api.trips(props.userId, includeDeleted.value),
     ])
+    if (sequence !== loadSequence) return
     user.value = summary
     trips.value = list
     if (!focusHandled && props.focusTripId) {
@@ -123,9 +128,10 @@ async function load(): Promise<void> {
       }
     }
   } catch (exception) {
+    if (sequence !== loadSequence) return
     error.value = exception instanceof ApiError ? exception.message : '读取用户行程失败'
   } finally {
-    loading.value = false
+    if (sequence === loadSequence) loading.value = false
   }
 }
 

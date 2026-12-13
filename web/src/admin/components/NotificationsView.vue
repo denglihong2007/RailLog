@@ -46,6 +46,8 @@ watch(search, (value) => {
   window.clearTimeout(searchTimer)
   const query = value.trim()
   if (!query) {
+    // 让在途的搜索请求失效：否则旧关键词的结果会在搜索框清空后写回来。
+    searchSequence++
     results.value = []
     searchError.value = ''
     searching.value = false

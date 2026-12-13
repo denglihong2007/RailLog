@@ -49,6 +49,9 @@ public sealed partial class RailLogDatabase
     private const string HomeTravelGuideHotOrderCacheKey = "travel-guide-hot:order";
     private readonly string _connectionString;
     private readonly IMemoryCache _cache;
+    // 记录所有在用的排行榜缓存键。缓存体里含全站排行榜，A 用户改了行程会影响
+    // B、C……所有人看到的全站榜，所以失效时必须整批清掉，不能只删本人那一份。
+    private readonly ConcurrentDictionary<string, byte> _statisticsCacheKeys = new();
     private readonly SemaphoreSlim _statisticsLock = new(1, 1);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly TimeSpan _statisticsCacheLifetime;
@@ -444,11 +447,12 @@ public sealed partial class RailLogDatabase
 
     public async Task<(AuthResponse? Response, string? Error)> RegisterAsync(RegisterRequest request)
     {
-        var email = request.Email.Trim();
-        var displayName = request.DisplayName.Trim();
+        var email = (request.Email ?? string.Empty).Trim();
+        var displayName = (request.DisplayName ?? string.Empty).Trim();
+        var password = request.Password ?? string.Empty;
         if (!IsValidEmail(email)) return (null, "请输入有效邮箱");
         if (displayName.Length is < 2 or > 40) return (null, "昵称长度应为 2 至 40 个字符");
-        if (request.Password.Length < 8) return (null, "密码至少需要 8 个字符");
+        if (password.Length < 8) return (null, "密码至少需要 8 个字符");
 
         await using var connection = OpenConnection();
         await connection.OpenAsync();
@@ -462,7 +466,7 @@ public sealed partial class RailLogDatabase
         command.Parameters.AddWithValue("$id", userId);
         command.Parameters.AddWithValue("$name", displayName);
         command.Parameters.AddWithValue("$email", email);
-        command.Parameters.AddWithValue("$hash", IdentityPasswordHasher.HashPassword(request.Password));
+        command.Parameters.AddWithValue("$hash", IdentityPasswordHasher.HashPassword(password));
         command.Parameters.AddWithValue("$createdAt", ToDb(DateTime.Now));
         try
         {
@@ -485,11 +489,12 @@ public sealed partial class RailLogDatabase
             SELECT Id, Email, DisplayName, AvatarUrl, Bio, ShowEmailOnProfile, PasswordHash
             FROM AspNetUsers WHERE Email = $email COLLATE NOCASE LIMIT 1;
             """;
-        command.Parameters.AddWithValue("$email", request.Email.Trim());
+        command.Parameters.AddWithValue("$email", (request.Email ?? string.Empty).Trim());
+        var password = request.Password ?? string.Empty;
         await using var reader = await command.ExecuteReaderAsync();
         if (!await reader.ReadAsync()) return null;
         var passwordHash = reader.IsDBNull(6) ? null : reader.GetString(6);
-        if (!IdentityPasswordHasher.VerifyHashedPassword(passwordHash, request.Password)) return null;
+        if (!IdentityPasswordHasher.VerifyHashedPassword(passwordHash, password)) return null;
         var profile = ReadProfile(reader);
         await reader.CloseAsync();
         return await CreateSessionAsync(connection, profile);
@@ -860,6 +865,7 @@ public sealed partial class RailLogDatabase
 
         var validIncoming = incoming
             .Where(trip =>
+                trip is not null &&
                 !string.IsNullOrWhiteSpace(trip.ClientId) &&
                 trip.ClientId.Length <= 100)
             .ToList();
@@ -945,11 +951,12 @@ public sealed partial class RailLogDatabase
                 AND trip.UserId=r.UserId AND trip.DeletedAt IS NULL
             LEFT JOIN TripRecords secondTrip ON secondTrip.Id=r.SecondTripId
                 AND secondTrip.UserId=r.UserId AND secondTrip.DeletedAt IS NULL
-            WHERE r.EntityType=$type AND r.EntityKey=$key
+            WHERE lower(r.EntityType)=$type
+              AND replace(replace(lower(r.EntityKey),' ',''),'　','')=$key
             ORDER BY r.CreatedAt DESC;
             """;
-        command.Parameters.AddWithValue("$type", type);
-        command.Parameters.AddWithValue("$key", key);
+        command.Parameters.AddWithValue("$type", type.Trim().ToLowerInvariant());
+        command.Parameters.AddWithValue("$key", NormalizeEntity(key));
         var result = new List<EntityReviewResponse>();
         await using (var reader = await command.ExecuteReaderAsync())
         {
@@ -2051,7 +2058,8 @@ public sealed partial class RailLogDatabase
         return results;
     }
 
-    private static string NormalizeEntity(string value) => Regex.Replace(value.Trim().ToLowerInvariant(), "\\s+", "");
+    private static string NormalizeEntity(string? value) =>
+        Regex.Replace((value ?? string.Empty).Trim().ToLowerInvariant(), "\\s+", "");
 
     private static string LikePattern(string value) => $"%{EscapeLike(value)}%";
 
@@ -2091,7 +2099,46 @@ public sealed partial class RailLogDatabase
         // 评分会显示在要素排行榜上，不能让缓存继续发旧的平均分。
         InvalidateStatisticsCache(userId);
         InvalidateTravelGuideHotCache();
-        return (await GetEntityReviewsAsync(request.EntityType, request.EntityKey)).First(r => r.Id == id);
+        var created = (await GetEntityReviewsAsync(request.EntityType, request.EntityKey))
+            .FirstOrDefault(r => r.Id == id);
+        if (created is not null) return created;
+        // 极小概率的并发删除（例如管理员同时删掉了这条评价或发表者账号）会让回读落空。
+        // 这里按刚写入的内容回填，避免接口抛 500 让客户端以为失败而重复提交。
+        var displayName = await GetUserDisplayNameAsync(userId);
+        return new EntityReviewResponse(
+            id,
+            request.EntityType,
+            request.EntityKey,
+            request.ReviewType,
+            userId,
+            displayName,
+            null,
+            request.Rating,
+            request.Comment,
+            request.TripId,
+            request.SecondTripId,
+            request.TransferMinutes,
+            request.RouteFromStation,
+            request.RouteToStation,
+            request.Dish,
+            request.Price,
+            DateTime.UtcNow,
+            null,
+            null,
+            [],
+            0,
+            []);
+    }
+
+    private async Task<string> GetUserDisplayNameAsync(string userId)
+    {
+        await using var connection = OpenConnection();
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT DisplayName FROM AspNetUsers WHERE Id = $id LIMIT 1;";
+        command.Parameters.AddWithValue("$id", userId);
+        var name = await command.ExecuteScalarAsync() as string;
+        return string.IsNullOrWhiteSpace(name) ? "RailLog 用户" : name;
     }
 
     /// <summary>
@@ -2703,6 +2750,7 @@ public sealed partial class RailLogDatabase
                 return cached;
             var result = await CalculateStatisticsAsync(currentUserId);
             _cache.Set(cacheKey, result, _statisticsCacheLifetime);
+            _statisticsCacheKeys[cacheKey] = 0;
             return result;
         }
         finally
@@ -2850,12 +2898,16 @@ public sealed partial class RailLogDatabase
     /// <summary>
     /// 排行榜缓存按「查询者」分键：普通 App 请求带自己的用户 ID，
     /// 管理后台用空字符串取全局榜。任何一次行程变动都会改变全局榜，
-    /// 所以两个键要一起失效。
+    /// 所以所有在用的键要一起失效。
     /// </summary>
     private void InvalidateStatisticsCache(string? userId)
     {
         if (!string.IsNullOrEmpty(userId)) _cache.Remove(StatisticsCacheKey(userId));
-        _cache.Remove(StatisticsCacheKey(string.Empty));
+        foreach (var key in _statisticsCacheKeys.Keys)
+        {
+            _cache.Remove(key);
+            _statisticsCacheKeys.TryRemove(key, out _);
+        }
     }
 
     private void InvalidateTravelGuideHotCache() =>
@@ -3191,6 +3243,8 @@ public sealed partial class RailLogDatabase
         var leaderboard = new List<UserRankingEntry>(LeaderboardSize + 1);
         UserRankingEntry? currentUser = null;
         var currentUserListed = false;
+        // 没有「要高亮的自己」时（例如管理后台用空串取全局榜）不必扫完所有人。
+        var needsSelf = !string.IsNullOrEmpty(currentUserId);
         var position = 0;
         var rank = 0;
         double? previousValue = null;
@@ -3207,7 +3261,7 @@ public sealed partial class RailLogDatabase
                 currentUser = entry;
                 currentUserListed = position <= LeaderboardSize;
             }
-            if (position >= LeaderboardSize && currentUser is not null) break;
+            if (position >= LeaderboardSize && (!needsSelf || currentUser is not null)) break;
         }
         // 自己不在前 LeaderboardSize 位时补在末尾；与榜尾并列而未进榜的也要能看到自己。
         if (currentUser is not null && !currentUserListed) leaderboard.Add(currentUser);
@@ -3255,6 +3309,8 @@ public sealed partial class RailLogDatabase
         var leaderboard = new List<TripRankingEntry>(LeaderboardSize + 1);
         TripRankingEntry? currentTrip = null;
         var currentTripListed = false;
+        // 同上：没有要高亮的自己时，扫到前 LeaderboardSize 位就可以停。
+        var needsSelf = !string.IsNullOrEmpty(currentUserId);
         var position = 0;
         var rank = 0;
         double? previousValue = null;
@@ -3276,7 +3332,7 @@ public sealed partial class RailLogDatabase
                     currentTripListed = position <= LeaderboardSize;
                 }
             }
-            if (position >= LeaderboardSize && currentTrip is not null) break;
+            if (position >= LeaderboardSize && (!needsSelf || currentTrip is not null)) break;
         }
         if (currentTrip is not null && !currentTripListed) leaderboard.Add(currentTrip);
         return leaderboard;
