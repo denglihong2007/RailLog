@@ -49,6 +49,9 @@ abstract final class TripExcelExportService {
     '经由线路(JSON)',
     '备注',
     '分组',
+    // 客户端 ID 是跨设备稳定的唯一标识：导入时用它判断「同一条行程」，
+    // 本地记录号只在本机本库内有效，跨设备导入会误覆盖别人的行程。
+    '客户端 ID',
   ];
 
   static Future<TripExcelExportResult> exportVisibleTrips() async {
@@ -132,6 +135,7 @@ abstract final class TripExcelExportService {
     ),
     TextCellValue(trip.notes ?? ''),
     TextCellValue(trip.groupName ?? ''),
+    TextCellValue(trip.clientId),
   ];
 
   static const _columnWidths = <double>[
@@ -154,6 +158,7 @@ abstract final class TripExcelExportService {
     50,
     28,
     18,
+    34,
   ];
 }
 

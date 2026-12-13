@@ -136,18 +136,21 @@ class TripChartHeatmapScale {
   }
 }
 
+// 周分桶必须用日历运算而不是 Duration(days:)：Duration 是精确的 24 小时，
+// 在有夏令时的时区跨过切换点后墙上时间会漂 1 小时，导致同一周被拆成两个桶。
 DateTime _bucketStart(DateTime date, TripChartInterval interval) =>
     switch (interval) {
       TripChartInterval.year => DateTime(date.year),
       TripChartInterval.month => DateTime(date.year, date.month),
-      TripChartInterval.week => date.subtract(Duration(days: date.weekday - 1)),
+      TripChartInterval.week =>
+        DateTime(date.year, date.month, date.day - (date.weekday - 1)),
     };
 
 DateTime _nextBucket(DateTime date, TripChartInterval interval) =>
     switch (interval) {
       TripChartInterval.year => DateTime(date.year + 1),
       TripChartInterval.month => DateTime(date.year, date.month + 1),
-      TripChartInterval.week => date.add(const Duration(days: 7)),
+      TripChartInterval.week => DateTime(date.year, date.month, date.day + 7),
     };
 
 DateTime _dateOnly(DateTime value) =>

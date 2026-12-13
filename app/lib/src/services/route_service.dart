@@ -18,17 +18,17 @@ class RouteService {
   static Future<_RouteGraph>? _graphFuture;
 
   static Future<List<String>> getRouteNames() async {
-    final graph = await (_graphFuture ??= _loadGraph());
+    final graph = await _loadGraphCached();
     return graph.routeNames;
   }
 
   static Future<List<String>> getStationNames() async {
-    final graph = await (_graphFuture ??= _loadGraph());
+    final graph = await _loadGraphCached();
     return graph.stationNames;
   }
 
   static Future<List<String>> getStationsForRoute(String routeName) async {
-    final graph = await (_graphFuture ??= _loadGraph());
+    final graph = await _loadGraphCached();
     return graph.stationsForRoute(routeName);
   }
 
@@ -37,7 +37,7 @@ class RouteService {
     String fromStation,
     String toStation,
   ) async {
-    final graph = await (_graphFuture ??= _loadGraph());
+    final graph = await _loadGraphCached();
     return Isolate.run(
       () => graph.stationsBetweenOnRoute(routeName, fromStation, toStation),
     );
@@ -47,7 +47,7 @@ class RouteService {
     Iterable<TripRecord> source,
   ) async {
     final trips = source.where((trip) => trip.isRailTrip).toList();
-    final graph = await (_graphFuture ??= _loadGraph());
+    final graph = await _loadGraphCached();
     return Isolate.run(
       () => {
         for (final trip in trips)
@@ -64,7 +64,7 @@ class RouteService {
     String fromStation,
     String toStation,
   ) async {
-    final graph = await (_graphFuture ??= _loadGraph());
+    final graph = await _loadGraphCached();
     return Isolate.run(() {
       final result = graph.findPath(
         fromStation,
@@ -99,7 +99,7 @@ class RouteService {
     String fromStation,
     String toStation,
   ) async {
-    final graph = await (_graphFuture ??= _loadGraph());
+    final graph = await _loadGraphCached();
     return Isolate.run(
       () => graph.distanceOnRoute(routeName, fromStation, toStation),
     );
@@ -108,7 +108,7 @@ class RouteService {
   static Future<RouteResolution> resolveJourney(
     List<StationPairDistance> sections,
   ) async {
-    final graph = await (_graphFuture ??= _loadGraph());
+    final graph = await _loadGraphCached();
     return Isolate.run(() => _resolveJourney(graph, sections));
   }
 
@@ -133,7 +133,7 @@ class RouteService {
         .where((trip) => trip.viaRouteSegments.isNotEmpty)
         .toList(growable: false);
     if (storedTrips.isEmpty) return ids;
-    final graph = await (_graphFuture ??= _loadGraph());
+    final graph = await _loadGraphCached();
     final undrawableIds = await Isolate.run(() {
       final result = <int>{};
       for (final trip in storedTrips) {
@@ -197,6 +197,21 @@ class RouteService {
       unresolvedSections: unresolved,
       inferenceLog: inferenceLog,
     );
+  }
+
+  /// 线路库只加载一次；加载失败时要把缓存清掉。
+  ///
+  /// 否则那个失败的 future 会一直留在缓存里，之后每次调用都立刻以同一个错误
+  /// 失败，「经由线路推断」和「经由损坏」永远恢复不了，只能重启 App。
+  static Future<_RouteGraph> _loadGraphCached() {
+    final request = _graphFuture ??= _loadGraph();
+    request.then(
+      (_) {},
+      onError: (Object _, StackTrace _) {
+        if (identical(_graphFuture, request)) _graphFuture = null;
+      },
+    );
+    return request;
   }
 
   static Future<_RouteGraph> _loadGraph() async {

@@ -325,8 +325,19 @@ class TripMapService {
   ///
   /// 调用方拿它和 rail_tracks.db 的车站坐标一起交给
   /// [StationCoordinateIndex.fromSources]：OSM 主源、CSV 兜底。
-  static Future<String> loadCoordinatesCsv() =>
-      _csvRequest ??= rootBundle.loadString('assets/db/coordinates.csv');
+  ///
+  /// 读取失败时不能把那个失败的 future 留在缓存里：否则之后所有调用都会
+  /// 立刻以同一个错误失败，坐标永久为空，只能重启 App 才能恢复。
+  static Future<String> loadCoordinatesCsv() {
+    final request = _csvRequest ??= rootBundle.loadString('assets/db/coordinates.csv');
+    request.then(
+      (_) {},
+      onError: (Object _, StackTrace _) {
+        if (identical(_csvRequest, request)) _csvRequest = null;
+      },
+    );
+    return request;
+  }
 
   static TripMapData buildData(
     Iterable<TripRecord> trips,

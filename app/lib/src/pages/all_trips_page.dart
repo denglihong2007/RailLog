@@ -390,10 +390,17 @@ class _AllTripsPageState extends State<AllTripsPage> {
     setState(() => _busyLabel = '正在保存分组');
     try {
       final affected = await DbHelper.instance.updateTripGroups(ids, groupName);
+      // 数据库会跳过已删除或归属别人的行程，affected 可能小于选中条数。
+      // 逐条读回确认哪些真的改到了，覆盖层与提示都以实际结果为准。
+      final applied = <int, String?>{};
+      for (final id in ids) {
+        final trip = await DbHelper.instance.getTripById(id);
+        if (trip != null) applied[id] = trip.groupName;
+      }
       if (!mounted) return;
       setState(() {
-        for (final id in ids) {
-          _groupNameOverrides[id] = groupName;
+        for (final entry in applied.entries) {
+          _groupNameOverrides[entry.key] = entry.value;
         }
         _expandedGroupNames.removeAll(existingNames);
         _isSelecting = false;
@@ -401,9 +408,10 @@ class _AllTripsPageState extends State<AllTripsPage> {
         _busyLabel = null;
         _changed = affected > 0 || _changed;
       });
+      final count = applied.length;
       final message = groupName == null
           ? '已取消分组'
-          : '已将 ${ids.length} 趟行程归入「$groupName」';
+          : '已将 $count 趟行程归入「$groupName」';
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(message)));

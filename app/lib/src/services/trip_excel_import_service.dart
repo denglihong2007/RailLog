@@ -7,9 +7,14 @@ import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
 import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/trip_excel_export_service.dart';
+import 'package:sqflite/sqflite.dart' show DatabaseException;
 import 'package:xml/xml.dart';
 
-typedef _ParsedWorkbook = ({List<TripRecord> trips, bool hasGroupColumn});
+typedef _ParsedWorkbook = ({
+  List<TripRecord> trips,
+  bool hasGroupColumn,
+  bool hasClientIdColumn,
+});
 
 class TripExcelImportResult {
   const TripExcelImportResult({required this.imported, required this.skipped});
@@ -35,11 +40,40 @@ abstract final class TripExcelImportService {
     final parsed = _parseWorkbook(bytes);
     final existing = await DbHelper.instance.getAllTrips();
     final existingById = {for (final trip in existing) trip.id: trip};
+    final existingByClientId = <String, TripRecord>{
+      for (final trip in existing)
+        if (trip.clientId.isNotEmpty) trip.clientId: trip,
+    };
     var imported = 0;
+    final seenLocalIds = <int>{};
+    final seenClientIds = <String>{};
     for (final trip in parsed.trips) {
-      final current = trip.id > 0 ? existingById[trip.id] : null;
+      // 同一份文件里出现重复的匹配键时，后一行会覆盖前一行，但导入计数仍按行数算，
+      // 提示会和实际结果对不上。这种文件无法安全导入，直接报错。
+      if (parsed.hasClientIdColumn) {
+        // 新版文件按客户端 ID 匹配；本地记录号来自不同设备时可以重复，不算冲突。
+        if (trip.clientId.isNotEmpty && !seenClientIds.add(trip.clientId)) {
+          throw const TripExcelImportException(
+            '文件里有重复的客户端 ID，无法判断哪一行对应哪条行程',
+          );
+        }
+      } else if (trip.id > 0 && !seenLocalIds.add(trip.id)) {
+        throw TripExcelImportException(
+          '本地记录号 ${trip.id} 在文件里出现了多次，无法判断哪一行对应哪条行程',
+        );
+      }
+      // 「同一条行程」的判定：
+      // - 新版导出文件带客户端 ID（跨设备稳定），只按它匹配：没命中就新增，
+      //   绝不能拿本机自增的本地记录号去覆盖别的设备上的行程。
+      // - 旧版文件没有这一列，只能按本地记录号匹配，保持原有行为。
+      final current = parsed.hasClientIdColumn
+          ? (trip.clientId.isNotEmpty
+                ? existingByClientId[trip.clientId] ??
+                      await DbHelper.instance.getTripByClientId(trip.clientId)
+                : null)
+          : (trip.id > 0 ? existingById[trip.id] : null);
       if (current == null) {
-        await DbHelper.instance.insertTrip(trip);
+        await _insertImportedTrip(trip);
       } else {
         await DbHelper.instance.updateTrip(
           TripRecord(
@@ -50,7 +84,9 @@ abstract final class TripExcelImportService {
             trainNumber: trip.trainNumber,
             createdAt: current.createdAt,
             updatedAt: current.updatedAt,
-            deletedAt: current.deletedAt,
+            // 文件里列出的行程视为「存在」：本地已软删除的同一条行程在导入后恢复，
+            // 否则用户会看到「导入了 N 条」但列表里少了几条。
+            deletedAt: null,
             rollingStock: trip.rollingStock,
             companyName: trip.companyName,
             fromStation: trip.fromStation,
@@ -105,6 +141,8 @@ abstract final class TripExcelImportService {
       throw TripExcelImportException('缺少必填列：${missing.join('、')}');
     }
     final hasGroupColumn = headers.containsKey('分组');
+    // 「客户端 ID」是新版导出文件才有的列，跨设备匹配行程靠它。
+    final hasClientIdColumn = headers.containsKey('客户端 ID');
 
     final trips = <TripRecord>[];
     final errors = <String>[];
@@ -112,7 +150,9 @@ abstract final class TripExcelImportService {
       final row = sheet.rows[index];
       if (row.every((cell) => _cellText(cell).trim().isEmpty)) continue;
       try {
-        trips.add(_parseRow(row, headers, index + 1, hasGroupColumn));
+        trips.add(
+          _parseRow(row, headers, index + 1, hasGroupColumn, hasClientIdColumn),
+        );
       } on TripExcelImportException catch (error) {
         errors.add(error.message);
         if (errors.length == 5) break;
@@ -125,7 +165,11 @@ abstract final class TripExcelImportService {
     if (trips.isEmpty) {
       throw const TripExcelImportException('工作表中没有可导入的行程');
     }
-    return (trips: trips, hasGroupColumn: hasGroupColumn);
+    return (
+      trips: trips,
+      hasGroupColumn: hasGroupColumn,
+      hasClientIdColumn: hasClientIdColumn,
+    );
   }
 
   static TripRecord _parseRow(
@@ -133,6 +177,7 @@ abstract final class TripExcelImportService {
     Map<String, int> headers,
     int rowNumber,
     bool hasGroupColumn,
+    bool hasClientIdColumn,
   ) {
     String text(String header) => _cellText(_cell(row, headers[header])).trim();
     CellValue? value(String header) => _cell(row, headers[header])?.value;
@@ -166,6 +211,9 @@ abstract final class TripExcelImportService {
 
     return TripRecord(
       id: localId,
+      // 新版导出文件带客户端 ID，导入时用它跨设备认同一条行程；
+      // 旧版文件没有这一列，留空由 TripRecord 生成新的 ID。
+      clientId: hasClientIdColumn ? _optional(text('客户端 ID')) : null,
       trainNumber: requiredText('车次/班次'),
       createdAt: createdAt,
       rollingStock: _optional(text('车型')),
@@ -183,6 +231,18 @@ abstract final class TripExcelImportService {
       notes: _optional(text('备注')),
       groupName: hasGroupColumn ? _optional(text('分组')) : null,
     );
+  }
+
+  static Future<void> _insertImportedTrip(TripRecord trip) async {
+    try {
+      await DbHelper.instance.insertTrip(trip);
+    } on DatabaseException catch (error) {
+      // 最常见的是 client_id 唯一索引冲突：库里有一条同 ID 的行程被软删除了。
+      throw TripExcelImportException(
+        '导入失败：本地已存在同一条行程（可能已被删除），请先在行程列表里恢复它。'
+        '（${error.toString()}）',
+      );
+    }
   }
 }
 

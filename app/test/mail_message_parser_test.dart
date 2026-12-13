@@ -33,7 +33,8 @@ void main() {
       final content = MailMimeParser.parse(raw);
       expect(content.subject, '网上购票系统-用户支付通知');
       expect(content.messageId, 'test-message-001@example.com');
-      expect(content.date, DateTime(2025, 5, 24, 23, 2, 28));
+      // 邮件头里的 +0800 要换算成真正的时刻，不能按设备时区当成本地时间。
+      expect(content.date?.toUtc(), DateTime.utc(2025, 5, 24, 15, 2, 28));
       expect(content.text, contains('票价70.0元'));
 
       final orders = TicketEmailParser.parse(
@@ -264,6 +265,55 @@ void main() {
       // 状态不能写成「变更到站」：那是 canImport 里作废原票的标记。
       expect(order.statusText, '变更后车票');
       expect(order.canImport, isTrue);
+    });
+
+    test('无座车票：席位位置写的是「无座」，席别不能错成票种', () {
+      const content =
+          '1.张三，2025年05月25日07:36开，安康站-西安站，C232次列车，'
+          '无座，成人票，票价70.0元，电子客票。';
+      final orders = TicketEmailParser.parse(
+        content,
+        messageId: 'no-seat-message',
+        subject: '网上购票系统-用户支付通知',
+      );
+
+      expect(orders, hasLength(1));
+      expect(orders.single.seatType, '无座');
+      expect(orders.single.coachName, '99');
+    });
+
+    test('multipart/alternative 的 HTML 只是摘要时回退到纯文本', () {
+      const ticket =
+          '1.张三，2025年05月25日07:36开，安康站-西安站，C232次列车，'
+          '5车3C号，二等座，成人票，票价70.0元，电子客票。';
+      final raw = _buildEmail(
+        subject: '网上购票系统-用户支付通知',
+        contentType: 'multipart/alternative; boundary="boundary43"',
+        encoding: null,
+        body: [
+          '--boundary43',
+          'Content-Type: text/plain; charset="utf-8"',
+          'Content-Transfer-Encoding: quoted-printable',
+          '',
+          _quotedPrintable(ticket),
+          '--boundary43',
+          'Content-Type: text/html; charset="utf-8"',
+          'Content-Transfer-Encoding: quoted-printable',
+          '',
+          _quotedPrintable('<div>您已成功购票，详情请打开 App 查看。</div>'),
+          '--boundary43--',
+          '',
+        ].join('\r\n'),
+      );
+
+      final content = MailMimeParser.parse(raw);
+      final orders = TicketEmailParser.parse(
+        content.text,
+        messageId: content.messageId,
+        subject: content.subject,
+      );
+      expect(orders, hasLength(1));
+      expect(orders.single.passengerName, '张三');
     });
 
     test('折行的 GBK 编码主题可以正确还原', () {

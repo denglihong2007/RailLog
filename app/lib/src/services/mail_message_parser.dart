@@ -62,13 +62,20 @@ class MailMimeParser {
     // 否则同一张车票会被解析两遍。
     final useHtml = htmlParts.isNotEmpty;
     final rawText = (useHtml ? htmlParts : plainParts).join('\n');
+    var text = useHtml ? htmlToText(rawText) : _normalizeText(rawText);
+    // 但 HTML 部分有可能只是摘要版（不含车票行），真正的正文在纯文本里；
+    // 这时不能把纯文本直接丢掉，否则一封邮件都解析不出车票。
+    if (useHtml && plainParts.isNotEmpty && !text.contains('次列车')) {
+      final plain = _normalizeText(plainParts.join('\n'));
+      if (plain.contains('次列车')) text = plain;
+    }
     return ParsedMailContent(
       subject: _decodeHeaderValue(headers['subject'] ?? ''),
       from: _decodeHeaderValue(headers['from'] ?? ''),
       date: _parseMailDate(headers['date'] ?? ''),
       messageId: _cleanMessageId(headers['message-id'] ?? ''),
       // 纯文本里的 <...> 是正文，不是 HTML 标签，不能当标签删掉。
-      text: useHtml ? htmlToText(rawText) : _normalizeText(rawText),
+      text: text,
     );
   }
 
@@ -437,7 +444,9 @@ class MailMimeParser {
   static DateTime? _parseMailDate(String value) {
     final match = RegExp(
       r'^\s*(?:[A-Za-z]{3},\s*)?(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})\s+'
-      r'(\d{1,2}):(\d{2})(?::(\d{2}))?',
+      r'(\d{1,2}):(\d{2})(?::(\d{2}))?'
+      // 时区是 RFC 5322 的一部分：数字偏移（+0800）与 GMT/UT/UTC/Z 都认。
+      r'(?:\s*(?:([+-])(\d{2})(\d{2})?|GMT|UT|UTC|Z))?',
     ).firstMatch(value);
     if (match == null) return null;
     const months = {
@@ -456,14 +465,26 @@ class MailMimeParser {
     };
     final month = months[match.group(2)!.toLowerCase()];
     if (month == null) return null;
-    return DateTime(
-      int.parse(match.group(3)!),
-      month,
-      int.parse(match.group(1)!),
-      int.parse(match.group(4)!),
-      int.parse(match.group(5)!),
-      int.tryParse(match.group(6) ?? '') ?? 0,
-    );
+    final year = int.parse(match.group(3)!);
+    final day = int.parse(match.group(1)!);
+    final hour = int.parse(match.group(4)!);
+    final minute = int.parse(match.group(5)!);
+    final second = int.tryParse(match.group(6) ?? '') ?? 0;
+    final sign = match.group(7);
+    if (sign == null) {
+      final matched = match.group(0)!;
+      // 既没有数字偏移也没有 GMT/UTC 之类的名字：时区未知，只能按本地时间处理。
+      if (!RegExp(r'(?:GMT|UT|UTC|Z)\s*$').hasMatch(matched)) {
+        return DateTime(year, month, day, hour, minute, second);
+      }
+      return DateTime.utc(year, month, day, hour, minute, second).toLocal();
+    }
+    // 丢掉偏移会让邮件时间随设备时区整体偏几个小时，这里换算成真正的时刻。
+    final offsetMinutes = (sign == '-' ? -1 : 1) *
+        (int.parse(match.group(8)!) * 60 + int.parse(match.group(9) ?? '0'));
+    return DateTime.utc(year, month, day, hour, minute, second)
+        .subtract(Duration(minutes: offsetMinutes))
+        .toLocal();
   }
 
   static String _cleanMessageId(String value) {
@@ -524,8 +545,14 @@ class TicketEmailParser {
       final fromStation = match.group(8)!.trim();
       final toStation = match.group(9)!.trim();
       final trainCode = match.group(10)!.replaceAll(RegExp(r'\s+'), '');
-      final seat = _parseSeat(match.group(11)!.trim());
-      final seatType = match.group(12)!.trim();
+      final seatText = match.group(11)!.trim();
+      final seat = _parseSeat(seatText);
+      final parsedSeatType = match.group(12)!.trim();
+      // 「无座」车票的席位位置写的是「无座」，后面只剩「成人票」两项，
+      // 正则会把票种当成席别，这里按席位内容纠正回来。
+      const noSeatLabels = {'无座', '不对号入座'};
+      final seatType =
+          noSeatLabels.contains(seatText) ? seatText : parsedSeatType;
       final price = double.tryParse(match.group(13)!) ?? 0;
       final stableId = [
         messageId,
