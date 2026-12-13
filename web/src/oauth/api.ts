@@ -53,12 +53,13 @@ export function readAuthorizeParams(search: string): AuthorizeParams | null {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response
   try {
+    // 用 Headers 承接：调用方传的可能是普通对象，也可能是 Headers 实例，
+    // 直接展开后者会丢掉全部请求头。
+    const headers = new Headers(init.headers)
+    if (!headers.has('Accept')) headers.set('Accept', 'application/json')
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: {
-        Accept: 'application/json',
-        ...(init.headers ?? {}),
-      },
+      headers,
     })
   } catch {
     throw new ApiError(0, 'network_error', '网络连接失败，请稍后重试')
