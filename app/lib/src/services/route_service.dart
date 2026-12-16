@@ -6,6 +6,7 @@ import 'package:path/path.dart' as path_util;
 import 'package:raillog/src/models/journey_stations.dart';
 import 'package:raillog/src/models/route_resolution.dart';
 import 'package:raillog/src/models/route_station.dart';
+import 'package:raillog/src/models/station_line_direction.dart';
 import 'package:raillog/src/models/station_pair_distance.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
@@ -110,6 +111,66 @@ class RouteService {
   ) async {
     final graph = await (_graphFuture ??= _loadGraph());
     return Isolate.run(() => _resolveJourney(graph, sections));
+  }
+
+  /// 一次把这些区间都推出来，共用一个 isolate，避免批量车次逐个拷贝线路图。
+  static Future<List<RouteResolution>> resolveJourneys(
+    List<List<StationPairDistance>> sectionLists,
+  ) async {
+    if (sectionLists.isEmpty) return const [];
+    final graph = await (_graphFuture ??= _loadGraph());
+    return Isolate.run(
+      () => [
+        for (final sections in sectionLists) _resolveJourney(graph, sections),
+      ],
+    );
+  }
+
+  /// 本地线路库中经过 [stationName] 的全部线路与方向。
+  static Future<List<StationLineDirection>> getStationLineDirections(
+    String stationName,
+  ) async {
+    final graph = await (_graphFuture ??= _loadGraph());
+    return Isolate.run(() => graph.stationLineDirections(stationName));
+  }
+
+  /// 历史行程里已经体验过的「线路 + 方向」集合，键为 [stationLineDirectionKey]。
+  static Future<Set<String>> findExploredLineDirections(
+    Iterable<ViaRouteSegment> segments,
+  ) async {
+    final list = segments.toList(growable: false);
+    if (list.isEmpty) return const {};
+    final graph = await (_graphFuture ??= _loadGraph());
+    return Isolate.run(() => graph.exploredLineDirections(list));
+  }
+
+  /// 与 [segments] 一一对应的「线路 + 方向」键；无法解析的段返回 null。
+  static Future<List<String?>> findLineDirectionKeys(
+    List<ViaRouteSegment> segments,
+  ) async {
+    if (segments.isEmpty) return const [];
+    final graph = await (_graphFuture ??= _loadGraph());
+    return Isolate.run(
+      () => [for (final segment in segments) graph.lineDirectionKey(segment)],
+    );
+  }
+
+  /// 历史行程段相对 [stationName] 经过的方向键。
+  ///
+  /// 到达该站的段计入它驶来的一侧，离开该站的段计入驶向的一侧，
+  /// 经过该站的段两侧都计入。
+  static Future<List<List<String>>> findStationLineDirectionKeys(
+    String stationName,
+    List<ViaRouteSegment> segments,
+  ) async {
+    if (segments.isEmpty) return const [];
+    final graph = await (_graphFuture ??= _loadGraph());
+    return Isolate.run(
+      () => [
+        for (final segment in segments)
+          graph.stationLineDirectionKeys(stationName, segment),
+      ],
+    );
   }
 
   /// 经由损坏、或根本没有经由的行程。
@@ -299,6 +360,89 @@ class _RouteGraph {
     return [
       for (final entry in selected)
         RouteStation(name: entry.name, mileage: entry.mileage),
+    ];
+  }
+
+  List<StationLineDirection> stationLineDirections(String stationName) {
+    final station = stationName.trim();
+    if (station.isEmpty) return const [];
+    final result = <StationLineDirection>[];
+    final routeNames = routeStationIndexes.keys.toList()..sort();
+    for (final routeName in routeNames) {
+      final stationIndexes = routeStationIndexes[routeName];
+      if (stationIndexes == null || stationIndexes.length <= 1) continue;
+      final ordered = stationIndexes.values.toList()
+        ..sort((first, second) => first.index.compareTo(second.index));
+      final position = _routeStationPosition(ordered, station);
+      if (position == null) continue;
+      if (position > 0) {
+        result.add(
+          StationLineDirection(
+            routeName: routeName,
+            directionLabel: ordered.first.name,
+            towardEnd: false,
+            key: stationLineDirectionKey(routeName, false),
+          ),
+        );
+      }
+      if (position < ordered.length - 1) {
+        result.add(
+          StationLineDirection(
+            routeName: routeName,
+            directionLabel: ordered.last.name,
+            towardEnd: true,
+            key: stationLineDirectionKey(routeName, true),
+          ),
+        );
+      }
+    }
+    return result;
+  }
+
+  Set<String> exploredLineDirections(List<ViaRouteSegment> segments) {
+    final result = <String>{};
+    for (final segment in segments) {
+      final key = lineDirectionKey(segment);
+      if (key != null) result.add(key);
+    }
+    return result;
+  }
+
+  String? lineDirectionKey(ViaRouteSegment segment) {
+    final routeName = segment.routeName.trim();
+    // 线路名只认原名：别名解析会把并行的不同线路混成一条。
+    final stationIndexes = routeStationIndexes[routeName];
+    if (stationIndexes == null) return null;
+    final ordered = stationIndexes.values.toList()
+      ..sort((first, second) => first.index.compareTo(second.index));
+    final from = _routeStationPosition(ordered, segment.fromStation);
+    final to = _routeStationPosition(ordered, segment.toStation);
+    if (from == null || to == null || from == to) return null;
+    return stationLineDirectionKey(routeName, to > from);
+  }
+
+  List<String> stationLineDirectionKeys(
+    String stationName,
+    ViaRouteSegment segment,
+  ) {
+    final station = stationName.trim();
+    final routeName = segment.routeName.trim();
+    final stationIndexes = routeStationIndexes[routeName];
+    if (station.isEmpty || stationIndexes == null) return const [];
+    final ordered = stationIndexes.values.toList()
+      ..sort((first, second) => first.index.compareTo(second.index));
+    final position = _routeStationPosition(ordered, station);
+    final from = _routeStationPosition(ordered, segment.fromStation);
+    final to = _routeStationPosition(ordered, segment.toStation);
+    if (position == null || from == null || to == null || from == to) {
+      return const [];
+    }
+    final low = from < to ? from : to;
+    final high = from < to ? to : from;
+    if (position < low || position > high) return const [];
+    return [
+      if (position > low) stationLineDirectionKey(routeName, false),
+      if (position < high) stationLineDirectionKey(routeName, true),
     ];
   }
 
