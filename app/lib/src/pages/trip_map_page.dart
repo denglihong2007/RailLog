@@ -1,10 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
+import 'package:raillog/src/pages/settings/display_settings_page.dart';
 import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/trip_map_service.dart';
 import 'package:raillog/src/services/trip_map_source.dart';
+import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/trip_map_canvas.dart';
 
 enum _DatePreset { all, thisYear, recentYear, custom }
@@ -86,9 +88,27 @@ class _TripMapPageState extends State<TripMapPage> {
     await openEntityPage(context, type, entity.name);
   }
 
+  Future<void> _openDisplaySettings() async {
+    await Navigator.of(
+      context,
+    ).push<void>(m3PageRoute(builder: (_) => const DisplaySettingsPage()));
+    // 底图层级、按线路着色和主题都可能在外观与显示里改过，回来后重建地图。
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('地图')),
+    appBar: AppBar(
+      title: const Text('地图'),
+      actions: [
+        IconButton(
+          tooltip: '外观与显示',
+          icon: const Icon(Icons.settings_outlined),
+          onPressed: _openDisplaySettings,
+        ),
+        const SizedBox(width: 4),
+      ],
+    ),
     body: FutureBuilder<TripMapSourceData>(
       future: _sourceFuture,
       builder: (context, snapshot) {
