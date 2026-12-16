@@ -9,7 +9,7 @@ import 'package:raillog/src/widgets/motion/m3_motion.dart';
 typedef _OpenTrips =
     Future<void> Function(String title, List<DashboardTripEntry> trips);
 
-/// 铁路足迹区块的「更多统计」：坐席、铺位与席别。
+/// 铁路足迹区块的「更多统计」：席别、坐席与铺位。
 ///
 /// 数据全部来自本地行程记录，不请求后端。
 class MoreStatisticsPage extends StatelessWidget {
@@ -35,14 +35,14 @@ class MoreStatisticsPage extends StatelessWidget {
             child: ListView(
               padding: AppSpacing.page,
               children: [
+                _SeatClassCard(statistics: statistics, onOpenTrips: openTrips),
+                const SizedBox(height: AppSpacing.lg),
                 _SeatPositionCard(
                   statistics: statistics,
                   onOpenTrips: openTrips,
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 _BerthCard(statistics: statistics, onOpenTrips: openTrips),
-                const SizedBox(height: AppSpacing.lg),
-                _SeatClassCard(statistics: statistics, onOpenTrips: openTrips),
               ],
             ),
           ),
