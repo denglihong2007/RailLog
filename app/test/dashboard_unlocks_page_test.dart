@@ -61,6 +61,22 @@ Future<void> _pumpPage(
 }
 
 void main() {
+  testWidgets('有实体的解锁条目先进行程列表，实体入口留在右上角', (tester) async {
+    await _pumpPage(tester);
+
+    await tester.tap(find.text('CR400AF'));
+    await tester.pumpAndSettle();
+
+    // 标题与列表里都会出现条目名，实体详情页没有直接弹出。
+    expect(find.text('G1'), findsOneWidget);
+    expect(find.byTooltip('查看车型详情'), findsOneWidget);
+    expect(find.byType(EntityDetailPage), findsNothing);
+
+    await tester.tap(find.byTooltip('查看车型详情'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EntityDetailPage), findsOneWidget);
+  });
+
   testWidgets('切换到车号口径后条目改为打开行程', (tester) async {
     DashboardTripEntry? opened;
     await _pumpPage(
@@ -116,5 +132,20 @@ void main() {
       ],
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('宽屏下信息区与地图并排且不溢出', (tester) async {
+    await _pumpPage(
+      tester,
+      size: const Size(1000, 800),
+      primaryViewLabel: '车型',
+      otherViews: [
+        DashboardUnlockView(label: '车号', entries: [_entry('CR400AF-2011')]),
+      ],
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('车型种类'), findsOneWidget);
+    expect(find.text('车号'), findsOneWidget);
+    expect(find.byIcon(Icons.sort), findsOneWidget);
   });
 }

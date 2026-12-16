@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:raillog/src/models/station_line_direction.dart';
 import 'package:raillog/src/models/station_pair_distance.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
@@ -220,11 +221,10 @@ void main() {
         469,
       );
       // 新线路库的 宁西西合段 在 灞桥 与 西安 之间还有 浐灞，折返时进出 西安 都经过它。
-      expect(
-        _neighboursOf(stations, '西安'),
-        ['浐灞', '浐灞'],
-        reason: '西安 该留在站表里，且进出都取同一条折返路，实际站表：$stations',
-      );
+      expect(_neighboursOf(stations, '西安'), [
+        '浐灞',
+        '浐灞',
+      ], reason: '西安 该留在站表里，且进出都取同一条折返路，实际站表：$stations');
     });
 
     test('折返点落在段中间也断开（新丰镇→西安→镇安）', () async {
@@ -309,16 +309,9 @@ void main() {
           .where((s) => s.routeName == '大西高铁')
           .single
           .toStation;
+      expect(['太原', '太原东'], contains(transfer), reason: '实际经由：$via');
       expect(
-        ['太原', '太原东'],
-        contains(transfer),
-        reason: '实际经由：$via',
-      );
-      expect(
-        result.segments
-            .where((s) => s.routeName == '石太客专线')
-            .single
-            .fromStation,
+        result.segments.where((s) => s.routeName == '石太客专线').single.fromStation,
         transfer,
         reason: '实际经由：$via',
       );
@@ -420,25 +413,13 @@ void main() {
   // 断点，经由选择直接报「线路不连接起终点」。
   group('同里程桩的相邻站仍连成一条线', () {
     test('杭深线 杭州东→深圳北 跨过 绅坊/乐清东 断点', () async {
-      expect(
-        await RouteService.getDistanceOnRoute('杭深线', '杭州东', '深圳北'),
-        1464,
-      );
-      expect(
-        await RouteService.getDistanceOnRoute('杭深线', '台州西', '瑞安'),
-        146,
-      );
+      expect(await RouteService.getDistanceOnRoute('杭深线', '杭州东', '深圳北'), 1464);
+      expect(await RouteService.getDistanceOnRoute('杭深线', '台州西', '瑞安'), 146);
     });
 
     test('合福高速线与粤海轮渡线的断点同样连通', () async {
-      expect(
-        await RouteService.getDistanceOnRoute('合福高速线', '合肥北城', '福州'),
-        850,
-      );
-      expect(
-        await RouteService.getDistanceOnRoute('粤海轮渡线', '海安南', '海口'),
-        180,
-      );
+      expect(await RouteService.getDistanceOnRoute('合福高速线', '合肥北城', '福州'), 850);
+      expect(await RouteService.getDistanceOnRoute('粤海轮渡线', '海安南', '海口'), 180);
     });
   });
 
@@ -456,7 +437,10 @@ void main() {
     });
 
     test('字面规则救不了的拆线名按别名表落到当前线路', () async {
-      expect(await RouteService.getStationsForRoute('广深港香港'), contains('香港西九龙'));
+      expect(
+        await RouteService.getStationsForRoute('广深港香港'),
+        contains('香港西九龙'),
+      );
       expect(await RouteService.getStationsForRoute('武西高速线'), contains('十堰东'));
       expect(await RouteService.getStationsForRoute('西渝高速线'), contains('安康西'));
       expect(await RouteService.getStationsForRoute('昆万磨万段'), isNotEmpty);
@@ -508,6 +492,156 @@ void main() {
 
       expect(stations.map((station) => station.name), contains('五台山北'));
       expect(stations.map((station) => station.name), isNot(contains('五台山')));
+    });
+  });
+
+  group('发现页车站线路方向', () {
+    test('列出经过车站的线路与方向', () async {
+      final directions = await RouteService.getStationLineDirections('新余北');
+
+      final huning = directions
+          .where((direction) => direction.routeName == '沪昆高速线')
+          .toList();
+      expect(huning, hasLength(2));
+      expect(
+        huning.map((direction) => direction.directionLabel),
+        containsAll(['上海虹桥', '昆明南']),
+      );
+      expect(
+        huning.map((direction) => direction.key),
+        containsAll([
+          stationLineDirectionKey('沪昆高速线', false),
+          stationLineDirectionKey('沪昆高速线', true),
+        ]),
+      );
+    });
+
+    test('历史经由按线路原名与方向记为已探索', () async {
+      const segments = [
+        ViaRouteSegment(
+          routeName: '沪昆高速线',
+          fromStation: '新余北',
+          toStation: '南昌西',
+        ),
+        ViaRouteSegment(
+          routeName: '沪昆高速线',
+          fromStation: '南昌西',
+          toStation: '宜春',
+        ),
+        ViaRouteSegment(
+          routeName: '沪昆高铁',
+          fromStation: '上海虹桥',
+          toStation: '杭州东',
+        ),
+      ];
+
+      final explored = await RouteService.findExploredLineDirections(segments);
+
+      expect(explored, {
+        stationLineDirectionKey('沪昆高速线', false),
+        stationLineDirectionKey('沪昆高速线', true),
+      });
+      expect(
+        explored,
+        isNot(contains(stationLineDirectionKey('沪昆高铁', true))),
+        reason: '线路名只认原名，不按别名记账',
+      );
+    });
+
+    test('逐段返回方向键，无法解析的段为 null', () async {
+      const segments = [
+        ViaRouteSegment(
+          routeName: '沪昆高速线',
+          fromStation: '新余北',
+          toStation: '南昌西',
+        ),
+        ViaRouteSegment(
+          routeName: '沪昆高速线',
+          fromStation: '南昌西',
+          toStation: '新余北',
+        ),
+        ViaRouteSegment(
+          routeName: '沪昆高铁',
+          fromStation: '上海虹桥',
+          toStation: '杭州东',
+        ),
+      ];
+
+      final keys = await RouteService.findLineDirectionKeys(segments);
+
+      expect(keys, [
+        stationLineDirectionKey('沪昆高速线', false),
+        stationLineDirectionKey('沪昆高速线', true),
+        isNull,
+      ]);
+    });
+
+    test('到达行程计入驶来一侧，经过站两侧都计入', () async {
+      const arrivalFromChengdu = ViaRouteSegment(
+        routeName: '西成客专线',
+        fromStation: '成都东',
+        toStation: '广元',
+      );
+      const arrivalFromXian = ViaRouteSegment(
+        routeName: '西成客专线',
+        fromStation: '西安北',
+        toStation: '广元',
+      );
+      const departureToChengdu = ViaRouteSegment(
+        routeName: '西成客专线',
+        fromStation: '广元',
+        toStation: '成都东',
+      );
+      const through = ViaRouteSegment(
+        routeName: '西成客专线',
+        fromStation: '成都东',
+        toStation: '西安北',
+      );
+      const unrelated = ViaRouteSegment(
+        routeName: '西成客专线',
+        fromStation: '成都东',
+        toStation: '绵阳',
+      );
+
+      final keys = await RouteService.findStationLineDirectionKeys('广元', const [
+        arrivalFromChengdu,
+        arrivalFromXian,
+        departureToChengdu,
+        through,
+        unrelated,
+      ]);
+
+      expect(keys[0], [stationLineDirectionKey('西成客专线', true)]);
+      expect(keys[1], [stationLineDirectionKey('西成客专线', false)]);
+      expect(keys[2], [stationLineDirectionKey('西成客专线', true)]);
+      expect(keys[3], {
+        stationLineDirectionKey('西成客专线', false),
+        stationLineDirectionKey('西成客专线', true),
+      });
+      expect(keys[4], isEmpty);
+    });
+
+    test('批量推断与逐个推断结果一致', () async {
+      final results = await RouteService.resolveJourneys(const [
+        [
+          StationPairDistance(
+            fromStation: '青岛北',
+            toStation: '潍坊',
+            distanceKm: 168,
+          ),
+        ],
+        [
+          StationPairDistance(
+            fromStation: '苏州',
+            toStation: '无锡',
+            distanceKm: 42,
+          ),
+        ],
+      ]);
+
+      expect(results, hasLength(2));
+      expect(results[0].segments.single.mileageKm, 168);
+      expect(results[1].segments.single.routeName, '京沪线');
     });
   });
 }

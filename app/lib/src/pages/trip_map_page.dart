@@ -1,9 +1,12 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/trip_record.dart';
+import 'package:raillog/src/pages/entity_detail_page.dart';
+import 'package:raillog/src/pages/settings/display_settings_page.dart';
 import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/trip_map_service.dart';
 import 'package:raillog/src/services/trip_map_source.dart';
+import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/trip_map_canvas.dart';
 
 enum _DatePreset { all, thisYear, recentYear, custom }
@@ -16,13 +19,23 @@ typedef TripMapTripOpener = Future<bool?> Function(
 );
 
 class TripMapPage extends StatefulWidget {
-  const TripMapPage({super.key, this.trips, this.openTrip});
+  const TripMapPage({
+    super.key,
+    this.trips,
+    this.openTrip,
+    this.focusedTripIds,
+    this.focusedLineName,
+  });
 
   final List<TripRecord>? trips;
 
   /// 弹窗行点击后的跳转方式。自己的地图打开本地详情，他人主页的地图打开
   /// 只读的公开详情——要不要区分的决定权在调用方。为空时弹窗行不可点。
   final TripMapTripOpener? openTrip;
+
+  /// 从某个统计页的全屏入口进来时，沿用该页当前的聚焦范围。
+  final Set<int>? focusedTripIds;
+  final String? focusedLineName;
 
   @override
   State<TripMapPage> createState() => _TripMapPageState();
@@ -33,6 +46,11 @@ class _TripMapPageState extends State<TripMapPage> {
   _DatePreset _preset = _DatePreset.all;
   DateTimeRange? _customRange;
   bool _colorByRoute = MapSettings.instance.colorByRoute;
+
+  TripMapSourceData? _builtSource;
+  String? _builtRangeKey;
+  bool? _builtColorByRoute;
+  TripMapData? _builtData;
 
   @override
   void initState() {
@@ -76,9 +94,35 @@ class _TripMapPageState extends State<TripMapPage> {
     if (changed == true && mounted) await _retry();
   }
 
+  Future<void> _openEntity(TripMapEntityRef entity) async {
+    if (!mounted) return;
+    final type = switch (entity.type) {
+      TripMapEntityType.station => EntityType.station,
+      TripMapEntityType.route => EntityType.route,
+    };
+    await openEntityPage(context, type, entity.name);
+  }
+
+  Future<void> _openDisplaySettings() async {
+    await Navigator.of(context)
+        .push<void>(m3PageRoute(builder: (_) => const DisplaySettingsPage()));
+    // 底图层级、按线路着色和主题都可能在外观与显示里改过，回来后重建地图。
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('地图')),
+    appBar: AppBar(
+      title: const Text('地图'),
+      actions: [
+        IconButton(
+          tooltip: '外观与显示',
+          icon: const Icon(Icons.settings_outlined),
+          onPressed: _openDisplaySettings,
+        ),
+        const SizedBox(width: 4),
+      ],
+    ),
     body: FutureBuilder<TripMapSourceData>(
       future: _sourceFuture,
       builder: (context, snapshot) {
@@ -94,18 +138,8 @@ class _TripMapPageState extends State<TripMapPage> {
         }
 
         final range = _selectedRange();
-        final data = TripMapService.buildData(
-          snapshot.data!.trips,
-          snapshot.data!.coordinates,
-          journeyStations: snapshot.data!.journeyStations,
-          tracks: snapshot.data!.tracks,
-          // 按线路着色时不能跨线合并，否则一条跨线行程会被涂成同一种颜色。
-          mergeAcrossLines: !MapSettings.instance.colorByRoute,
-          start: range?.start,
-          endExclusive: range == null
-              ? null
-              : DateTime(range.end.year, range.end.month, range.end.day + 1),
-        );
+        final source = snapshot.data!;
+        final data = _resolveData(source, range);
         return Column(
           children: [
             _FilterBar(
@@ -116,13 +150,57 @@ class _TripMapPageState extends State<TripMapPage> {
               onCustomRange: () => _selectCustomRange(snapshot.data!.trips),
             ),
             Expanded(
-              child: TripMapCanvas(data: data, onOpenTrip: _openTrip),
+              child: TripMapCanvas(
+                data: data,
+                onOpenTrip: _openTrip,
+                onOpenEntity: _openEntity,
+              ),
             ),
           ],
         );
       },
     ),
   );
+
+  TripMapData _resolveData(TripMapSourceData source, DateTimeRange? range) {
+    final rangeKey = range == null
+        ? ''
+        : '${range.start.microsecondsSinceEpoch}:${range.end.microsecondsSinceEpoch}:${widget.focusedTripIds?.length ?? -1}:${widget.focusedTripIds?.map((id) => id).join(',') ?? ''}:${widget.focusedLineName ?? ''}';
+    final cached = _builtData;
+    if (cached != null &&
+        identical(source, _builtSource) &&
+        rangeKey == _builtRangeKey &&
+        _colorByRoute == _builtColorByRoute) {
+      return cached;
+    }
+    final focusedTripIds = widget.focusedTripIds;
+    final trips = focusedTripIds == null
+        ? source.trips
+        : source.trips
+              .where((trip) => focusedTripIds.contains(trip.id))
+              .toList(growable: false);
+    var data = TripMapService.buildData(
+      trips,
+      source.coordinates,
+      journeyStations: source.journeyStations,
+      tracks: source.tracks,
+      // 按线路着色时不能跨线合并，否则一条跨线行程会被涂成同一种颜色。
+      mergeAcrossLines: !_colorByRoute,
+      start: range?.start,
+      endExclusive: range == null
+          ? null
+          : DateTime(range.end.year, range.end.month, range.end.day + 1),
+    );
+    final focusedLineName = widget.focusedLineName;
+    if (focusedLineName != null) {
+      data = TripMapService.retainLine(data, focusedLineName);
+    }
+    _builtSource = source;
+    _builtRangeKey = rangeKey;
+    _builtColorByRoute = _colorByRoute;
+    _builtData = data;
+    return data;
+  }
 
   DateTimeRange? _selectedRange() {
     final now = DateTime.now();

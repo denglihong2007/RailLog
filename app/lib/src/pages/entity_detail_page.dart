@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/train_model_parser.dart';
@@ -7,12 +5,11 @@ import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
 import 'package:raillog/src/pages/ct_photo_search_page.dart';
 import 'package:raillog/src/services/db_helper.dart';
-import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/services/ct_photo_service.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/login_required_view.dart';
 import 'package:raillog/src/services/api_client.dart';
-import 'package:url_launcher/url_launcher.dart';
+import 'package:raillog/src/services/railgo_links.dart';
 import 'package:raillog/src/services/entity_review_service.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/intersection_service.dart';
@@ -187,8 +184,8 @@ class _EntityDetailPageState extends State<EntityDetailPage> {
       return Scaffold(
         appBar: appBar,
         body: LoginRequiredView(
-          message: '登录后查看${_typeLabel(widget.type)}详情',
-          icon: _typeIcon(widget.type),
+          message: '登录后查看${entityTypeLabel(widget.type)}详情',
+          icon: entityTypeIcon(widget.type),
           onSignedIn: _loadAfterSignIn,
         ),
       );
@@ -616,7 +613,7 @@ class _EntityHeader extends StatelessWidget {
         IconButton(
           tooltip: 'RailGo 信息',
           icon: const Icon(Icons.open_in_new),
-          onPressed: () => _openRailGoStation(context, name),
+          onPressed: () => openRailGoStation(context, name),
         ),
       );
       actions.add(
@@ -639,7 +636,7 @@ class _EntityHeader extends StatelessWidget {
         IconButton(
           tooltip: 'RailGo 信息',
           icon: const Icon(Icons.open_in_new),
-          onPressed: () => _openRailGoTrain(context, name),
+          onPressed: () => openRailGoTrain(context, name),
         ),
       );
       actions.add(
@@ -675,8 +672,8 @@ class _EntityHeader extends StatelessWidget {
       );
     }
     final colors = Theme.of(context).colorScheme;
-    final label = _typeLabel(type);
-    final entityIcon = _typeIcon(type);
+    final label = entityTypeLabel(type);
+    final entityIcon = entityTypeIcon(type);
     return AppCard.filled(
       color: colors.primaryContainer,
       child: Column(
@@ -1116,7 +1113,7 @@ String _typeKey(EntityType type) => switch (type) {
   EntityType.train => 'train',
 };
 
-String _typeLabel(EntityType type) => switch (type) {
+String entityTypeLabel(EntityType type) => switch (type) {
   EntityType.station => '车站',
   EntityType.route => '线路',
   EntityType.company => '承运单位',
@@ -1124,7 +1121,7 @@ String _typeLabel(EntityType type) => switch (type) {
   EntityType.train => '车次',
 };
 
-IconData _typeIcon(EntityType type) => switch (type) {
+IconData entityTypeIcon(EntityType type) => switch (type) {
   EntityType.station => Icons.location_on_outlined,
   EntityType.route => Icons.alt_route,
   EntityType.company => Icons.business_outlined,
@@ -1149,56 +1146,3 @@ Future<void> openEntityPage(
   );
 }
 
-Future<void> _openRailGoStation(BuildContext context, String name) async {
-  final codes = await TrainService.initializeStationCodes();
-  if (!context.mounted) return;
-  final code = codes[name.trim()];
-  if (code == null || code.isEmpty) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('未找到$name的车站代码')));
-    return;
-  }
-  final encoded = Uri.encodeQueryComponent(code);
-  await _openRailGoLinks(
-    context,
-    appUri: Uri.parse('railgo://pages/station/result?keyword=$encoded'),
-    webUri: Uri.parse('https://railgo.dev/station/result?telecode=$encoded'),
-  );
-}
-
-Future<void> _openRailGoTrain(BuildContext context, String name) async {
-  final encoded = Uri.encodeQueryComponent(name.trim());
-  await _openRailGoLinks(
-    context,
-    appUri: Uri.parse('railgo://pages/train/trainResult?keyword=$encoded'),
-    webUri: Uri.parse('https://railgo.dev/train/result?keyword=$encoded'),
-  );
-}
-
-Future<void> _openRailGoLinks(
-  BuildContext context, {
-  required Uri appUri,
-  required Uri webUri,
-}) async {
-  var opened = false;
-  if (Platform.isAndroid || Platform.isIOS) {
-    try {
-      opened = await launchUrl(appUri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      opened = false;
-    }
-  }
-  if (!opened) {
-    try {
-      opened = await launchUrl(webUri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      opened = false;
-    }
-  }
-  if (!opened && context.mounted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('无法打开 RailGo 链接')));
-  }
-}

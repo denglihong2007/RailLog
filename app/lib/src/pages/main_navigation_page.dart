@@ -1,14 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/pages/add_trip_page.dart';
+import 'package:raillog/src/pages/discover_page.dart';
 import 'package:raillog/src/pages/home_page.dart';
 import 'package:raillog/src/pages/settings/settings_page.dart';
-import 'package:raillog/src/pages/statistics_page.dart';
 import 'package:raillog/src/services/cloud_sync_service.dart';
 import 'package:raillog/src/services/engagement_prompt_service.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/update_service.dart';
 import 'package:raillog/src/widgets/floating_capsule_navigation_bar.dart';
-import 'package:raillog/src/widgets/motion/m3_motion.dart';
+import 'package:raillog/src/widgets/keep_alive_page_stack.dart';
 import 'package:raillog/src/widgets/engagement_prompt.dart';
 import 'package:raillog/src/widgets/update_prompt.dart';
 
@@ -24,9 +24,9 @@ const _mainDestinations = [
     label: '录入',
   ),
   NavigationDestination(
-    icon: Icon(Icons.bar_chart_outlined),
-    selectedIcon: Icon(Icons.bar_chart),
-    label: '统计',
+    icon: Icon(Icons.explore_outlined),
+    selectedIcon: Icon(Icons.explore),
+    label: '发现',
   ),
   NavigationDestination(
     icon: Icon(Icons.settings_outlined),
@@ -56,7 +56,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     _pages = [
       HomePage(onAddTrip: _openAddTrip),
       AddTripPage(key: UniqueKey(), onTripSaved: _showHomeAfterSave),
-      const StatisticsPage(),
+      const DiscoverPage(),
       const SettingsPage(),
     ];
     CloudSyncService.instance.onDataChanged = _refreshHome;
@@ -83,7 +83,6 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
         onAddTrip: _openAddTrip,
         refreshToken: ++_homeRefreshToken,
       );
-      _pages[2] = StatisticsPage(key: UniqueKey());
     });
   }
 
@@ -131,6 +130,12 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
 
   @override
   Widget build(BuildContext context) {
+    final route = ModalRoute.of(context);
+    // 键盘只在本来就在最上层的 Tab 页面里生效。被别的路由盖住时，外壳
+    // 不做任何键盘避让，免得把后面的地图 WebView 逐帧 resize。
+    final keyboardInset = route == null || route.isCurrent
+        ? MediaQuery.viewInsetsOf(context).bottom
+        : 0.0;
     return _AdaptiveNavigationScaffold(
       selectedIndex: _currentIdx,
       onSelectedIndexChange: (index) {
@@ -149,63 +154,13 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
       destinations: _mainDestinations,
       body: SafeArea(
         bottom: false,
-        child: _KeepAlivePageStack(
+        child: KeepAlivePageStack(
           index: _currentIdx,
           pages: _pages,
           visited: _visitedPages,
+          keyboardInset: keyboardInset,
         ),
       ),
-    );
-  }
-}
-
-/// 四个主页面全部保持挂载，只对当前页做淡入淡出。
-///
-/// 主页现在是常驻地图：如果沿用 [AnimatedSwitcher] 的做法，切到录入/统计再
-/// 回来会销毁并重建 WebView，地图要重新装载一遍。这里改成「都活着、只切换
-/// 可见性」，返回主页时地图与滚动位置都还在原处。
-class _KeepAlivePageStack extends StatelessWidget {
-  const _KeepAlivePageStack({
-    required this.index,
-    required this.pages,
-    required this.visited,
-  });
-
-  final int index;
-  final List<Widget> pages;
-  final Set<int> visited;
-
-  @override
-  Widget build(BuildContext context) {
-    final reduceMotion =
-        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
-    final duration = reduceMotion ? Duration.zero : m3MotionDuration;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        for (var pageIndex = 0; pageIndex < pages.length; pageIndex++)
-          IgnorePointer(
-            ignoring: pageIndex != index,
-            child: AnimatedOpacity(
-              opacity: pageIndex == index ? 1 : 0,
-              duration: duration,
-              curve: Easing.emphasizedDecelerate,
-              child: AnimatedScale(
-                scale: pageIndex == index ? 1 : 0.96,
-                duration: duration,
-                curve: Easing.emphasizedDecelerate,
-                // TickerMode 只包页面内容：如果连淡出动画一起停掉，离场页会
-                // 永远停在 opacity 1，盖住新页面。
-                child: TickerMode(
-                  enabled: pageIndex == index,
-                  child: visited.contains(pageIndex)
-                      ? pages[pageIndex]
-                      : const SizedBox.shrink(),
-                ),
-              ),
-            ),
-          ),
-      ],
     );
   }
 }
@@ -232,6 +187,9 @@ class _AdaptiveNavigationScaffold extends StatelessWidget {
       builder: (context, constraints) {
         if (constraints.maxWidth < compactBreakpoint) {
           return Scaffold(
+            // 键盘避让交给当前页面自己（KeepAlivePageStack 只收缩当前页），
+            // 不让外壳整体重排，否则常驻的地图 WebView 会跟着逐帧 resize。
+            resizeToAvoidBottomInset: false,
             // 让页面内容从胶囊后面滚过，胶囊的模糊底色才有内容可透。
             extendBody: true,
             body: body,
@@ -245,6 +203,7 @@ class _AdaptiveNavigationScaffold extends StatelessWidget {
 
         final extended = constraints.maxWidth >= expandedBreakpoint;
         return Scaffold(
+          resizeToAvoidBottomInset: false,
           body: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

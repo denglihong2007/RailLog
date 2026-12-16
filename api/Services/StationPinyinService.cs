@@ -13,8 +13,8 @@ public sealed class StationPinyinService(
     private static readonly TimeSpan EmptyCacheRetry = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan StaleCacheRetry = TimeSpan.FromHours(1);
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
-    private IReadOnlyDictionary<string, string> _cache =
-        FrozenDictionary<string, string>.Empty;
+    private IReadOnlyDictionary<string, StationPinyinEntry> _cache =
+        FrozenDictionary<string, StationPinyinEntry>.Empty;
     private long _refreshAfterUnixMilliseconds;
 
     public async Task<string> ResolveAsync(string station, CancellationToken cancellationToken = default)
@@ -27,7 +27,28 @@ public sealed class StationPinyinService(
             assets.AuxiliaryStationPinyin);
     }
 
-    private async Task<IReadOnlyDictionary<string, string>> GetStationsAsync(
+    public async Task<IReadOnlyList<string>> MatchStationNamesAsync(
+        string query,
+        CancellationToken cancellationToken = default)
+    {
+        if (!query.All(character =>
+                character is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' ||
+                char.IsWhiteSpace(character)))
+            return [];
+        var normalized = NormalizePinyin(query);
+        if (normalized.Length == 0) return [];
+        var stations = await GetStationsAsync(cancellationToken);
+        var matches = new List<string>();
+        foreach (var (station, entry) in stations)
+        {
+            if (entry.Pinyin.StartsWith(normalized, StringComparison.Ordinal) ||
+                entry.Initials.StartsWith(normalized, StringComparison.Ordinal))
+                matches.Add(station);
+        }
+        return matches;
+    }
+
+    private async Task<IReadOnlyDictionary<string, StationPinyinEntry>> GetStationsAsync(
         CancellationToken cancellationToken)
     {
         if (!RefreshRequired()) return _cache;
@@ -65,12 +86,12 @@ public sealed class StationPinyinService(
 
     internal static string ResolveFromSources(
         string station,
-        IReadOnlyDictionary<string, string> officialStations,
+        IReadOnlyDictionary<string, StationPinyinEntry> officialStations,
         Func<string, string> auxiliaryResolver)
     {
         var normalized = NormalizeStation(station);
         return officialStations.TryGetValue(normalized, out var official)
-            ? TicketCase(official)
+            ? TicketCase(official.Pinyin)
             : auxiliaryResolver(normalized);
     }
 
@@ -82,14 +103,14 @@ public sealed class StationPinyinService(
         ref _refreshAfterUnixMilliseconds,
         (DateTimeOffset.UtcNow + delay).ToUnixTimeMilliseconds());
 
-    internal static IReadOnlyDictionary<string, string> ParseStationNames(string source)
+    internal static IReadOnlyDictionary<string, StationPinyinEntry> ParseStationNames(string source)
     {
         var firstQuote = source.IndexOf('\'');
         var lastQuote = source.LastIndexOf('\'');
         if (firstQuote < 0 || lastQuote <= firstQuote)
             throw new InvalidDataException("12306 station_name.js format is invalid");
 
-        var entries = new Dictionary<string, string>(StringComparer.Ordinal);
+        var entries = new Dictionary<string, StationPinyinEntry>(StringComparer.Ordinal);
         foreach (var record in source[(firstQuote + 1)..lastQuote].Split('@'))
         {
             if (record.Length == 0) continue;
@@ -97,8 +118,9 @@ public sealed class StationPinyinService(
             if (fields.Length < 4) continue;
             var station = NormalizeStation(fields[1]);
             var pinyin = NormalizePinyin(fields[3]);
+            var initials = fields.Length > 4 ? NormalizePinyin(fields[4]) : string.Empty;
             if (station.Length > 0 && pinyin.Length > 0)
-                entries.TryAdd(station, pinyin);
+                entries.TryAdd(station, new StationPinyinEntry(pinyin, initials));
         }
         return entries.ToFrozenDictionary(StringComparer.Ordinal);
     }
@@ -121,4 +143,6 @@ public sealed class StationPinyinService(
             ? normalized
             : char.ToUpperInvariant(normalized[0]) + normalized[1..];
     }
+
+    internal sealed record StationPinyinEntry(string Pinyin, string Initials);
 }

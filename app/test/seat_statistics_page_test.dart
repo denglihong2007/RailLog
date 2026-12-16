@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
-import 'package:raillog/src/pages/more_statistics_page.dart';
+import 'package:raillog/src/pages/seat_statistics_page.dart';
 import 'package:raillog/src/theme/app_theme.dart';
 
 DashboardTripEntry _trip({
@@ -75,7 +75,7 @@ Future<void> _pumpPage(
       theme: AppTheme.build(
         ColorScheme.fromSeed(seedColor: const Color(0xFF1565C0)),
       ),
-      home: MoreStatisticsPage(trips: _trips, openTrip: openTrip),
+      home: SeatStatisticsPage(trips: _trips, openTrip: openTrip),
     ),
   );
   await tester.pump(const Duration(milliseconds: 600));
@@ -85,7 +85,8 @@ void main() {
   testWidgets('窄屏渲染全部统计区块且无布局异常', (tester) async {
     await _pumpPage(tester);
 
-    expect(find.text('坐席统计'), findsOneWidget);
+    expect(find.widgetWithText(AppBar, '坐席统计'), findsOneWidget);
+    expect(find.text('坐席统计'), findsNWidgets(2));
     expect(find.text('靠窗 1 次 · 50%'), findsOneWidget);
     expect(find.text('靠过道 1 次 · 50%'), findsOneWidget);
     expect(find.text('铺位统计'), findsOneWidget);

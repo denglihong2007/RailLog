@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/train_schedule_stop.dart';
 import 'package:raillog/src/models/train_search_result.dart';
 import 'package:raillog/src/models/timetable_source.dart';
+import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 
@@ -93,20 +94,13 @@ class QuickAddCard extends StatelessWidget {
               travelDate.toIso8601String().substring(0, 10),
               style: Theme.of(context).textTheme.titleMedium,
             ),
+            // 数据库由出行日期和查询方式自动推导，这里只做提示，不能反选。
             subtitle: Text(
               timetableSource.isOnline
                   ? '数据库 · 在线'
                   : '数据库 · ${historicalVersion ?? '无可用版本'}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-            ),
-            // 数据库由出行日期和查询方式自动推导，这里只做提示，不能反选。
-            trailing: Tooltip(
-              message: '数据库由出行日期自动选择',
-              child: Icon(
-                Icons.storage_outlined,
-                color: colors.onSurfaceVariant,
-              ),
             ),
             onTap: onPickDate,
           ),
@@ -442,13 +436,10 @@ class _StationPickerSheetState extends State<_StationPickerSheet> {
   String query = '';
   @override
   Widget build(BuildContext context) {
-    final normalizedQuery = query.trim().toLowerCase();
-    final filtered = normalizedQuery.isEmpty
+    final filtered = query.trim().isEmpty
         ? widget.stations
         : widget.stations
-              .where(
-                (station) => station.toLowerCase().contains(normalizedQuery),
-              )
+              .where((station) => TrainService.stationMatchesQuery(station, query))
               .toList();
     return FractionallySizedBox(
       heightFactor: 0.78,

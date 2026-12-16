@@ -76,7 +76,8 @@ public sealed record TicketRenderData(
     string SerialNumber,
     string QrContent,
     int ValidityDays,
-    CardboardTicketData? Cardboard = null);
+    CardboardTicketData? Cardboard = null,
+    double MileageKm = 0);
 
 public enum CardboardTint
 {

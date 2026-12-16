@@ -31,8 +31,12 @@ public sealed class AmapController(
             Response.StatusCode = (int)upstream.StatusCode;
             Response.ContentType = upstream.Content.Headers.ContentType?.ToString()
                 ?? "application/javascript; charset=utf-8";
-            if (upstream.Headers.CacheControl is not null)
-                Response.Headers.CacheControl = upstream.Headers.CacheControl.ToString();
+            // 高德 SDK 的响应头通常不带缓存指令，WebView 每次新建都会重新拉一遍。
+            // 这里代理由我方域名提供、版本号固定在 URL 里，给一个明确的强缓存，
+            // 后续打开地图直接命中 WebView 磁盘缓存。
+            Response.Headers.CacheControl =
+                upstream.Headers.CacheControl?.ToString()
+                ?? "public, max-age=86400";
             await upstream.Content.CopyToAsync(Response.Body, cancellationToken);
         }
         catch (InvalidOperationException exception)

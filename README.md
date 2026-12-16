@@ -302,7 +302,7 @@ cd api
 dotnet user-secrets set "TrainTimetables:Sync:GitHubToken" "<github-token>"
 ~~~
 
-同步目录位于 API 内容根目录下的 <code>api/timetables</code>，首次同步时创建，并被 Git 忽略。
+同步目录位于 API 内容根目录下的 <code>api/timetables</code>，首次同步时创建，并被 Git 忽略。查询侧会在其下的 <code>.index/</code> 里按需生成只含归一化号对的派生索引库（不改动原发布库），同步到新版本后会重新预建；删掉整个 <code>.index/</code> 也会自动重建。
 
 </details>
 

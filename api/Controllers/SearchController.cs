@@ -10,7 +10,9 @@ namespace RailLog.API.Controllers;
 [AllowAnonymous]
 [EnableCors("public-api")]
 [Route("api/search")]
-public sealed class SearchController(RailLogDatabase database) : ControllerBase
+public sealed class SearchController(
+    RailLogDatabase database,
+    StationPinyinService stationPinyin) : ControllerBase
 {
     private static readonly HashSet<string> EntityTypes = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -25,7 +27,8 @@ public sealed class SearchController(RailLogDatabase database) : ControllerBase
     public async Task<ActionResult<IReadOnlyList<EntitySearchResult>>> SearchEntities(
         [FromQuery] string type,
         [FromQuery] string q = "",
-        [FromQuery] int limit = 20)
+        [FromQuery] int limit = 20,
+        CancellationToken cancellationToken = default)
     {
         if (!EntityTypes.Contains(type.Trim()))
             return BadRequest(new MessageResponse("不支持的实体类型"));
@@ -33,10 +36,15 @@ public sealed class SearchController(RailLogDatabase database) : ControllerBase
         if (query.Length == 0) return Ok(Array.Empty<EntitySearchResult>());
         if (query.Length > 100) return BadRequest(new MessageResponse("搜索关键词过长"));
 
+        var normalizedType = type.Trim().ToLowerInvariant();
+        var stationAliases = normalizedType == "station"
+            ? await stationPinyin.MatchStationNamesAsync(query, cancellationToken)
+            : null;
         var results = await database.SearchEntitiesAsync(
-            type.Trim().ToLowerInvariant(),
+            normalizedType,
             query,
-            Math.Clamp(limit, 1, 50));
+            Math.Clamp(limit, 1, 50),
+            stationAliases);
         return Ok(results);
     }
 

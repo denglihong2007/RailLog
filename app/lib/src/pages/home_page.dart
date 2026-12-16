@@ -1,4 +1,3 @@
-import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/dashboard_achievement.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
@@ -6,6 +5,7 @@ import 'package:raillog/src/models/dashboard_unlock_entry.dart';
 import 'package:raillog/src/models/partner_advertisement.dart';
 import 'package:raillog/src/models/public_user_dashboard.dart';
 import 'package:raillog/src/models/railway_bureau.dart';
+import 'package:raillog/src/models/seat_statistics.dart';
 import 'package:raillog/src/models/trip_dashboard_stats.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
@@ -14,9 +14,11 @@ import 'package:raillog/src/pages/achievement_requirements_page.dart';
 import 'package:raillog/src/pages/achievement_unlock_trips_page.dart';
 import 'package:raillog/src/pages/auth_page.dart';
 import 'package:raillog/src/pages/dashboard_unlocks_page.dart';
-import 'package:raillog/src/pages/more_statistics_page.dart';
+import 'package:raillog/src/pages/seat_statistics_page.dart';
 import 'package:raillog/src/pages/notifications_page.dart';
 import 'package:raillog/src/pages/partner_applications_page.dart';
+import 'package:raillog/src/pages/search_page.dart';
+import 'package:raillog/src/pages/statistics_page.dart';
 import 'package:raillog/src/pages/travel_guide_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
 import 'package:raillog/src/pages/trip_chart_page.dart';
@@ -26,7 +28,6 @@ import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/achievement_service.dart';
 import 'package:raillog/src/services/entity_review_navigation.dart';
 import 'package:raillog/src/services/entity_review_service.dart';
-import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/notification_service.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/services/partner_application_service.dart';
@@ -35,35 +36,29 @@ import 'package:raillog/src/services/route_service.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/services/trip_map_service.dart';
-import 'package:raillog/src/services/trip_map_source.dart';
 import 'package:raillog/src/widgets/app_card.dart';
-import 'package:raillog/src/widgets/cached_avatar.dart';
 import 'package:raillog/src/widgets/dashboard_achievement_card.dart';
 import 'package:raillog/src/widgets/entity_review_card.dart';
+import 'package:raillog/src/widgets/floating_top_bar.dart';
+import 'package:raillog/src/widgets/map_sheet_layout.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
-import 'package:raillog/src/widgets/trip_map_canvas.dart';
-import 'package:raillog/src/widgets/user_level_badge.dart';
+import 'package:raillog/src/widgets/public_owner_info.dart';
+import 'package:raillog/src/widgets/trip_map_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-const _dashboardMaxWidth = 1200.0;
 const _dashboardPreviewLimit = 6;
 
-/// 页面左右留白的分档（逻辑像素，指本页内容区的宽度）。数值与主导航的
-/// 600 / 840 对齐：侧栏形态切到哪一档，内容留白就在同一宽度跟上，不会出现
-/// 「侧栏已经变成手机底栏、正文还按桌面留 32」的错位。
+/// 手机地图面板与宽屏分栏的切换宽度，与「地图详情」各页保持一致。
 const _homeCompactBreakpoint = 600.0;
-const _homeMediumBreakpoint = 840.0;
 
 /// 网格里一张卡的最小可读宽度。足迹卡取 150：360dp 的手机页宽 311，正好排
 /// 两列；再往上一点点，最常见的手机就会掉回单列。成就卡还要放徽章、标题、
 /// 说明和底栏，因此下限高得多。
 const _achievementCardMinWidth = 265.0;
 const _metricCardMinWidth = 150.0;
+const _metricCardHeight = 60.0;
+const _metricCardGap = 4.0;
 const _dashboardGridSpacing = 12.0;
-
-/// 足迹卡窄到这个宽度（正好是手机上并排两列时的一格），左右内边距从 16 收到
-/// 12，让「同一线路只算一次」这类八字段说明不被省略号截断。
-const _metricCardTightBreakpoint = 170.0;
 
 /// 概览卡片里的三项累计：一项里最长的是「419 时 29 分」这类数值，约 110 宽，
 /// 留出余量取 146；两条竖分隔线各占 16。三项放得下就并排，放不下改三行表格。
@@ -73,8 +68,8 @@ const _overviewMetricDividerWidth = 16.0;
 /// 概览卡片窄到这个宽度，标题行与分隔线的上下留白收紧一档。
 const _overviewCardTightBreakpoint = 380.0;
 
-/// 区块标题行放不下三个「图标 + 文字」入口时，收成只有图标的按钮。
-const _sectionActionsCompactBreakpoint = 420.0;
+/// 区块标题行放不下全部「图标 + 文字」入口时，收成只有图标的按钮。
+const _sectionActionsCompactBreakpoint = 620.0;
 
 const _travelGuidePreviewLimit = 5;
 const _dismissedBannerKey = 'home.dismissedBanner';
@@ -98,6 +93,7 @@ class _HomePageState extends State<HomePage> {
   Future<List<DashboardAchievement>>? _achievementsFuture;
   TripDashboardStats? _lastStats;
   bool _isResetting = false;
+  bool _wideMapCollapsed = false;
   int _unreadNotifications = 0;
 
   /// 主页只展示出行指南的少量预览，完整列表在 [TravelGuidePage]。
@@ -135,9 +131,8 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _openNotifications() async {
-    await Navigator.of(
-      context,
-    ).push(m3PageRoute(builder: (_) => const NotificationsPage()));
+    await Navigator.of(context)
+        .push(m3PageRoute(builder: (_) => const NotificationsPage()));
     if (mounted) await _loadUnreadNotifications();
   }
 
@@ -302,14 +297,8 @@ class _HomePageState extends State<HomePage> {
             const SizedBox(height: 8),
             ListTile(
               contentPadding: EdgeInsets.zero,
-              leading: Icon(
-                Icons.settings_backup_restore,
-                color: colors.error,
-              ),
-              title: Text(
-                '重置本地数据库',
-                style: TextStyle(color: colors.error),
-              ),
+              leading: Icon(Icons.settings_backup_restore, color: colors.error),
+              title: Text('重置本地数据库', style: TextStyle(color: colors.error)),
               subtitle: const Text('清空本机缓存与设置'),
               onTap: () => Navigator.of(dialogContext).pop(true),
             ),
@@ -352,17 +341,12 @@ class _HomePageState extends State<HomePage> {
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            restored ? '本地数据库已重置，已从云端同步' : '本地数据库已重置',
-          ),
-        ),
+        SnackBar(content: Text(restored ? '本地数据库已重置，已从云端同步' : '本地数据库已重置')),
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('重置本地数据库失败：$error')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('重置本地数据库失败：$error')));
     } finally {
       if (mounted) setState(() => _isResetting = false);
     }
@@ -396,34 +380,12 @@ class _HomePageState extends State<HomePage> {
         return LayoutBuilder(
           builder: (context, constraints) {
             if (constraints.maxWidth >= _homeCompactBreakpoint) {
-              return RefreshIndicator(
-                onRefresh: _refresh,
-                child: _HomeDashboard(
-                  stats: stats,
-                  signedIn: signedIn,
-                  isFirstRun: isFirstRun,
-                  achievementsFuture: _achievementsFuture,
-                  travelGuidePreview: _travelGuidePreview,
-                  travelGuideLoading: _travelGuideLoading,
-                  travelGuideError: _travelGuideError,
-                  advertisementFuture: _advertisementFuture,
-                  onRefresh: _refresh,
-                  onAddTrip: widget.onAddTrip,
-                  onRetryTravelGuide: _loadTravelGuidePreview,
-                  onOpenTravelGuide: _openTravelGuide,
-                  onReactionsChanged: _updateTravelGuideReactions,
-                  openMapTrip: _openTripFromMap,
-                  onOpenNotifications: signedIn
-                      ? _openNotifications
-                      : null,
-                  unreadNotifications: signedIn ? _unreadNotifications : 0,
-                  showMapAction: true,
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: _dashboardPadding(
-                    constraints,
-                    MediaQuery.paddingOf(context).bottom,
-                  ),
-                ),
+              return _buildWideSplit(
+                context,
+                constraints,
+                stats,
+                signedIn,
+                isFirstRun,
               );
             }
             return _buildMapFirst(
@@ -436,6 +398,114 @@ class _HomePageState extends State<HomePage> {
           },
         );
       },
+    );
+  }
+
+  void _toggleWideMap() {
+    setState(() => _wideMapCollapsed = !_wideMapCollapsed);
+  }
+
+  /// 宽屏主页：看板占主要宽度，右侧整块地图；不设顶栏。
+  Widget _buildWideSplit(
+    BuildContext context,
+    BoxConstraints constraints,
+    TripDashboardStats stats,
+    bool signedIn,
+    bool isFirstRun,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final infoWidth = constraints.maxWidth * 0.6;
+    Widget buildContent({required double extraBottom}) => RefreshIndicator(
+      onRefresh: _refresh,
+      child: _HomeDashboard(
+        stats: stats,
+        signedIn: signedIn,
+        isFirstRun: isFirstRun,
+        achievementsFuture: _achievementsFuture,
+        travelGuidePreview: _travelGuidePreview,
+        travelGuideLoading: _travelGuideLoading,
+        travelGuideError: _travelGuideError,
+        advertisementFuture: _advertisementFuture,
+        onRefresh: _refresh,
+        onAddTrip: widget.onAddTrip,
+        onRetryTravelGuide: _loadTravelGuidePreview,
+        onOpenTravelGuide: _openTravelGuide,
+        onReactionsChanged: _updateTravelGuideReactions,
+        openMapTrip: _openTripFromMap,
+        onOpenNotifications: signedIn ? _openNotifications : null,
+        unreadNotifications: signedIn ? _unreadNotifications : 0,
+        showMapAction: false,
+        onOpenSearch: _openSearch,
+        onOpenStatistics: _openStatistics,
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          20,
+          16,
+          32 + bottomInset + extraBottom,
+        ),
+      ),
+    );
+    if (_wideMapCollapsed) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          buildContent(extraBottom: 56),
+          Positioned(
+            right: 16,
+            bottom: 16 + bottomInset,
+            child: FloatingPillButton(
+              icon: Icons.keyboard_double_arrow_left,
+              tooltip: '展开地图',
+              onPressed: _toggleWideMap,
+            ),
+          ),
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(width: infoWidth, child: buildContent(extraBottom: 0)),
+        VerticalDivider(width: 1, thickness: 1, color: colors.outlineVariant),
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              isFirstRun
+                  ? _HomeMapEmpty(onAddTrip: widget.onAddTrip, bottomPadding: 0)
+                  : TripMapBackground(
+                      tripsFuture: _mapTripsFuture,
+                      fitPadding: const [48, 48, 48, 48],
+                      onOpenTrip: _openTripFromMap,
+                      onChanged: _refresh,
+                    ),
+              Positioned(
+                top: kFloatingTopBarTop,
+                left: 12,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: kFloatingTopBarGap,
+                  children: [
+                    if (!isFirstRun && stats.allTrips.isNotEmpty)
+                      FloatingPillButton(
+                        icon: Icons.fullscreen,
+                        tooltip: '全屏地图',
+                        onPressed: _openFullMap,
+                      ),
+                    FloatingPillButton(
+                      icon: Icons.keyboard_double_arrow_right,
+                      tooltip: '收起地图',
+                      onPressed: _toggleWideMap,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -454,28 +524,34 @@ class _HomePageState extends State<HomePage> {
     final minSize = (collapsedExtent / constraints.maxHeight)
         .clamp(0.18, 0.5)
         .toDouble();
-    final midSize = (minSize + 0.28)
-        .clamp(minSize + 0.08, 0.62)
+    final maxSheetHeight = constraints.maxHeight > floatingTopBarClearance()
+        ? constraints.maxHeight - floatingTopBarClearance()
+        : 0.0;
+    final maxSize = (maxSheetHeight / constraints.maxHeight)
+        .clamp(minSize, kMapSheetMaxSize)
         .toDouble();
-    const maxSize = 0.94;
+    final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
 
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: isFirstRun
-              ? _HomeMapEmpty(
-                  onAddTrip: widget.onAddTrip,
-                  bottomPadding: collapsedExtent,
-                )
-              : _HomeMapLayer(
-                  tripsFuture: _mapTripsFuture,
-                  fitPadding: [48, collapsedExtent.round() + 8, 48, 48],
-                  onOpenTrip: _openTripFromMap,
-                  onChanged: _refresh,
-                ),
-        ),
+    return MapSheetLayout(
+      map: isFirstRun
+          ? _HomeMapEmpty(
+              onAddTrip: widget.onAddTrip,
+              bottomPadding: collapsedExtent,
+            )
+          : TripMapBackground(
+              tripsFuture: _mapTripsFuture,
+              fitPadding: [
+                (floatingTopBarClearance() + 8).round(),
+                collapsedExtent.round() + 8,
+                48,
+                48,
+              ],
+              onOpenTrip: _openTripFromMap,
+              onChanged: _refresh,
+            ),
+      overlays: [
         Positioned(
-          top: 12,
+          top: kFloatingTopBarTop,
           right: 12,
           child: _HomeMapActions(
             unreadNotifications: signedIn ? _unreadNotifications : 0,
@@ -483,91 +559,75 @@ class _HomePageState extends State<HomePage> {
             canOpenTrips: stats.allTrips.isNotEmpty,
             onAllTrips: () => _openAllTrips(stats),
             onTrend: () => _openTrend(stats),
-            onMap: _openFullMap,
+            onSearch: _openSearch,
+            onStatistics: _openStatistics,
           ),
         ),
-        Positioned.fill(
-          child: DraggableScrollableSheet(
-            initialChildSize: minSize,
-            minChildSize: minSize,
-            maxChildSize: maxSize,
-            snap: true,
-            snapSizes: [minSize, midSize, maxSize],
-            builder: (context, controller) => ScrollConfiguration(
-              // 桌面默认不允许鼠标拖动滚动视图，面板就「拉不起来」。把鼠标和
-              // 触控板也加进来，和触屏一样用拖动展开。
-              behavior: const _HomeSheetScrollBehavior(),
-              child: Material(
-                color: colors.surface,
-                elevation: 12,
-                shadowColor: colors.shadow.withValues(alpha: 0.32),
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.vertical(
-                    top: Radius.circular(AppRadius.extraLarge),
-                  ),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: _HomeDashboard(
-                  stats: stats,
-                  signedIn: signedIn,
-                  isFirstRun: isFirstRun,
-                  achievementsFuture: _achievementsFuture,
-                  travelGuidePreview: _travelGuidePreview,
-                  travelGuideLoading: _travelGuideLoading,
-                  travelGuideError: _travelGuideError,
-                  advertisementFuture: _advertisementFuture,
-                  onRefresh: _refresh,
-                  onAddTrip: widget.onAddTrip,
-                  onRetryTravelGuide: _loadTravelGuidePreview,
-                  onOpenTravelGuide: _openTravelGuide,
-                  onReactionsChanged: _updateTravelGuideReactions,
-                  openMapTrip: _openTripFromMap,
-                  onOpenNotifications: null,
-                  unreadNotifications: 0,
-                  showMapAction: false,
-                  showOverview: false,
-                  scrollController: controller,
-                  physics: const ClampingScrollPhysics(),
-                  padding: EdgeInsets.fromLTRB(16, 8, 16, 32 + bottomInset),
-                  leadingSlivers: [
-                    SliverPersistentHeader(
-                      pinned: true,
-                      delegate: _HomeSheetHandleDelegate(
-                        background: colors.surface,
-                      ),
-                    ),
-                    if (!isFirstRun)
-                      SliverPersistentHeader(
-                        pinned: false,
-                        delegate: _HomeSheetHeaderDelegate(
-                          tripCount: stats.tripCount,
-                          mileage: _km(stats.totalMileage),
-                          duration: _duration(stats.totalDuration),
-                          cost: _money(stats.totalCost),
-                          maxMileage: stats.tripCount == 0
-                              ? null
-                              : _km(stats.maxMileage),
-                          maxDuration: stats.tripCount == 0
-                              ? null
-                              : _duration(stats.maxDuration),
-                          maxCost: stats.tripCount == 0
-                              ? null
-                              : _money(stats.maxCost),
-                          dateRange: stats.firstRecordAt == null
-                              ? '暂无记录'
-                              : '从 ${_formatDate(stats.firstRecordAt!)} '
-                                    '至 ${_formatDate(stats.lastRecordAt!)}',
-                          background: colors.surface,
-                          extent: headerExtent - _homeSheetHandleExtent,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
+        if (!isFirstRun && stats.allTrips.isNotEmpty)
+          Positioned(
+            top: kFloatingTopBarTop,
+            left: 12,
+            child: FloatingPillButton(
+              icon: Icons.fullscreen,
+              tooltip: '全屏地图',
+              onPressed: _openFullMap,
             ),
           ),
-        ),
       ],
+      initialSize: minSize,
+      minSize: minSize,
+      maxSize: maxSize,
+      snapSizes: [minSize, midSize, maxSize],
+      builder: (context, controller) => _HomeDashboard(
+        stats: stats,
+        signedIn: signedIn,
+        isFirstRun: isFirstRun,
+        achievementsFuture: _achievementsFuture,
+        travelGuidePreview: _travelGuidePreview,
+        travelGuideLoading: _travelGuideLoading,
+        travelGuideError: _travelGuideError,
+        advertisementFuture: _advertisementFuture,
+        onRefresh: _refresh,
+        onAddTrip: widget.onAddTrip,
+        onRetryTravelGuide: _loadTravelGuidePreview,
+        onOpenTravelGuide: _openTravelGuide,
+        onReactionsChanged: _updateTravelGuideReactions,
+        openMapTrip: _openTripFromMap,
+        onOpenNotifications: null,
+        unreadNotifications: 0,
+        showMapAction: false,
+        showOverview: false,
+        scrollController: controller,
+        physics: const ClampingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, 32 + bottomInset),
+        leadingSlivers: [
+          SliverPersistentHeader(
+            pinned: true,
+            delegate: MapSheetHandleDelegate(background: colors.surface),
+          ),
+          if (!isFirstRun)
+            SliverPersistentHeader(
+              pinned: false,
+              delegate: _HomeSheetHeaderDelegate(
+                tripCount: stats.tripCount,
+                mileage: _km(stats.totalMileage),
+                duration: _duration(stats.totalDuration),
+                cost: _money(stats.totalCost),
+                maxMileage: stats.tripCount == 0 ? null : _km(stats.maxMileage),
+                maxDuration: stats.tripCount == 0
+                    ? null
+                    : _duration(stats.maxDuration),
+                maxCost: stats.tripCount == 0 ? null : _money(stats.maxCost),
+                dateRange: stats.firstRecordAt == null
+                    ? '暂无记录'
+                    : '从 ${_formatDate(stats.firstRecordAt!)} '
+                          '至 ${_formatDate(stats.lastRecordAt!)}',
+                background: colors.surface,
+                extent: headerExtent - kMapSheetHandleExtent,
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -592,14 +652,25 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _openFullMap() async {
     await Navigator.of(context).push<void>(
-      m3PageRoute(builder: (_) => const TripMapPage()),
+      m3PageRoute(
+        builder: (_) => TripMapPage(openTrip: _openTripFromMap),
+      ),
     );
   }
 
+  Future<void> _openSearch() async {
+    await Navigator.of(context)
+        .push<void>(m3PageRoute(builder: (_) => const SearchPage()));
+  }
+
+  Future<void> _openStatistics() async {
+    await Navigator.of(context)
+        .push<void>(m3PageRoute(builder: (_) => const StatisticsPage()));
+  }
+
   Future<void> _openTravelGuide() async {
-    await Navigator.of(
-      context,
-    ).push<void>(m3PageRoute(builder: (_) => const TravelGuidePage()));
+    await Navigator.of(context)
+        .push<void>(m3PageRoute(builder: (_) => const TravelGuidePage()));
     if (!mounted) return;
     await _loadTravelGuidePreview();
   }
@@ -607,29 +678,13 @@ class _HomePageState extends State<HomePage> {
 
 const _homeSheetHeaderBaseExtent = 148.0;
 
-/// 拖动条单独固定，指标卡滑走时它仍在面板顶端。
-const _homeSheetHandleExtent = 22.0;
-
 /// 折叠摘要的固定高度。系统字体放大时按比例加高，避免卡片内容被裁掉。
 double _homeSheetHeaderExtent(BuildContext context) {
   final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
   return _homeSheetHeaderBaseExtent + (scale - 1) * 50;
 }
 
-/// 桌面默认不把鼠标当拖动手势，底部面板在 Windows 上就拉不起来。
-class _HomeSheetScrollBehavior extends MaterialScrollBehavior {
-  const _HomeSheetScrollBehavior();
-
-  @override
-  Set<PointerDeviceKind> get dragDevices => const {
-    PointerDeviceKind.touch,
-    PointerDeviceKind.mouse,
-    PointerDeviceKind.stylus,
-    PointerDeviceKind.trackpad,
-  };
-}
-
-/// 地图右上角的动作栏。竖排是为了少遮地图，也避开左上角的底图内容。
+/// 地图右上角的动作栏。横排是为了少遮地图；全屏按钮单独放在左上角。
 class _HomeMapActions extends StatelessWidget {
   const _HomeMapActions({
     required this.unreadNotifications,
@@ -637,7 +692,8 @@ class _HomeMapActions extends StatelessWidget {
     required this.canOpenTrips,
     required this.onAllTrips,
     required this.onTrend,
-    required this.onMap,
+    required this.onSearch,
+    required this.onStatistics,
   });
 
   final int unreadNotifications;
@@ -645,15 +701,39 @@ class _HomeMapActions extends StatelessWidget {
   final bool canOpenTrips;
   final VoidCallback onAllTrips;
   final VoidCallback onTrend;
-  final VoidCallback onMap;
+  final VoidCallback onSearch;
+  final VoidCallback onStatistics;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
+    return Row(
       mainAxisSize: MainAxisSize.min,
+      spacing: kFloatingTopBarGap,
       children: [
+        FloatingPillButton(
+          icon: Icons.search,
+          tooltip: '搜索',
+          onPressed: onSearch,
+        ),
+        FloatingPillButton(
+          icon: Icons.leaderboard_outlined,
+          tooltip: '排行统计',
+          onPressed: onStatistics,
+        ),
+        if (canOpenTrips) ...[
+          FloatingPillButton(
+            icon: Icons.format_list_bulleted,
+            tooltip: '全部行程',
+            onPressed: onAllTrips,
+          ),
+          FloatingPillButton(
+            icon: Icons.show_chart,
+            tooltip: '里程趋势',
+            onPressed: onTrend,
+          ),
+        ],
         if (onNotifications != null)
-          _HomeMapActionButton(
+          FloatingPillButton(
             icon: Icons.notifications_outlined,
             tooltip: unreadNotifications > 0
                 ? '通知（$unreadNotifications 条未读）'
@@ -661,65 +741,7 @@ class _HomeMapActions extends StatelessWidget {
             badgeCount: unreadNotifications,
             onPressed: onNotifications,
           ),
-        if (canOpenTrips) ...[
-          _HomeMapActionButton(
-            icon: Icons.format_list_bulleted,
-            tooltip: '全部行程',
-            onPressed: onAllTrips,
-          ),
-          _HomeMapActionButton(
-            icon: Icons.show_chart,
-            tooltip: '里程趋势',
-            onPressed: onTrend,
-          ),
-          _HomeMapActionButton(
-            icon: Icons.map_outlined,
-            tooltip: '详细地图',
-            onPressed: onMap,
-          ),
-        ],
       ],
-    );
-  }
-}
-
-class _HomeMapActionButton extends StatelessWidget {
-  const _HomeMapActionButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-    this.badgeCount = 0,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-  final int badgeCount;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final iconWidget = badgeCount > 0
-        ? Badge.count(count: badgeCount, child: Icon(icon, size: 20))
-        : Icon(icon, size: 20);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: FloatingActionButton.small(
-        // 四个按钮同屏，默认 heroTag 会互相冲突。
-        heroTag: null,
-        tooltip: tooltip,
-        onPressed: onPressed,
-        backgroundColor: colors.surfaceContainerHigh,
-        foregroundColor: onPressed == null
-            ? colors.onSurfaceVariant.withValues(alpha: 0.5)
-            : colors.primary,
-        elevation: 2,
-        highlightElevation: 4,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(12)),
-        ),
-        child: iconWidget,
-      ),
     );
   }
 }
@@ -876,48 +898,6 @@ class _HeaderRow extends StatelessWidget {
   }
 }
 
-/// 面板顶端的拖动条。固定在面板上，指标卡随内容滑走时它仍然在。
-class _HomeSheetHandleDelegate extends SliverPersistentHeaderDelegate {
-  const _HomeSheetHandleDelegate({required this.background});
-
-  final Color background;
-
-  @override
-  double get minExtent => _homeSheetHandleExtent;
-
-  @override
-  double get maxExtent => _homeSheetHandleExtent;
-
-  @override
-  Widget build(
-    BuildContext context,
-    double shrinkOffset,
-    bool overlapsContent,
-  ) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: background,
-      child: SizedBox(
-        height: _homeSheetHandleExtent,
-        child: Center(
-          child: Container(
-            width: 32,
-            height: 4,
-            decoration: BoxDecoration(
-              color: colors.onSurfaceVariant.withValues(alpha: 0.4),
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  bool shouldRebuild(covariant _HomeSheetHandleDelegate oldDelegate) =>
-      oldDelegate.background != background;
-}
-
 /// 折叠态摘要：左侧强调累计出发次数，右侧三行「图标 + 指标 + 累计 + 单次」。
 class _HomeSheetHeaderDelegate extends SliverPersistentHeaderDelegate {
   const _HomeSheetHeaderDelegate({
@@ -1006,8 +986,7 @@ class _HomeSheetHeaderDelegate extends SliverPersistentHeaderDelegate {
                       final tableMax = contentWidth - minLeftWidth;
                       final showTarget =
                           widestPeak * 0.85 * 2 + rowFixedWidth + valueGap;
-                      final showPeak =
-                          widestPeak > 0 && tableMax >= showTarget;
+                      final showPeak = widestPeak > 0 && tableMax >= showTarget;
                       final singleTarget = widestValue + rowFixedWidth;
                       final tableWidth = showPeak
                           ? showTarget
@@ -1166,6 +1145,8 @@ class _HomeDashboard extends StatelessWidget {
     required this.showMapAction,
     required this.padding,
     required this.physics,
+    this.onOpenSearch,
+    this.onOpenStatistics,
     this.showOverview = true,
     this.scrollController,
     this.leadingSlivers = const [],
@@ -1190,6 +1171,8 @@ class _HomeDashboard extends StatelessWidget {
   final bool showMapAction;
   final EdgeInsetsGeometry padding;
   final ScrollPhysics? physics;
+  final VoidCallback? onOpenSearch;
+  final VoidCallback? onOpenStatistics;
 
   /// 手机端的折叠面板应在收起态直接露出数据，不再重复一张总览卡。
   final bool showOverview;
@@ -1226,6 +1209,8 @@ class _HomeDashboard extends StatelessWidget {
                       showMapAction: showMapAction,
                       onOpenNotifications: onOpenNotifications,
                       unreadNotifications: unreadNotifications,
+                      onOpenSearch: onOpenSearch,
+                      onOpenStatistics: onOpenStatistics,
                     ),
                   ),
                   const SizedBox(height: 24),
@@ -1262,12 +1247,19 @@ class _HomeDashboard extends StatelessWidget {
 
 /// 地图模式下还没有行程：把空白地图换成说明和录入入口。
 class _HomeMapEmpty extends StatelessWidget {
-  const _HomeMapEmpty({this.onAddTrip, required this.bottomPadding});
+  const _HomeMapEmpty({
+    this.onAddTrip,
+    required this.bottomPadding,
+    this.title = '还没有铁路行程',
+    this.subtitle = '添加第一段行程，地图会点亮你走过的线路。',
+  });
 
   final VoidCallback? onAddTrip;
 
   /// 底部被收起的面板盖住的高度，居中内容要让出来。
   final double bottomPadding;
+  final String title;
+  final String subtitle;
 
   @override
   Widget build(BuildContext context) {
@@ -1298,13 +1290,13 @@ class _HomeMapEmpty extends StatelessWidget {
                 ),
                 const SizedBox(height: 20),
                 Text(
-                  '还没有铁路行程',
+                  title,
                   textAlign: TextAlign.center,
                   style: textTheme.titleLarge,
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '添加第一段行程，地图会点亮你走过的线路。',
+                  subtitle,
                   textAlign: TextAlign.center,
                   style: textTheme.bodyMedium?.copyWith(
                     color: colors.onSurfaceVariant,
@@ -1326,144 +1318,6 @@ class _HomeMapEmpty extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 主页地图背景。车站坐标和轨道数据只装载一次；行程真正变化时才重新解析
-/// 经由站，云同步刷新不会让地图反复重载、镜头跳回全览。
-class _HomeMapLayer extends StatefulWidget {
-  const _HomeMapLayer({
-    required this.tripsFuture,
-    required this.fitPadding,
-    required this.onOpenTrip,
-    required this.onChanged,
-  });
-
-  final Future<List<TripRecord>> tripsFuture;
-  final List<int> fitPadding;
-  final TripMapTripOpener? onOpenTrip;
-  final Future<void> Function() onChanged;
-
-  @override
-  State<_HomeMapLayer> createState() => _HomeMapLayerState();
-}
-
-class _HomeMapLayerState extends State<_HomeMapLayer> {
-  TripMapSourceData? _source;
-  Object? _error;
-  int? _tripSignature;
-  int _requestId = 0;
-  bool _colorByRoute = MapSettings.instance.colorByRoute;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-    // 「按线路着色」要按线路拆开轨迹才能各段上色，切换时重算一次地图数据。
-    MapSettings.instance.addListener(_onMapSettingsChanged);
-  }
-
-  @override
-  void dispose() {
-    MapSettings.instance.removeListener(_onMapSettingsChanged);
-    super.dispose();
-  }
-
-  void _onMapSettingsChanged() {
-    // 其余显示设置由地图画布自己响应，这里只关心会影响分段方式的着色开关。
-    final colorByRoute = MapSettings.instance.colorByRoute;
-    if (colorByRoute == _colorByRoute) return;
-    _colorByRoute = colorByRoute;
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void didUpdateWidget(covariant _HomeMapLayer oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.tripsFuture, widget.tripsFuture)) _load();
-  }
-
-  Future<void> _load() async {
-    final requestId = ++_requestId;
-    if (_source == null && _error != null) {
-      setState(() => _error = null);
-    }
-    try {
-      final trips = await widget.tripsFuture;
-      if (!mounted || requestId != _requestId) return;
-      final signature = _tripSignatureOf(trips);
-      if (_source != null && signature == _tripSignature) return;
-      final source = await loadTripMapSourceData(trips);
-      if (!mounted || requestId != _requestId) return;
-      setState(() {
-        _source = source;
-        _tripSignature = signature;
-        _error = null;
-      });
-    } catch (error) {
-      if (!mounted || requestId != _requestId) return;
-      if (_source == null) setState(() => _error = error);
-    }
-  }
-
-  Future<void> _openTrip(TripMapTripRef trip) async {
-    final opener = widget.onOpenTrip;
-    if (opener == null || !mounted) return;
-    final changed = await opener(context, trip);
-    if (changed == true && mounted) await widget.onChanged();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final source = _source;
-    if (source == null) {
-      final background = Theme.of(context).colorScheme.surfaceContainerLow;
-      if (_error != null) {
-        return ColoredBox(
-          color: background,
-          child: TripMapStatus(
-            icon: Icons.map_outlined,
-            message: '读取行程地图失败',
-            onRetry: _load,
-          ),
-        );
-      }
-      return ColoredBox(
-        color: background,
-        child: const TripMapStatus(message: '正在生成铁路行程轨迹'),
-      );
-    }
-
-    final data = TripMapService.buildData(
-      source.trips,
-      source.coordinates,
-      journeyStations: source.journeyStations,
-      tracks: source.tracks,
-      // 按线路着色时不能跨线合并，否则一条跨线行程会被涂成同一种颜色。
-      mergeAcrossLines: !MapSettings.instance.colorByRoute,
-    );
-    return TripMapCanvas(
-      data: data,
-      showLegend: false,
-      fitPadding: widget.fitPadding,
-      onOpenTrip: _openTrip,
-    );
-  }
-}
-
-int _tripSignatureOf(List<TripRecord> trips) {
-  var signature = trips.length;
-  for (final trip in trips) {
-    signature = Object.hash(
-      signature,
-      trip.id,
-      trip.updatedAt.millisecondsSinceEpoch,
-      trip.departureTime.millisecondsSinceEpoch,
-      trip.fromStation,
-      trip.toStation,
-      trip.isRailTrip,
-    );
-  }
-  return signature;
 }
 
 class _PartnerAdvertisementLoader extends StatefulWidget {
@@ -1607,11 +1461,7 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
           ),
           if (!isAnnouncement) ...[
             const SizedBox(width: 6),
-            Icon(
-              Icons.chevron_right,
-              size: 18,
-              color: colors.onSurfaceVariant,
-            ),
+            Icon(Icons.chevron_right, size: 18, color: colors.onSurfaceVariant),
           ],
         ],
       ),
@@ -1661,15 +1511,28 @@ class PublicUserPage extends StatefulWidget {
 
 class _PublicUserPageState extends State<PublicUserPage> {
   late Future<PublicUserDashboard> _dashboardFuture;
+  Future<List<TripRecord>>? _mapTripsFuture;
+  bool _wideMapCollapsed = false;
 
   @override
   void initState() {
     super.initState();
-    _dashboardFuture = PublicUserService.fetch(widget.userId);
+    _dashboardFuture = _fetchDashboard();
+  }
+
+  Future<PublicUserDashboard> _fetchDashboard({
+    bool forceRefresh = false,
+  }) async {
+    final dashboard = await PublicUserService.fetch(
+      widget.userId,
+      forceRefresh: forceRefresh,
+    );
+    _mapTripsFuture = Future.value(dashboard.trips);
+    return dashboard;
   }
 
   Future<void> _refresh() async {
-    final future = PublicUserService.fetch(widget.userId, forceRefresh: true);
+    final future = _fetchDashboard(forceRefresh: true);
     setState(() => _dashboardFuture = future);
     await future;
   }
@@ -1685,81 +1548,312 @@ class _PublicUserPageState extends State<PublicUserPage> {
     );
   }
 
+  Future<void> _openFullMap(PublicUserDashboard dashboard) async {
+    await Navigator.of(context).push<void>(
+      m3PageRoute(
+        builder: (_) => TripMapPage(
+          trips: dashboard.trips,
+          openTrip: _openTripFromMap,
+        ),
+      ),
+    );
+  }
+
+  void _toggleWideMap() {
+    setState(() => _wideMapCollapsed = !_wideMapCollapsed);
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('用户主页')),
-      body: FutureBuilder<PublicUserDashboard>(
-        future: _dashboardFuture,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return _HomeStatus(
+    return FutureBuilder<PublicUserDashboard>(
+      future: _dashboardFuture,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('用户主页')),
+            body: _HomeStatus(
               icon: Icons.error_outline,
               message: '读取用户主页失败',
               actionLabel: '重试',
               onAction: _refresh,
-            );
-          }
-          if (!snapshot.hasData) {
-            return const _HomeStatus(isLoading: true, message: '正在加载用户主页');
-          }
+            ),
+          );
+        }
+        if (!snapshot.hasData) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('用户主页')),
+            body: const _HomeStatus(isLoading: true, message: '正在加载用户主页'),
+          );
+        }
 
-          final dashboard = snapshot.data!;
-          final stats = dashboard.stats;
-          Future<bool?> openTrip(
-            BuildContext context,
-            DashboardTripEntry entry,
-          ) => _openTrip(context, dashboard, entry);
-          return RefreshIndicator(
-            onRefresh: _refresh,
+        final dashboard = snapshot.data!;
+        Future<bool?> openTrip(
+          BuildContext context,
+          DashboardTripEntry entry,
+        ) => _openTrip(context, dashboard, entry);
+        return Scaffold(
+          body: SafeArea(
+            bottom: false,
             child: LayoutBuilder(
               builder: (context, constraints) {
-                return _DashboardScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: _dashboardPadding(
+                if (constraints.maxWidth >= _homeCompactBreakpoint) {
+                  return _buildWideLayout(
+                    context,
                     constraints,
-                    MediaQuery.paddingOf(context).bottom,
-                  ),
-                  slivers: [
-                    SliverToBoxAdapter(
-                      child: Column(
-                        children: [
-                          _PublicProfileCard(user: dashboard.user),
-                          const SizedBox(height: 24),
-                          _OverviewSection(
-                            stats: stats,
-                            onChanged: _refresh,
-                            openTrip: openTrip,
-                            openMapTrip: _openTripFromMap,
-                            mapTrips: dashboard.trips,
-                            subject: 'TA',
-                            enableTripManagement: false,
-                          ),
-                          const SizedBox(height: 24),
-                          _StatsGrid(
-                            stats: stats,
-                            onChanged: _refresh,
-                            openTrip: openTrip,
-                          ),
-                          const SizedBox(height: 24),
-                          _AchievementsSection(
-                            achievements: dashboard.achievements,
-                            onChanged: _refresh,
-                            openTrip: openTrip,
-                          ),
-                          if (stats.tripCount == 0) ...[
-                            const SizedBox(height: 24),
-                            const _PublicEmptyStateCard(),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
+                    dashboard,
+                    openTrip,
+                  );
+                }
+                return _buildCompactLayout(
+                  context,
+                  constraints,
+                  dashboard,
+                  openTrip,
                 );
               },
             ),
-          );
-        },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCompactLayout(
+    BuildContext context,
+    BoxConstraints constraints,
+    PublicUserDashboard dashboard,
+    TripEntryOpener openTrip,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final stats = dashboard.stats;
+    final isEmpty = stats.tripCount == 0;
+    final headerExtent = _homeSheetHeaderExtent(context);
+    final collapsedExtent = headerExtent + bottomInset + 40;
+    final minSize = (collapsedExtent / constraints.maxHeight)
+        .clamp(0.18, 0.5)
+        .toDouble();
+    final maxSheetHeight = constraints.maxHeight > floatingTopBarClearance()
+        ? constraints.maxHeight - floatingTopBarClearance()
+        : 0.0;
+    final maxSize = (maxSheetHeight / constraints.maxHeight)
+        .clamp(minSize, kMapSheetMaxSize)
+        .toDouble();
+    final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
+    return MapSheetLayout(
+      map: isEmpty
+          ? _HomeMapEmpty(
+              bottomPadding: collapsedExtent,
+              title: 'TA 还没有铁路行程',
+              subtitle: 'TA 公开的铁路行程会显示在这里。',
+            )
+          : TripMapBackground(
+              tripsFuture: _mapTripsFuture!,
+              fitPadding: [
+                (floatingTopBarClearance() + 8).round(),
+                collapsedExtent.round() + 8,
+                48,
+                48,
+              ],
+              onOpenTrip: _openTripFromMap,
+              onChanged: _refresh,
+            ),
+      overlays: [
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: _buildFloatingTopBar(
+            context,
+            dashboard,
+            allowFullscreen: !isEmpty,
+          ),
+        ),
+      ],
+      initialSize: minSize,
+      minSize: minSize,
+      maxSize: maxSize,
+      snapSizes: [minSize, midSize, maxSize],
+      builder: (context, controller) => _PublicDashboardBody(
+        dashboard: dashboard,
+        openTrip: openTrip,
+        openMapTrip: _openTripFromMap,
+        onRefresh: _refresh,
+        includeOwner: false,
+        showOverviewCard: false,
+        scrollController: controller,
+        physics: const ClampingScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(16, 8, 16, 32 + bottomInset),
+        leadingSlivers: [
+          SliverPersistentHeader(
+            pinned: true,
+            delegate: MapSheetHandleDelegate(background: colors.surface),
+          ),
+          _buildSummaryHeader(
+            context,
+            stats,
+            colors.surface,
+            headerExtent - kMapSheetHandleExtent,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWideLayout(
+    BuildContext context,
+    BoxConstraints constraints,
+    PublicUserDashboard dashboard,
+    TripEntryOpener openTrip,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final stats = dashboard.stats;
+    final infoWidth = constraints.maxWidth * 0.6;
+    final mapCollapsed = _wideMapCollapsed;
+    final isEmpty = stats.tripCount == 0;
+    final content = SizedBox(
+      width: mapCollapsed ? constraints.maxWidth : infoWidth,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppBar(
+            primary: false,
+            title: const Text('用户主页'),
+            actions: [
+              IconButton(
+                tooltip: mapCollapsed ? '展开地图' : '收起地图',
+                onPressed: _toggleWideMap,
+                icon: Icon(
+                  mapCollapsed
+                      ? Icons.keyboard_double_arrow_left
+                      : Icons.keyboard_double_arrow_right,
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+          ),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _refresh,
+              child: _PublicDashboardBody(
+                dashboard: dashboard,
+                openTrip: openTrip,
+                openMapTrip: _openTripFromMap,
+                onRefresh: _refresh,
+                includeOwner: true,
+                showOverviewCard: true,
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(16, 20, 16, 32 + bottomInset),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (mapCollapsed) return content;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        content,
+        VerticalDivider(width: 1, thickness: 1, color: colors.outlineVariant),
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              isEmpty
+                  ? const _HomeMapEmpty(
+                      bottomPadding: 0,
+                      title: 'TA 还没有铁路行程',
+                      subtitle: 'TA 公开的铁路行程会显示在这里。',
+                    )
+                  : TripMapBackground(
+                      tripsFuture: _mapTripsFuture!,
+                      fitPadding: const [48, 48, 48, 48],
+                      onOpenTrip: _openTripFromMap,
+                      onChanged: _refresh,
+                    ),
+              if (!isEmpty)
+                Positioned(
+                  top: kFloatingTopBarTop,
+                  left: 12,
+                  child: FloatingPillButton(
+                    icon: Icons.fullscreen,
+                    tooltip: '全屏地图',
+                    onPressed: () => _openFullMap(dashboard),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFloatingTopBar(
+    BuildContext context,
+    PublicUserDashboard dashboard, {
+    required bool allowFullscreen,
+  }) {
+    final user = dashboard.user;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, kFloatingTopBarTop, 12, 0),
+      child: Row(
+        children: [
+          FloatingPillButton(
+            icon: Icons.arrow_back,
+            tooltip: '返回',
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+          const SizedBox(width: 8),
+          const FloatingTitlePill(title: '用户主页'),
+          if (allowFullscreen) ...[
+            const SizedBox(width: 8),
+            FloatingPillButton(
+              icon: Icons.fullscreen,
+              tooltip: '全屏地图',
+              onPressed: () => _openFullMap(dashboard),
+            ),
+          ],
+          const SizedBox(width: 8),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FloatingOwnerChip(
+                name: user.displayName,
+                avatarUrl: user.avatarUrl,
+                bio: user.bio,
+                achievementExperience: user.achievementExperience,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  SliverPersistentHeader _buildSummaryHeader(
+    BuildContext context,
+    TripDashboardStats stats,
+    Color background,
+    double extent,
+  ) {
+    return SliverPersistentHeader(
+      pinned: false,
+      delegate: _HomeSheetHeaderDelegate(
+        tripCount: stats.tripCount,
+        mileage: _km(stats.totalMileage),
+        duration: _duration(stats.totalDuration),
+        cost: _money(stats.totalCost),
+        maxMileage: stats.tripCount == 0 ? null : _km(stats.maxMileage),
+        maxDuration: stats.tripCount == 0 ? null : _duration(stats.maxDuration),
+        maxCost: stats.tripCount == 0 ? null : _money(stats.maxCost),
+        dateRange: stats.firstRecordAt == null
+            ? '暂无记录'
+            : '从 ${_formatDate(stats.firstRecordAt!)} '
+                  '至 ${_formatDate(stats.lastRecordAt!)}',
+        background: background,
+        extent: extent,
       ),
     );
   }
@@ -1779,19 +1873,82 @@ class _PublicUserPageState extends State<PublicUserPage> {
   }
 }
 
-/// 页面内容的左右内边距：窄屏按断点留白，宽屏把内容限制在 [_dashboardMaxWidth]
-/// 以内并居中。原来靠 `Center + ConstrainedBox` 做，改成 sliver 列表后只能把
-/// 「多出来的宽度」折算进内边距，否则每个条目都要单独包一层居中。
-EdgeInsets _dashboardPadding(BoxConstraints constraints, double bottomInset) {
-  final pagePadding = switch (constraints.maxWidth) {
-    < _homeCompactBreakpoint => 16.0,
-    < _homeMediumBreakpoint => 24.0,
-    _ => 32.0,
-  };
-  final horizontal = constraints.maxWidth - pagePadding * 2 > _dashboardMaxWidth
-      ? (constraints.maxWidth - _dashboardMaxWidth) / 2
-      : pagePadding;
-  return EdgeInsets.fromLTRB(horizontal, 24, horizontal, 32 + bottomInset);
+class _PublicDashboardBody extends StatelessWidget {
+  const _PublicDashboardBody({
+    required this.dashboard,
+    required this.openTrip,
+    required this.openMapTrip,
+    required this.onRefresh,
+    required this.includeOwner,
+    required this.showOverviewCard,
+    this.scrollController,
+    this.physics,
+    this.padding = EdgeInsets.zero,
+    this.leadingSlivers = const [],
+  });
+
+  final PublicUserDashboard dashboard;
+  final TripEntryOpener openTrip;
+  final TripMapTripOpener openMapTrip;
+  final Future<void> Function() onRefresh;
+  final bool includeOwner;
+  final bool showOverviewCard;
+  final ScrollController? scrollController;
+  final ScrollPhysics? physics;
+  final EdgeInsetsGeometry padding;
+  final List<Widget> leadingSlivers;
+
+  @override
+  Widget build(BuildContext context) {
+    final stats = dashboard.stats;
+    final user = dashboard.user;
+    return _DashboardScrollView(
+      controller: scrollController,
+      physics: physics,
+      padding: padding,
+      leadingSlivers: leadingSlivers,
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            children: [
+              if (includeOwner) ...[
+                PublicOwnerBanner(
+                  name: user.displayName,
+                  avatarUrl: user.avatarUrl,
+                  bio: user.bio,
+                  achievementExperience: user.achievementExperience,
+                ),
+                const SizedBox(height: 12),
+              ],
+              _OverviewSection(
+                stats: stats,
+                onChanged: onRefresh,
+                openTrip: openTrip,
+                openMapTrip: openMapTrip,
+                mapTrips: dashboard.trips,
+                subject: 'TA',
+                enableTripManagement: false,
+                showMapAction: false,
+                showCard: showOverviewCard,
+              ),
+              const SizedBox(height: 24),
+              _StatsGrid(stats: stats, onChanged: onRefresh, openTrip: openTrip),
+              const SizedBox(height: 24),
+              _AchievementsSection(
+                achievements: dashboard.achievements,
+                onChanged: onRefresh,
+                openTrip: openTrip,
+              ),
+              if (stats.tripCount == 0) ...[
+                const SizedBox(height: 24),
+                const _PublicEmptyStateCard(),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _DashboardScrollView extends StatelessWidget {
@@ -1823,96 +1980,6 @@ class _DashboardScrollView extends StatelessWidget {
       ],
     );
   }
-}
-
-class _PublicProfileCard extends StatelessWidget {
-  const _PublicProfileCard({required this.user});
-
-  final PublicUser user;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final bio = user.bio?.trim() ?? '';
-    final displayBio = bio.isEmpty ? '这个人很懒，还没有个人简介~' : bio;
-    final email = user.email?.trim() ?? '';
-    return AppCard.outlined(
-      color: colors.surface,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _PublicProfileAvatar(user: user, size: 64),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        user.displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    UserLevelBadge(
-                      experience: user.achievementExperience,
-                      width: 30,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  displayBio,
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                if (email.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.email_outlined,
-                        size: 18,
-                        color: colors.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          email,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: colors.onSurfaceVariant),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PublicProfileAvatar extends StatelessWidget {
-  const _PublicProfileAvatar({required this.user, required this.size});
-
-  final PublicUser user;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => CachedAvatar(
-    name: user.displayName,
-    imageUrl: user.avatarUrl,
-    size: size,
-    textStyle: Theme.of(context).textTheme.headlineSmall,
-  );
 }
 
 class _AchievementsLoader extends StatelessWidget {
@@ -2116,7 +2183,7 @@ class _HomeTravelGuideSection extends StatelessWidget {
   final Object? error;
   final Future<void> Function() onRetry;
   final void Function(int reviewId, List<EntityReviewReaction> reactions)
-      onReactionsChanged;
+  onReactionsChanged;
   final VoidCallback onOpenAll;
 
   @override
@@ -2245,9 +2312,9 @@ class _SignInBanner extends StatelessWidget {
             style: TextButton.styleFrom(
               foregroundColor: colors.onSecondaryContainer,
             ),
-            onPressed: () => Navigator.of(
-              context,
-            ).push(m3PageRoute(builder: (_) => const AuthPage())),
+            onPressed: () =>
+                Navigator.of(context)
+                    .push(m3PageRoute(builder: (_) => const AuthPage())),
             icon: const Icon(Icons.login),
             label: const Text('登录'),
           ),
@@ -2269,6 +2336,9 @@ class _OverviewSection extends StatelessWidget {
     this.showMapAction = true,
     this.onOpenNotifications,
     this.unreadNotifications = 0,
+    this.onOpenSearch,
+    this.onOpenStatistics,
+    this.showCard = true,
   });
 
   final TripDashboardStats stats;
@@ -2281,6 +2351,9 @@ class _OverviewSection extends StatelessWidget {
   final bool showMapAction;
   final VoidCallback? onOpenNotifications;
   final int unreadNotifications;
+  final VoidCallback? onOpenSearch;
+  final VoidCallback? onOpenStatistics;
+  final bool showCard;
 
   @override
   Widget build(BuildContext context) {
@@ -2308,6 +2381,22 @@ class _OverviewSection extends StatelessWidget {
             return Row(
               children: [
                 const Expanded(child: _SectionHeading(title: '铁路行程总览')),
+                if (onOpenSearch != null)
+                  _SectionAction(
+                    compact: compact,
+                    icon: Icons.search,
+                    label: '搜索',
+                    tooltip: '搜索',
+                    onPressed: onOpenSearch,
+                  ),
+                if (onOpenStatistics != null)
+                  _SectionAction(
+                    compact: compact,
+                    icon: Icons.leaderboard_outlined,
+                    label: '排行',
+                    tooltip: '排行统计',
+                    onPressed: onOpenStatistics,
+                  ),
                 _SectionAction(
                   compact: compact,
                   icon: Icons.show_chart,
@@ -2324,8 +2413,7 @@ class _OverviewSection extends StatelessWidget {
                           ),
                         ),
                 ),
-                if (showMapAction &&
-                    (enableTripManagement || mapTrips != null))
+                if (showMapAction && (enableTripManagement || mapTrips != null))
                   _SectionAction(
                     compact: compact,
                     icon: Icons.map_outlined,
@@ -2364,8 +2452,10 @@ class _OverviewSection extends StatelessWidget {
             );
           },
         ),
-        const SizedBox(height: 12),
-        _OverviewCard(stats: stats, subject: subject),
+        if (showCard) ...[
+          const SizedBox(height: 12),
+          _OverviewCard(stats: stats, subject: subject),
+        ],
       ],
     );
   }
@@ -2391,9 +2481,8 @@ class _OverviewCard extends StatelessWidget {
         children: [
           Text(
             '$subject已累计出发 ${_group('${stats.tripCount}')} 次',
-            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-              color: colors.onPrimaryContainer,
-            ),
+            style: Theme.of(context).textTheme.headlineMedium
+                ?.copyWith(color: colors.onPrimaryContainer),
           ),
           const SizedBox(height: 8),
           Text(
@@ -2572,9 +2661,8 @@ class _OverviewMetric extends StatelessWidget {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.labelMedium?.copyWith(color: color),
+                style: Theme.of(context).textTheme.labelMedium
+                    ?.copyWith(color: color),
               ),
             ),
           ],
@@ -2591,9 +2679,8 @@ class _OverviewMetric extends StatelessWidget {
           description,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: Theme.of(
-            context,
-          ).textTheme.labelSmall?.copyWith(color: color.withValues(alpha: 0.8)),
+          style: Theme.of(context).textTheme.labelSmall
+              ?.copyWith(color: color.withValues(alpha: 0.8)),
         ),
       ],
     );
@@ -2629,12 +2716,14 @@ class _StatsGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final seatClassCount = SeatStatistics.fromTrips(stats.allTrips)
+        .seatClasses
+        .length;
     final footprintCards = [
       _Metric(
         '乘坐线路',
-        '${stats.routeCount}',
-        '同一线路只算一次',
         Icons.route_outlined,
+        value: '${stats.routeCount}',
         onTap: () => _showUnlocks(
           context,
           title: '乘坐线路',
@@ -2647,9 +2736,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '乘坐车次',
-        '${stats.trainCount}',
-        '同一车次只算一次',
         Icons.confirmation_number_outlined,
+        value: '${stats.trainCount}',
         onTap: () => _showUnlocks(
           context,
           title: '乘坐车次',
@@ -2662,9 +2750,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '车型种类',
-        '${stats.rollingStockCount}',
-        '记录过的不同车型',
         Icons.train_outlined,
+        value: '${stats.rollingStockCount}',
         onTap: () => _showUnlocks(
           context,
           title: '车型种类',
@@ -2683,9 +2770,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '承运单位',
-        '${stats.companyCount}',
-        '不同的担当单位',
         Icons.business_outlined,
+        value: '${stats.companyCount}',
         onTap: () => _showUnlocks(
           context,
           title: '承运单位',
@@ -2712,9 +2798,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '到访车站',
-        '${stats.stationCount}',
-        '始发、终到站',
         Icons.location_on_outlined,
+        value: '${stats.stationCount}',
         onTap: () => _showUnlocks(
           context,
           title: '到访车站',
@@ -2727,9 +2812,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '乘车区间',
-        '${stats.routePairCount}',
-        '始发、终到组合',
         Icons.alt_route_outlined,
+        value: '${stats.routePairCount}',
         onTap: () => _showUnlocks(
           context,
           title: '乘车区间',
@@ -2740,9 +2824,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '到访城市',
-        '${stats.cityCount}',
-        '车站所在城市',
         Icons.location_city_outlined,
+        value: '${stats.cityCount}',
         onTap: () => _showUnlocks(
           context,
           title: '到访城市',
@@ -2752,31 +2835,29 @@ class _StatsGrid extends StatelessWidget {
           progressCatalog: TrainService.getCityNames(),
         ),
       ),
+      _Metric(
+        '坐席统计',
+        Icons.event_seat_outlined,
+        value: '$seatClassCount',
+        onTap: stats.tripCount == 0
+            ? null
+            : () async {
+                final changed = await Navigator.of(context).push<bool>(
+                  m3PageRoute(
+                    builder: (_) => SeatStatisticsPage(
+                      trips: stats.allTrips,
+                      openTrip: openTrip,
+                    ),
+                  ),
+                );
+                if (changed == true) await onChanged();
+              },
+      ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            const Expanded(child: _SectionHeading(title: '铁路足迹')),
-            _SectionLink(
-              label: '更多统计',
-              onPressed: stats.tripCount == 0
-                  ? null
-                  : () async {
-                      final changed = await Navigator.of(context).push<bool>(
-                        m3PageRoute(
-                          builder: (_) => MoreStatisticsPage(
-                            trips: stats.allTrips,
-                            openTrip: openTrip,
-                          ),
-                        ),
-                      );
-                      if (changed == true) await onChanged();
-                    },
-            ),
-          ],
-        ),
+        const _SectionHeading(title: '铁路足迹'),
         const SizedBox(height: 12),
         _MetricGrid(cards: footprintCards),
       ],
@@ -2826,7 +2907,7 @@ class _SectionHeading extends StatelessWidget {
   }
 }
 
-/// 区块标题行右侧的单个入口：文字在前、箭头在后，成就、出行指南与更多统计
+/// 区块标题行右侧的单个入口：文字在前、箭头在后，成就与出行指南
 /// 共用同一种写法，视觉上保持一致。
 class _SectionLink extends StatelessWidget {
   const _SectionLink({required this.label, required this.onPressed});
@@ -2897,29 +2978,60 @@ class _MetricGrid extends StatelessWidget {
           constraints.maxWidth,
           minCardWidth: _metricCardMinWidth,
         );
-        final compact =
-            _dashboardCellWidth(constraints.maxWidth, columns) <
-            _metricCardTightBreakpoint;
-        return GridView.builder(
-          shrinkWrap: true,
-          padding: EdgeInsets.zero,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisSpacing: _dashboardGridSpacing,
-            crossAxisSpacing: _dashboardGridSpacing,
-            mainAxisExtent: 120,
-          ),
-          itemCount: cards.length,
-          itemBuilder: (context, index) {
-            return M3Reveal(
-              delay: m3RevealDelay(index),
-              distance: 8,
-              child: _MetricCard(metric: cards[index], compact: compact),
-            );
-          },
+        final rowCount = (cards.length / columns).ceil();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var row = 0; row < rowCount; row++) ...[
+              if (row > 0) const SizedBox(height: _metricCardGap),
+              Row(
+                children: [
+                  for (var column = 0; column < columns; column++) ...[
+                    if (column > 0) const SizedBox(width: _metricCardGap),
+                    Expanded(
+                      child: SizedBox(
+                        height: _metricCardHeight,
+                        child: _buildCell(
+                          row: row,
+                          column: column,
+                          columns: columns,
+                          rowCount: rowCount,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ],
         );
       },
+    );
+  }
+
+  Widget _buildCell({
+    required int row,
+    required int column,
+    required int columns,
+    required int rowCount,
+  }) {
+    final index = row * columns + column;
+    final metric = index < cards.length ? cards[index] : null;
+    const outer = Radius.circular(AppRadius.card);
+    const inner = Radius.circular(AppRadius.extraSmall);
+    final borderRadius = BorderRadius.only(
+      topLeft: row == 0 && column == 0 ? outer : inner,
+      topRight: row == 0 && column == columns - 1 ? outer : inner,
+      bottomLeft: row == rowCount - 1 && column == 0 ? outer : inner,
+      bottomRight: row == rowCount - 1 && column == columns - 1 ? outer : inner,
+    );
+    if (metric == null) {
+      return _MetricCard(metric: null, borderRadius: borderRadius);
+    }
+    return M3Reveal(
+      delay: m3RevealDelay(index),
+      distance: 8,
+      child: _MetricCard(metric: metric, borderRadius: borderRadius),
     );
   }
 }
@@ -2934,82 +3046,98 @@ int _dashboardGridColumns(double width, {required double minCardWidth}) {
   return columns.clamp(1, 4);
 }
 
-/// 网格里一格算上间距后的宽度，卡片据此决定内边距收不收。
-double _dashboardCellWidth(double width, int columns) =>
-    (width - _dashboardGridSpacing * (columns - 1)) / columns;
-
+/// 铁路足迹的卡片：左侧圆形色调图标、右侧上方标签、标签正下方数值。
+/// 卡片间留细缝，整块外围四角用标准圆角，其余角收成小圆角；[metric] 为空
+/// 时作为末行补齐的占位格，保持同样的底色与圆角。
 class _MetricCard extends StatelessWidget {
-  const _MetricCard({required this.metric, this.compact = false});
+  const _MetricCard({required this.metric, required this.borderRadius});
 
-  final _Metric metric;
-
-  /// 一格里放不下常规内边距时收紧到 12，说明文字才不会被省略号吃掉。
-  final bool compact;
+  final _Metric? metric;
+  final BorderRadius borderRadius;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    final content = Padding(
-      padding: EdgeInsets.all(compact ? 12 : 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  metric.label,
-                  style: Theme.of(context).textTheme.titleSmall,
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final item = metric;
+    if (item == null) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerLow,
+          borderRadius: borderRadius,
+        ),
+      );
+    }
+    final value = item.value;
+    final enabled = item.onTap != null;
+    return Material(
+      color: colors.surfaceContainerLow,
+      borderRadius: borderRadius,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: item.onTap,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 12, right: 8),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: colors.secondaryContainer,
+                  shape: BoxShape.circle,
                 ),
-                const SizedBox(height: 4),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        metric.value,
-                        style: Theme.of(context).textTheme.headlineSmall,
+                child: Icon(
+                  item.icon,
+                  size: 18,
+                  color: colors.onSecondaryContainer,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.2,
                       ),
                     ),
-                  ),
+                    if (value.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          value,
+                          maxLines: 1,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            height: 1.15,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                Text(
-                  metric.description,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Icon(metric.icon, color: colors.primary),
-              if (metric.onTap != null)
-                Icon(
-                  Icons.chevron_right,
-                  size: 20,
-                  color: colors.onSurfaceVariant,
-                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: enabled
+                    ? colors.onSurfaceVariant
+                    : colors.onSurfaceVariant.withValues(alpha: 0.38),
+              ),
             ],
           ),
-        ],
+        ),
       ),
-    );
-
-    return AppCard.filled(
-      padding: EdgeInsets.zero,
-      onTap: metric.onTap,
-      child: content,
     );
   }
 }
@@ -3045,16 +3173,12 @@ class _FirstRunCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          Text(
-            '还没有铁路行程记录',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
+          Text('还没有铁路行程记录', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 8),
           Text(
             '添加第一段行程后，里程、车站、车次和成就会自动汇总在这里。',
-            style: Theme.of(
-              context,
-            ).textTheme.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: colors.onSurfaceVariant),
           ),
           if (onAddTrip != null) ...[
             const SizedBox(height: 20),
@@ -3139,9 +3263,8 @@ class _HomeStatus extends StatelessWidget {
               Text(
                 hint!,
                 textAlign: TextAlign.center,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: colors.onSurfaceVariant),
               ),
             ],
             if (actionLabel != null && onAction != null) ...[
@@ -3166,16 +3289,9 @@ class _HomeStatus extends StatelessWidget {
 }
 
 class _Metric {
-  const _Metric(
-    this.label,
-    this.value,
-    this.description,
-    this.icon, {
-    this.onTap,
-  });
+  const _Metric(this.label, this.icon, {this.value = '', this.onTap});
   final String label;
   final String value;
-  final String description;
   final IconData icon;
   final VoidCallback? onTap;
 }

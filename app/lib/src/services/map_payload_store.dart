@@ -37,10 +37,18 @@ class MapPayloadStore {
       '${(await _resolveDirectory()).path}/raillog_map',
     );
     await directory.create(recursive: true);
+    if (request != _requested) return null;
     await _prune(directory);
     final file = File('${directory.path}/map_${_runId}_${_seq++}.html');
-    await file.writeAsString(html, flush: true);
-    if (request != _requested) return null;
+    // 不需要 fsync：WebView 与本进程共用页缓存，写入返回后即可读到。
+    await file.writeAsString(html);
+    if (request != _requested) {
+      // 写入期间已有更新的内容排队，这份文件不会再用，顺手删掉。
+      try {
+        await file.delete();
+      } catch (_) {}
+      return null;
+    }
     _current = file;
     return file;
   }

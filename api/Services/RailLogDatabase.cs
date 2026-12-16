@@ -1955,10 +1955,16 @@ public sealed partial class RailLogDatabase
     public async Task<IReadOnlyList<EntitySearchResult>> SearchEntitiesAsync(
         string type,
         string query,
-        int limit)
+        int limit,
+        IReadOnlyCollection<string>? stationAliases = null)
     {
         var normalizedQuery = NormalizeEntity(query);
         if (normalizedQuery.Length == 0) return [];
+        var normalizedStationAliases = stationAliases is { Count: > 0 }
+            ? stationAliases
+                .Select(alias => NormalizeEntity(StripStationSuffix(alias)))
+                .ToHashSet(StringComparer.Ordinal)
+            : null;
 
         await using var connection = OpenConnection();
         await connection.OpenAsync();
@@ -1988,8 +1994,15 @@ public sealed partial class RailLogDatabase
             foreach (var match in matches.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 var normalized = NormalizeEntity(match);
-                if (!normalized.Contains(normalizedQuery, StringComparison.Ordinal))
-                    continue;
+                var matchesQuery = normalized.Contains(normalizedQuery, StringComparison.Ordinal);
+                if (!matchesQuery &&
+                    type == "station" &&
+                    normalizedStationAliases is not null &&
+                    normalizedStationAliases.Contains(StripStationSuffix(normalized)))
+                {
+                    matchesQuery = true;
+                }
+                if (!matchesQuery) continue;
                 if (counts.TryGetValue(normalized, out var current))
                     counts[normalized] = (current.Name, current.Count + 1);
                 else
@@ -2052,6 +2065,9 @@ public sealed partial class RailLogDatabase
     }
 
     private static string NormalizeEntity(string value) => Regex.Replace(value.Trim().ToLowerInvariant(), "\\s+", "");
+
+    private static string StripStationSuffix(string value) =>
+        value.EndsWith('站') ? value[..^1] : value;
 
     private static string LikePattern(string value) => $"%{EscapeLike(value)}%";
 

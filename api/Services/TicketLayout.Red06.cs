@@ -4,7 +4,7 @@ namespace RailLog.API.Services;
 
 internal static partial class TicketLayout
 {
-    // 06 版红票：站名换成华文新魏且不印「站」，票价与日期单位恢复常态大小，
+    // 06 版红票：站名 400 公里及以下用华文新魏，以上换黑体且不印「站」，票价与日期单位恢复常态大小，
     // 中间用通栏条码代替身份信息和备注框，最下面一行是压扁的票号串。
     private static void DrawRed06(ITicketDrawingBackend canvas, TicketRenderData ticket, string ticketType)
     {
@@ -25,13 +25,14 @@ internal static partial class TicketLayout
         canvas.DrawText(ticket.TicketNumber, 88, ticketNumberY,
             new TicketFont(76, TicketFontFamily.Arial), Red);
         var expand = Station(ticket.FromStation).Length >= 5 && Station(ticket.ToStation).Length >= 5;
-        DrawRed06Station(canvas, ticket.FromStation, 360, stationY, expand);
+        DrawRed06Station(canvas, ticket.FromStation, 360, stationY, expand, ticket.MileageKm);
         DrawTracked(canvas, ticket.FromPinyin, 80, pinyinY, 560,
             new TicketFont(46, TicketFontFamily.Song, true), 0, scaleY: 1.2f);
 
         DrawRed06Train(canvas, ticket.TrainNumber, trainY, arrowY);
 
-        var toLeft = DrawRed06Station(canvas, ticket.ToStation, 1400, stationY, expand);
+        var toLeft = DrawRed06Station(canvas, ticket.ToStation, 1400, stationY, expand,
+            ticket.MileageKm);
         DrawTracked(canvas, ticket.ToPinyin, 1120, pinyinY, 560,
             new TicketFont(43, TicketFontFamily.Song, true), 0, scaleY: 1.2f);
         DrawInlineInk(canvas, 112, dateY,
@@ -71,11 +72,13 @@ internal static partial class TicketLayout
     }
 
     private static float DrawRed06Station(ITicketDrawingBackend canvas, string value, float center,
-        float y, bool expand)
+        float y, bool expand, double mileageKm)
     {
         var station = Station(value);
         if (station.Length == 2) station = $"{station[0]}　{station[1]}";
-        var font = new TicketFont(expand ? 82f : 92f, TicketFontFamily.NewWei);
+        var hei = mileageKm > 400;
+        var font = new TicketFont(expand ? 82f : 92f,
+            hei ? TicketFontFamily.Hei : TicketFontFamily.NewWei, hei);
         var hanWidth = canvas.Measure("中", font).Width;
         var widths = station
             .Select(c => c == '　' ? hanWidth : canvas.Measure(c.ToString(), font).Width)

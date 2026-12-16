@@ -16,6 +16,7 @@ class TripMapWebView extends StatelessWidget {
     required this.html,
     required this.backgroundColor,
     this.onOpenTrip,
+    this.onOpenEntity,
     this.absorbGestures = false,
   });
 
@@ -24,6 +25,9 @@ class TripMapWebView extends StatelessWidget {
 
   /// 弹窗里点了某趟行程时回调；为空时弹窗行不可点。
   final ValueChanged<TripMapTripRef>? onOpenTrip;
+
+  /// 弹窗里点了线路名或站名时回调；为空时名称只是普通文字。
+  final ValueChanged<TripMapEntityRef>? onOpenEntity;
 
   /// 是否让 WebView 独占地图区域内的手势。
   ///
@@ -39,12 +43,14 @@ class TripMapWebView extends StatelessWidget {
         html: html,
         backgroundColor: backgroundColor,
         onOpenTrip: onOpenTrip,
+        onOpenEntity: onOpenEntity,
       );
     } else if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
       view = _MobileWebView(
         html: html,
         backgroundColor: backgroundColor,
         onOpenTrip: onOpenTrip,
+        onOpenEntity: onOpenEntity,
         absorbGestures: absorbGestures,
       );
     } else {
@@ -73,11 +79,13 @@ class _WindowsWebView extends StatefulWidget {
     required this.html,
     required this.backgroundColor,
     this.onOpenTrip,
+    this.onOpenEntity,
   });
 
   final String html;
   final Color backgroundColor;
   final ValueChanged<TripMapTripRef>? onOpenTrip;
+  final ValueChanged<TripMapEntityRef>? onOpenEntity;
 
   @override
   State<_WindowsWebView> createState() => _WindowsWebViewState();
@@ -116,8 +124,11 @@ class _WindowsWebViewState extends State<_WindowsWebView> {
   }
 
   void _onWebMessage(dynamic message) {
-    final trip = _tripFromMessage(message);
-    if (trip != null) widget.onOpenTrip?.call(trip);
+    _dispatchHostMessage(
+      message,
+      onOpenTrip: widget.onOpenTrip,
+      onOpenEntity: widget.onOpenEntity,
+    );
   }
 
   Future<void> _reload() async {
@@ -176,12 +187,14 @@ class _MobileWebView extends StatefulWidget {
     required this.html,
     required this.backgroundColor,
     this.onOpenTrip,
+    this.onOpenEntity,
     required this.absorbGestures,
   });
 
   final String html;
   final Color backgroundColor;
   final ValueChanged<TripMapTripRef>? onOpenTrip;
+  final ValueChanged<TripMapEntityRef>? onOpenEntity;
   final bool absorbGestures;
 
   @override
@@ -217,8 +230,11 @@ class _MobileWebViewState extends State<_MobileWebView> {
       await _controller.addJavaScriptChannel(
         'TripMapBridge',
         onMessageReceived: (message) {
-          final trip = _tripFromMessage(message.message);
-          if (trip != null) widget.onOpenTrip?.call(trip);
+          _dispatchHostMessage(
+            message.message,
+            onOpenTrip: widget.onOpenTrip,
+            onOpenEntity: widget.onOpenEntity,
+          );
         },
       );
     } catch (_) {
@@ -277,7 +293,24 @@ class _MobileWebViewState extends State<_MobileWebView> {
 /// WebView 两侧传来的都是同一段 JSON 文本：移动端走 JavaScriptChannel，
 /// Windows 走 WebView2 的 web 消息（插件已解一层 JSON）。解析不了一律忽略，
 /// 地图不该因为一条坏消息而崩。
-TripMapTripRef? _tripFromMessage(Object? message) {
+void _dispatchHostMessage(
+  Object? message, {
+  ValueChanged<TripMapTripRef>? onOpenTrip,
+  ValueChanged<TripMapEntityRef>? onOpenEntity,
+}) {
+  final decoded = _decodeMessage(message);
+  if (decoded == null) return;
+  final type = decoded['type'];
+  if (type == 'openTrip') {
+    final trip = _tripFromDecoded(decoded);
+    if (trip != null) onOpenTrip?.call(trip);
+  } else if (type == 'openEntity') {
+    final entity = _entityFromDecoded(decoded);
+    if (entity != null) onOpenEntity?.call(entity);
+  }
+}
+
+Map? _decodeMessage(Object? message) {
   Object? decoded = message;
   if (decoded is String) {
     try {
@@ -286,12 +319,26 @@ TripMapTripRef? _tripFromMessage(Object? message) {
       return null;
     }
   }
-  if (decoded is! Map) return null;
-  if (decoded['type'] != 'openTrip') return null;
+  return decoded is Map ? decoded : null;
+}
+
+TripMapTripRef? _tripFromDecoded(Map decoded) {
   final tripId = (decoded['tripId'] as num?)?.toInt();
   final ticketId = (decoded['ticketId'] as num?)?.toInt();
   if (tripId == null && ticketId == null) return null;
   return TripMapTripRef(tripId: tripId, ticketId: ticketId);
+}
+
+TripMapEntityRef? _entityFromDecoded(Map decoded) {
+  final name = (decoded['name'] as String?)?.trim() ?? '';
+  if (name.isEmpty) return null;
+  final type = switch (decoded['entityType']) {
+    'station' => TripMapEntityType.station,
+    'route' => TripMapEntityType.route,
+    _ => null,
+  };
+  if (type == null) return null;
+  return TripMapEntityRef(type: type, name: name);
 }
 
 class _WebViewError extends StatelessWidget {
