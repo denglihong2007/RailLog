@@ -7632,8 +7632,17 @@ public static partial class AchievementEngine
         return candidates.Count > 0 ? candidates[0] : LooseRouteName(value);
     }
 
-    private static string CanonicalRouteSignature(PublicTrip trip) =>
-        string.Join("|", RouteNames(trip).Select(CanonicalRouteName));
+    // 同一起终点按站名大小定向后记录经由：往返时经由顺序会整体倒过来，
+    // 倒序不归一的话原路往返会被当成两条不同路线。
+    private static string CanonicalRouteSignature(PublicTrip trip)
+    {
+        var names = RouteNames(trip).Select(CanonicalRouteName).ToList();
+        if (string.CompareOrdinal(
+                NormalizedStation(trip.FromStation),
+                NormalizedStation(trip.ToStation)) > 0)
+            names.Reverse();
+        return string.Join("|", names);
+    }
 
     private static bool TryRouteStation(
         IReadOnlyDictionary<string, int> stations, string station, out int index)
