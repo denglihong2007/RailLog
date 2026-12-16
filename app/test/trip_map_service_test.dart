@@ -1039,6 +1039,13 @@ void main() {
     expect(html, contains('const endpoints = []'));
     expect(html, contains('new AMap.InfoWindow'));
     expect(html, contains("strokeOpacity: 0"));
+    // 线路弹窗兼顾线路名与车次；名称默认不可点，宿主接入回调后才挂实体跳转。
+    expect(html, contains("const entityLinks = false;"));
+    expect(html, contains('route-popup-line'));
+    expect(html, contains("line.textContent = lineName"));
+    expect(html, contains("bindEntityLink(line, 'route', lineName)"));
+    expect(html, contains("bindEntityLink(name, 'station', endpoint.station)"));
+    expect(html, contains("type: 'openEntity'"));
 
     final lightHtml = buildAmapHtml(
       [route],
@@ -1050,6 +1057,54 @@ void main() {
     expect(lightHtml, contains("'rgba(122,75,0,'"));
     expect(lightHtml, contains("'rgba(180,72,0,'"));
     expect(lightHtml, isNot(contains('new AMap.Marker')));
+  });
+
+  test('线路弹窗显示线路名称，名称可跳转实体详情页', () {
+    final route = TripMapRoute(
+      name: '北京站 - 上海虹桥站',
+      lineName: '京沪高速线',
+      entries: [
+        TripMapRouteEntry(
+          trainNumber: 'G1',
+          departureDate: DateTime(2026, 1, 1),
+          direction: TripMapDirection.direction1,
+        ),
+      ],
+      fromStation: '北京站',
+      toStation: '上海虹桥站',
+      fromCoordinate: StationCoordinate(latitude: 39.9, longitude: 116.4),
+      toCoordinate: StationCoordinate(latitude: 31.2, longitude: 121.3),
+      points: [
+        StationCoordinate(latitude: 39.9, longitude: 116.4),
+        StationCoordinate(latitude: 31.2, longitude: 121.3),
+      ],
+    );
+    final endpoint = TripMapEndpoint(
+      station: '北京站',
+      coordinate: StationCoordinate(latitude: 39.9, longitude: 116.4),
+      entries: [
+        TripMapRouteEntry(
+          trainNumber: 'G1',
+          departureDate: DateTime(2026, 1, 1),
+          direction: TripMapDirection.direction1,
+        ),
+      ],
+    );
+
+    final html = buildAmapHtml(
+      [route],
+      darkMode: false,
+      backgroundColor: '#FFFFFF',
+      showStationMarkers: true,
+      endpoints: [endpoint],
+      entityLinks: true,
+    );
+
+    expect(html, contains('const entityLinks = true;'));
+    expect(html, contains('"lineName":"京沪高速线"'));
+    expect(html, contains("line.className = 'route-popup-line'"));
+    expect(html, contains("bindEntityLink(line, 'route', lineName)"));
+    expect(html, contains("bindEntityLink(name, 'station', endpoint.station)"));
   });
 
   test('按线路着色时用实线折线，不用脉冲图层', () {

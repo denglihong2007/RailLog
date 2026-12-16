@@ -1412,6 +1412,15 @@ class _HomeMapLayerState extends State<_HomeMapLayer> {
     if (changed == true && mounted) await widget.onChanged();
   }
 
+  Future<void> _openEntity(TripMapEntityRef entity) async {
+    if (!mounted) return;
+    final type = switch (entity.type) {
+      TripMapEntityType.station => EntityType.station,
+      TripMapEntityType.route => EntityType.route,
+    };
+    await openEntityPage(context, type, entity.name);
+  }
+
   @override
   Widget build(BuildContext context) {
     final source = _source;
@@ -1446,6 +1455,7 @@ class _HomeMapLayerState extends State<_HomeMapLayer> {
       showLegend: false,
       fitPadding: widget.fitPadding,
       onOpenTrip: _openTrip,
+      onOpenEntity: _openEntity,
     );
   }
 }

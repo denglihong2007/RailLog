@@ -15,6 +15,7 @@ class TripMapCanvas extends StatefulWidget {
     this.showStationMarkers = true,
     this.showLegend = true,
     this.onOpenTrip,
+    this.onOpenEntity,
     this.fitPadding,
   });
 
@@ -22,6 +23,9 @@ class TripMapCanvas extends StatefulWidget {
   final bool showStationMarkers;
   final bool showLegend;
   final ValueChanged<TripMapTripRef>? onOpenTrip;
+
+  /// 弹窗里点了线路名或站名时回调；为空时名称只是普通文字。
+  final ValueChanged<TripMapEntityRef>? onOpenEntity;
 
   /// `setFitView` 的 [上, 下, 左, 右] 留白（不是 CSS 顺序）。主页要把底部
   /// 折叠面板的高度让出来，全量地图页用默认值。
@@ -73,6 +77,7 @@ class _TripMapCanvasState extends State<TripMapCanvas> {
     return TripMapWebView(
       backgroundColor: theme.colorScheme.surface,
       onOpenTrip: widget.onOpenTrip,
+      onOpenEntity: widget.onOpenEntity,
       html: buildAmapHtml(
         colorByRoute
             ? _colorRoutesByLine(data.routes, theme.colorScheme)
@@ -84,6 +89,7 @@ class _TripMapCanvasState extends State<TripMapCanvas> {
         endpoints: data.endpoints,
         detailLevel: settings.detailLevel,
         colorByRoute: colorByRoute,
+        entityLinks: widget.onOpenEntity != null,
         fitPadding: widget.fitPadding,
       ),
     );

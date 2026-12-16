@@ -50,6 +50,16 @@ class TripMapTripRef {
   final int? ticketId;
 }
 
+enum TripMapEntityType { station, route }
+
+/// 地图弹窗里点中的实体名称（线路名或站名），用于打开对应实体详情页。
+class TripMapEntityRef {
+  const TripMapEntityRef({required this.type, required this.name});
+
+  final TripMapEntityType type;
+  final String name;
+}
+
 class TripMapEndpoint {
   const TripMapEndpoint({
     required this.station,
@@ -519,6 +529,7 @@ String buildAmapHtml(
   MapDetailLevel detailLevel = MapDetailLevel.normal,
   bool colorByRoute = false,
   bool tripLinks = true,
+  bool entityLinks = false,
   TripAnimationPlan? animation,
 
   /// 是否带播放器（播放条、列车图标、帧循环）。静态地图传 false。
@@ -780,7 +791,11 @@ String buildAmapHtml(
     .amap-logo, .amap-copyright { opacity: .62; }
     .amap-marker-label { pointer-events: none; padding: 3px 6px; border: 1px solid rgba(255,255,255,.28); border-radius: 3px; background: rgba(10,16,22,.9); color: #FFF; font: 12px/1.25 sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.45); white-space: nowrap; }
     .route-popup { width: 268px; max-width: calc(100vw - 32px); max-height: 240px; overflow-y: auto; padding: 4px; border: 1px solid rgba(255,255,255,.24); border-radius: 4px; background: rgba(10,16,22,.94); color: #FFF; font: 12px/1.35 sans-serif; box-shadow: 0 3px 12px rgba(0,0,0,.32); }
-    .route-popup-summary { padding: 3px 5px 5px; margin-bottom: 2px; border-bottom: 1px solid rgba(255,255,255,.14); color: rgba(255,255,255,.62); font-size: 11px; }
+    .route-popup-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 3px 5px 5px; margin-bottom: 2px; border-bottom: 1px solid rgba(255,255,255,.14); color: rgba(255,255,255,.62); font-size: 11px; }
+    .route-popup-line { overflow: hidden; color: #FFF; font-size: 12px; font-weight: 600; text-overflow: ellipsis; }
+    .route-popup-line.is-link, .station-popup-head strong.is-link { cursor: pointer; }
+    .route-popup-line.is-link:hover, .route-popup-line.is-link:focus-visible,
+    .station-popup-head strong.is-link:hover, .station-popup-head strong.is-link:focus-visible { color: #7DD3FC; text-decoration: underline; outline: none; }
     .route-popup-list { display: flex; flex-direction: column; gap: 1px; }
     .route-popup-row { display: grid; grid-template-columns: minmax(48px, 1fr) 86px 10px; align-items: center; gap: 5px; padding: 4px 5px; border-bottom: 1px solid rgba(255,255,255,.1); white-space: nowrap; }
     .route-popup-row:last-child { border-bottom: 0; }
@@ -816,6 +831,7 @@ $animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></
     const routePolylines = [];
     const colorByRoute = $colorByRoute;
     const tripLinks = $tripLinks;
+    const entityLinks = $entityLinks;
     const directionColor = (direction) =>
       direction === 'direction1' ? '#7DD3FC' : '#FDBA74';
 
@@ -829,6 +845,31 @@ $animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></
       } else if (window.chrome && window.chrome.webview) {
         window.chrome.webview.postMessage(payload);
       }
+    };
+
+    // 线路名与站名点回实体详情页。宿主没接这个回调（例如详情页里的单趟地图）
+    // 时只显示文字，不挂可点样式。
+    const bindEntityLink = (element, entityType, name) => {
+      const value = (name || '').trim();
+      if (!entityLinks || !value) return false;
+      element.classList.add('is-link');
+      element.tabIndex = 0;
+      const open = () => postToHost({
+        type: 'openEntity',
+        entityType,
+        name: value
+      });
+      element.addEventListener('click', (clickEvent) => {
+        clickEvent.stopPropagation();
+        open();
+      });
+      element.addEventListener('keydown', (keyEvent) => {
+        if (keyEvent.key === 'Enter' || keyEvent.key === ' ') {
+          keyEvent.preventDefault();
+          open();
+        }
+      });
+      return true;
     };
 
     const map = new AMap.Map('map', {
@@ -1041,10 +1082,22 @@ $animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></
         const openRoutePopup = (event) => {
           const content = document.createElement('div');
           content.className = 'route-popup';
-          if (route.entries.length) {
+          const lineName = (route.lineName || '').trim();
+          if (lineName || route.entries.length) {
             const summary = document.createElement('div');
             summary.className = 'route-popup-summary';
-            summary.textContent = route.entries.length + ' 次经过';
+            if (lineName) {
+              const line = document.createElement('strong');
+              line.className = 'route-popup-line';
+              line.textContent = lineName;
+              bindEntityLink(line, 'route', lineName);
+              summary.append(line);
+            }
+            if (route.entries.length) {
+              const count = document.createElement('span');
+              count.textContent = route.entries.length + ' 次经过';
+              summary.append(count);
+            }
             content.append(summary);
           }
           const list = document.createElement('div');
@@ -1121,7 +1174,9 @@ $animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></
           const head = document.createElement('div');
           head.className = 'station-popup-head';
           const name = document.createElement('strong');
+          name.className = 'station-popup-name';
           name.textContent = endpoint.station;
+          bindEntityLink(name, 'station', endpoint.station);
           const count = document.createElement('span');
           count.textContent = (endpoint.entries ? endpoint.entries.length : 0) + ' 次经过';
           head.append(name, count);

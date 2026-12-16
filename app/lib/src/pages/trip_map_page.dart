@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/trip_record.dart';
+import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/trip_map_service.dart';
@@ -76,6 +77,15 @@ class _TripMapPageState extends State<TripMapPage> {
     if (changed == true && mounted) await _retry();
   }
 
+  Future<void> _openEntity(TripMapEntityRef entity) async {
+    if (!mounted) return;
+    final type = switch (entity.type) {
+      TripMapEntityType.station => EntityType.station,
+      TripMapEntityType.route => EntityType.route,
+    };
+    await openEntityPage(context, type, entity.name);
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('地图')),
@@ -116,7 +126,11 @@ class _TripMapPageState extends State<TripMapPage> {
               onCustomRange: () => _selectCustomRange(snapshot.data!.trips),
             ),
             Expanded(
-              child: TripMapCanvas(data: data, onOpenTrip: _openTrip),
+              child: TripMapCanvas(
+                data: data,
+                onOpenTrip: _openTrip,
+                onOpenEntity: _openEntity,
+              ),
             ),
           ],
         );
