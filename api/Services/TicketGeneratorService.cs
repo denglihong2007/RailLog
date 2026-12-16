@@ -85,7 +85,8 @@ public sealed partial class TicketGeneratorService(
             $"{request.SerialPrefix.Trim()}{settlementDate}{ticketNumber}    JM",
             qrContent,
             ResolveValidityDays(travelDate, trip.ArrivalTime),
-            cardboard);
+            cardboard,
+            trip.MileageKm);
         var bytes = pdf
             ? renderer.RenderPdf(data, await codeTask)
             : renderer.RenderPng(data, await codeTask, includeBackground: true);
