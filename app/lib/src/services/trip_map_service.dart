@@ -477,6 +477,52 @@ class TripMapService {
     );
   }
 
+  /// 只保留指定线路上的区段与相应端点。
+  ///
+  /// 铁路足迹聚焦某条线路时，行程可能跨越多条线路；这里把其他线路的区段裁掉，
+  /// 地图只绘制该线路上的部分。调用方应使用不跨线路合并的 `buildData`，否则
+  /// 一条合并折线会带着首段的线路名把后续线路也保留下来。
+  static TripMapData retainLine(TripMapData data, String lineName) {
+    final key = lineName.trim().toLowerCase();
+    if (key.isEmpty) return data;
+    final routes = data.routes
+        .where((route) => (route.lineName ?? '').trim().toLowerCase() == key)
+        .toList(growable: false);
+    if (routes.isEmpty) {
+      return TripMapData(
+        routes: const [],
+        endpoints: const [],
+        tripCount: data.tripCount,
+        mappedTripCount: data.mappedTripCount,
+        missingViaRouteCount: data.missingViaRouteCount,
+        missingStations: data.missingStations,
+      );
+    }
+    final coordinates = <String>{};
+    for (final route in routes) {
+      final from = route.fromCoordinate;
+      final to = route.toCoordinate;
+      if (from != null) coordinates.add('${from.latitude},${from.longitude}');
+      if (to != null) coordinates.add('${to.latitude},${to.longitude}');
+    }
+    final endpoints = data.endpoints
+        .where((endpoint) {
+          final coordinate = endpoint.coordinate;
+          return coordinates.contains(
+            '${coordinate.latitude},${coordinate.longitude}',
+          );
+        })
+        .toList(growable: false);
+    return TripMapData(
+      routes: routes,
+      endpoints: endpoints,
+      tripCount: data.tripCount,
+      mappedTripCount: data.mappedTripCount,
+      missingViaRouteCount: data.missingViaRouteCount,
+      missingStations: data.missingStations,
+    );
+  }
+
   /// 没有解析出经停站时的退化站序列：起始站 + 各段终到站 + 行程终到站。
   static List<String> fallbackStationNames(TripRecord trip) => [
     trip.fromStation,
@@ -538,6 +584,10 @@ String buildAmapHtml(
   /// `setFitView` 的 [上, 下, 左, 右] 留白。主页的折叠面板会盖住地图下沿，
   /// 需要把这段高度让出来；不传时按是否带播放条取默认值。
   List<int>? fitPadding,
+
+  /// 播放条离地图底部的额外留白。手机端详情页的底部面板会盖住下沿，
+  /// 要把播放条和地图控件一起抬到收起面板上方。
+  int playbackBottomInset = 0,
   NonStopStationDisplay nonStopDisplay = NonStopStationDisplay.normal,
 
   MapFollowMode followMode = MapFollowMode.off,
@@ -660,7 +710,7 @@ String buildAmapHtml(
       : '''
     /* 播放条按 M3 的暗色 surface：大圆角、填充式圆形图标按钮、chip 样式的
        来源与倍速，滑杆用自定义轨道而不是浏览器默认样式。 */
-    .pb { position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 300; display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 10px; border-radius: 24px; background: rgba(16,21,26,.94); color: #FFF; font: 12px/1.4 sans-serif; box-shadow: 0 8px 28px rgba(0,0,0,.4); }
+    .pb { position: absolute; left: 12px; right: 12px; bottom: ${12 + playbackBottomInset}px; z-index: 300; display: flex; align-items: center; gap: 12px; padding: 10px 16px 10px 10px; border-radius: 24px; background: rgba(16,21,26,.94); color: #FFF; font: 12px/1.4 sans-serif; box-shadow: 0 8px 28px rgba(0,0,0,.4); }
     .pb[hidden] { display: none; }
     .pb-toggle { flex: none; display: flex; align-items: center; justify-content: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 50%; background: #7DD3FC; color: #08161F; cursor: pointer; transition: box-shadow .15s ease, background .15s ease; }
     .pb-toggle:hover { background: #9BE0FF; box-shadow: 0 0 0 6px rgba(125,211,252,.16); }
@@ -762,11 +812,12 @@ String buildAmapHtml(
       '[${(fitPadding ?? (hasPlaybackBar ? <int>[48, 150, 48, 48] : <int>[48, 48, 48, 48])).join(', ')}]';
   // 播放条同样压住左下角的比例尺和右下角的工具栏，把它们抬到条子上面。
   // 不留播放条时保持原来的控件参数，避免动到全量地图的观感。
+  final playbackControlOffset = 130 + playbackBottomInset;
   final scaleControl = hasPlaybackBar
-      ? "new AMap.Scale({ position: 'LB', offset: [15, 130] })"
+      ? "new AMap.Scale({ position: 'LB', offset: [15, $playbackControlOffset] })"
       : 'new AMap.Scale()';
   final toolbarControl = hasPlaybackBar
-      ? "new AMap.ToolBar({ position: 'RB', offset: [15, 130] })"
+      ? "new AMap.ToolBar({ position: 'RB', offset: [15, $playbackControlOffset] })"
       : "new AMap.ToolBar({ position: 'RB' })";
   final playbackScript = animation == null
       ? ''

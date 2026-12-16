@@ -19,13 +19,23 @@ typedef TripMapTripOpener = Future<bool?> Function(
 );
 
 class TripMapPage extends StatefulWidget {
-  const TripMapPage({super.key, this.trips, this.openTrip});
+  const TripMapPage({
+    super.key,
+    this.trips,
+    this.openTrip,
+    this.focusedTripIds,
+    this.focusedLineName,
+  });
 
   final List<TripRecord>? trips;
 
   /// 弹窗行点击后的跳转方式。自己的地图打开本地详情，他人主页的地图打开
   /// 只读的公开详情——要不要区分的决定权在调用方。为空时弹窗行不可点。
   final TripMapTripOpener? openTrip;
+
+  /// 从某个统计页的全屏入口进来时，沿用该页当前的聚焦范围。
+  final Set<int>? focusedTripIds;
+  final String? focusedLineName;
 
   @override
   State<TripMapPage> createState() => _TripMapPageState();
@@ -89,9 +99,8 @@ class _TripMapPageState extends State<TripMapPage> {
   }
 
   Future<void> _openDisplaySettings() async {
-    await Navigator.of(
-      context,
-    ).push<void>(m3PageRoute(builder: (_) => const DisplaySettingsPage()));
+    await Navigator.of(context)
+        .push<void>(m3PageRoute(builder: (_) => const DisplaySettingsPage()));
     // 底图层级、按线路着色和主题都可能在外观与显示里改过，回来后重建地图。
     if (mounted) setState(() {});
   }
@@ -124,11 +133,18 @@ class _TripMapPageState extends State<TripMapPage> {
         }
 
         final range = _selectedRange();
-        final data = TripMapService.buildData(
-          snapshot.data!.trips,
-          snapshot.data!.coordinates,
-          journeyStations: snapshot.data!.journeyStations,
-          tracks: snapshot.data!.tracks,
+        final source = snapshot.data!;
+        final focusedTripIds = widget.focusedTripIds;
+        final trips = focusedTripIds == null
+            ? source.trips
+            : source.trips
+                  .where((trip) => focusedTripIds.contains(trip.id))
+                  .toList(growable: false);
+        var data = TripMapService.buildData(
+          trips,
+          source.coordinates,
+          journeyStations: source.journeyStations,
+          tracks: source.tracks,
           // 按线路着色时不能跨线合并，否则一条跨线行程会被涂成同一种颜色。
           mergeAcrossLines: !MapSettings.instance.colorByRoute,
           start: range?.start,
@@ -136,6 +152,10 @@ class _TripMapPageState extends State<TripMapPage> {
               ? null
               : DateTime(range.end.year, range.end.month, range.end.day + 1),
         );
+        final focusedLineName = widget.focusedLineName;
+        if (focusedLineName != null) {
+          data = TripMapService.retainLine(data, focusedLineName);
+        }
         return Column(
           children: [
             _FilterBar(

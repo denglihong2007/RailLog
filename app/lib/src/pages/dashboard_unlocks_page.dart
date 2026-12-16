@@ -5,13 +5,21 @@ import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/dashboard_unlock_entry.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
+import 'package:raillog/src/pages/trip_map_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/services/pie_chart_settings.dart';
+import 'package:raillog/src/services/trip_map_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/floating_top_bar.dart';
+import 'package:raillog/src/widgets/map_sheet_layout.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
+import 'package:raillog/src/widgets/trip_map_background.dart';
 
 enum _UnlockSortField { unlockTime, tripCount }
+
+const _unlockProgressHeaderExtent = 96.0;
+const _unlockSummaryHeaderExtent = 72.0;
 
 /// 统计页可切换的另一种口径。切换后不再对应单个实体，条目只能列出行程。
 class DashboardUnlockView {
@@ -62,6 +70,38 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
   _UnlockSortField _sortField = _UnlockSortField.tripCount;
   bool _descending = true;
   int _viewIndex = 0;
+  bool _showPieView = false;
+  String? _focusedName;
+  int _minPercent = PieChartSettings.defaultMinPercent;
+
+  final DraggableScrollableController _sheetController =
+      DraggableScrollableController();
+  double _sheetMinSize = 0.08;
+  double _sheetMaxSize = 0.94;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMinPercent();
+  }
+
+  @override
+  void dispose() {
+    _sheetController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadMinPercent() async {
+    final minPercent = await PieChartSettings.loadMinPercent();
+    if (!mounted) return;
+    setState(() => _minPercent = minPercent);
+  }
+
+  void _setMinPercent(int value) {
+    if (value == _minPercent) return;
+    setState(() => _minPercent = value);
+    PieChartSettings.saveMinPercent(value);
+  }
 
   List<DashboardUnlockEntry> get _entries => _viewIndex == 0
       ? widget.entries
@@ -76,6 +116,41 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
   List<DashboardUnlockEntry> get _sortedEntries {
     final entries = _entries.toList()..sort(_compareEntries);
     return entries;
+  }
+
+  DashboardUnlockEntry? _focusedEntry(List<DashboardUnlockEntry> entries) {
+    final name = _focusedName;
+    if (name == null) return null;
+    for (final entry in entries) {
+      if (entry.name == name) return entry;
+    }
+    return null;
+  }
+
+  Set<int>? get _focusedTripIds {
+    final entry = _focusedEntry(_entries);
+    return entry?.tripIds.toSet();
+  }
+
+  String? get _focusedLineName {
+    if (_entityType != EntityType.route) return null;
+    return _focusedEntry(_entries)?.name;
+  }
+
+  void _toggleFocus(DashboardUnlockEntry entry) {
+    setState(() {
+      _focusedName = _focusedName == entry.name ? null : entry.name;
+    });
+  }
+
+  void _handlePieFocus(String? name) {
+    setState(() {
+      if (name == null) {
+        _focusedName = null;
+      } else {
+        _focusedName = _focusedName == name ? null : name;
+      }
+    });
   }
 
   int _compareEntries(DashboardUnlockEntry a, DashboardUnlockEntry b) {
@@ -174,17 +249,176 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
     });
   }
 
-  Future<void> _openPieChart() => Navigator.of(context).push<void>(
-    m3PageRoute(
-      builder: (context) => _UnlockPieChartPage(
-        title: widget.title,
-        icon: widget.icon,
-        entries: _entries,
+  void _toggleChartView() {
+    final showPieView = !_showPieView;
+    setState(() => _showPieView = showPieView);
+    if (!_sheetController.isAttached) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_sheetController.isAttached) return;
+      if (showPieView) {
+        _sheetController.animateTo(
+          _sheetMaxSize,
+          duration: m3MotionDuration,
+          curve: Easing.standard,
+        );
+      } else if (_sheetController.size < _sheetMinSize) {
+        _sheetController.animateTo(
+          _sheetMinSize,
+          duration: m3MotionDuration,
+          curve: Easing.standard,
+        );
+      }
+    });
+  }
+
+  bool get _showViewSwitch =>
+      widget.primaryViewLabel != null && widget.otherViews.isNotEmpty;
+
+  /// 口径切换胶囊紧挨在圆环切换左侧；放不下时整组操作换到第二行。
+  bool _twoRowFloatingBar(double width) => _showViewSwitch && width < 460;
+
+  Future<void> _openFullMap() async {
+    await Navigator.of(context).push<void>(
+      m3PageRoute(
+        builder: (_) => TripMapPage(
+          focusedTripIds: _focusedTripIds,
+          focusedLineName: _focusedLineName,
+          openTrip: _openMapTrip,
+        ),
       ),
-    ),
-  );
+    );
+  }
+
+  Widget _buildFloatingTopBar(BuildContext context, {required double width}) {
+    final twoRows = _twoRowFloatingBar(width);
+    final chartButton = FloatingPillButton(
+      icon: _showPieView ? Icons.list_alt_outlined : Icons.donut_large_outlined,
+      tooltip: _showPieView ? '列表视图' : '圆环视图',
+      onPressed: _toggleChartView,
+    );
+    final sortButton = FloatingPillButton(
+      icon: Icons.sort,
+      tooltip: '排序方式',
+      onPressed: _showSortPanel,
+    );
+    final viewSwitch = _showViewSwitch ? _buildViewSwitch() : null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, kFloatingTopBarTop, 12, 0),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              FloatingPillButton(
+                icon: Icons.arrow_back,
+                tooltip: '返回',
+                onPressed: () => Navigator.of(context).maybePop(),
+              ),
+              const SizedBox(width: kFloatingTopBarGap),
+              Expanded(
+                child: Row(
+                  children: [
+                    Flexible(child: FloatingTitlePill(title: widget.title)),
+                    const SizedBox(width: kFloatingTopBarGap),
+                    FloatingPillButton(
+                      icon: Icons.fullscreen,
+                      tooltip: '全屏地图',
+                      onPressed: _openFullMap,
+                    ),
+                  ],
+                ),
+              ),
+              if (!twoRows) ...[
+                if (viewSwitch != null) ...[
+                  const SizedBox(width: kFloatingTopBarGap),
+                  viewSwitch,
+                ],
+                const SizedBox(width: kFloatingTopBarGap),
+                chartButton,
+                const SizedBox(width: kFloatingTopBarGap),
+                sortButton,
+              ],
+            ],
+          ),
+          if (twoRows && viewSwitch != null) ...[
+            const SizedBox(height: kFloatingTopBarGap),
+            Row(
+              children: [
+                viewSwitch,
+                const SizedBox(width: kFloatingTopBarGap),
+                chartButton,
+                const SizedBox(width: kFloatingTopBarGap),
+                sortButton,
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   Widget _buildViewSwitch() {
+    final theme = Theme.of(context);
+    final options = <(int, String)>[
+      (0, widget.primaryViewLabel!),
+      for (var index = 0; index < widget.otherViews.length; index++)
+        (index + 1, widget.otherViews[index].label),
+    ];
+    return Material(
+      color: theme.scaffoldBackgroundColor,
+      elevation: 6,
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: SizedBox(
+        height: kFloatingTopBarHeight,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (index, option) in options.indexed) ...[
+                if (index > 0) const SizedBox(width: 2),
+                _ViewSwitchSegment(
+                  label: option.$2,
+                  selected: _viewIndex == option.$1,
+                  onTap: () => setState(() {
+                    _viewIndex = option.$1;
+                    _focusedName = null;
+                  }),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWideTopBar(BuildContext context) {
+    return AppBar(
+      primary: false,
+      title: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      actions: [
+        if (_showViewSwitch) _buildAppBarViewSwitch(),
+        IconButton(
+          tooltip: _showPieView ? '列表视图' : '圆环视图',
+          onPressed: _toggleChartView,
+          icon: Icon(
+            _showPieView ? Icons.list_alt_outlined : Icons.donut_large_outlined,
+          ),
+        ),
+        IconButton(
+          tooltip: '排序方式',
+          onPressed: _showSortPanel,
+          icon: const Icon(Icons.sort),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAppBarViewSwitch() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Center(
@@ -203,8 +437,10 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
               ),
           ],
           selected: {_viewIndex},
-          onSelectionChanged: (selection) =>
-              setState(() => _viewIndex = selection.first),
+          onSelectionChanged: (selection) => setState(() {
+            _viewIndex = selection.first;
+            _focusedName = null;
+          }),
         ),
       ),
     );
@@ -212,139 +448,355 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final entries = _sortedEntries;
     final progressCatalog = _progressCatalog;
-    final showViewSwitch =
-        widget.primaryViewLabel != null && widget.otherViews.isNotEmpty;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        actions: [
-          if (showViewSwitch) _buildViewSwitch(),
-          IconButton(
-            tooltip: '次数占比',
-            onPressed: _openPieChart,
-            icon: const Icon(Icons.donut_large_outlined),
-          ),
-          IconButton(
-            tooltip: '排序方式',
-            onPressed: _showSortPanel,
-            icon: const Icon(Icons.sort),
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              maxWidth: AppLayout.detailMaxWidth,
-            ),
-            child: ListView.separated(
-              padding: AppSpacing.page,
-              itemCount: entries.length + 1,
-              separatorBuilder: (context, index) => index == 0
-                  ? const SizedBox(height: 8)
-                  : const Divider(height: 1, indent: 56),
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 12,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (progressCatalog == null)
-                          Row(
-                            children: [
-                              Icon(widget.icon, color: colors.primary),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  '${entries.length} 项 · '
-                                  '${_sortFieldLabel(_sortField)}'
-                                  '${_descending ? '降序' : '升序'}',
-                                  style: Theme.of(
-                                    context,
-                                  ).textTheme.titleMedium,
-                                ),
-                              ),
-                            ],
-                          )
-                        else
-                          _UnlockProgress(
-                            entries: _entries,
-                            catalog: progressCatalog,
-                            icon: widget.icon,
-                          ),
-                      ],
-                    ),
-                  );
-                }
-
-                final entry = entries[index - 1];
-                return M3Reveal(
-                  delay: m3RevealDelay(index),
-                  distance: 6,
-                  child: ListTile(
-                    onTap: () => _openMatchingTrips(entry),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 6,
-                    ),
-                    leading: SizedBox(
-                      width: 32,
-                      child: Text(
-                        index.toString(),
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: colors.primary,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    title: Text(
-                      entry.name,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    subtitle: Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(_tripDescription(entry)),
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          '${entry.tripCount} 次',
-                          style: Theme.of(context).textTheme.titleSmall
-                              ?.copyWith(
-                                color: colors.primary,
-                                fontWeight: FontWeight.w700,
-                              ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.chevron_right,
-                          size: 20,
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ],
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < kMapDetailCompactBreakpoint;
+        return Scaffold(
+          body: compact
+              ? SafeArea(
+                  bottom: false,
+                  child: LayoutBuilder(
+                    builder: (context, bodyConstraints) => _buildMapLayout(
+                      context,
+                      bodyConstraints,
+                      entries,
+                      progressCatalog,
                     ),
                   ),
-                );
-              },
-            ),
+                )
+              : SafeArea(
+                  child: LayoutBuilder(
+                    builder: (context, bodyConstraints) => _buildWideLayout(
+                      context,
+                      bodyConstraints,
+                      entries,
+                      progressCatalog,
+                    ),
+                  ),
+                ),
+        );
+      },
+    );
+  }
+
+  Widget _buildWideLayout(
+    BuildContext context,
+    BoxConstraints constraints,
+    List<DashboardUnlockEntry> entries,
+    Future<List<String>>? progressCatalog,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final infoWidth = (constraints.maxWidth * 0.42)
+        .clamp(340.0, 460.0)
+        .toDouble();
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: infoWidth,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildWideTopBar(context),
+              Expanded(
+                child: _showPieView
+                    ? SingleChildScrollView(
+                        padding: AppSpacing.page,
+                        child: _buildPieChart(),
+                      )
+                    : ListView.separated(
+                        padding: AppSpacing.page,
+                        itemCount: entries.length + 1,
+                        separatorBuilder: (context, index) => index == 0
+                            ? const SizedBox(height: 8)
+                            : const Divider(height: 1, indent: 56),
+                        itemBuilder: (context, index) {
+                          if (index == 0) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 12,
+                              ),
+                              child: _buildHeaderContent(
+                                context,
+                                entries,
+                                progressCatalog,
+                              ),
+                            );
+                          }
+                          return _buildEntryTile(
+                            context,
+                            rank: index,
+                            entry: entries[index - 1],
+                          );
+                        },
+                      ),
+              ),
+            ],
           ),
         ),
+        VerticalDivider(width: 1, thickness: 1, color: colors.outlineVariant),
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _buildMapBackground(fitPadding: const [48, 48, 48, 48]),
+              Positioned(
+                top: 12,
+                left: 12,
+                child: FloatingPillButton(
+                  icon: Icons.fullscreen,
+                  tooltip: '全屏地图',
+                  onPressed: _openFullMap,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMapBackground({required List<int> fitPadding}) {
+    return TripMapBackground(
+      fitPadding: fitPadding,
+      focusedTripIds: _focusedTripIds,
+      focusedLineName: _focusedLineName,
+      onOpenTrip: _openMapTrip,
+      onChanged: () async {},
+      showLoadingIndicator: false,
+    );
+  }
+
+  Widget _buildPieChart() {
+    return _UnlockPieChart(
+      entries: _entries,
+      icon: widget.icon,
+      minPercent: _minPercent,
+      focusedName: _focusedName,
+      onFocusChanged: _handlePieFocus,
+      onMinPercentChanged: _setMinPercent,
+    );
+  }
+
+  Widget _buildMapLayout(
+    BuildContext context,
+    BoxConstraints constraints,
+    List<DashboardUnlockEntry> entries,
+    Future<List<String>>? progressCatalog,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final topClearance = floatingTopBarClearance(
+      rows: _twoRowFloatingBar(constraints.maxWidth) ? 2 : 1,
+    );
+    final hasProgress = progressCatalog != null && !_showPieView;
+    final headerContentExtent = _showPieView
+        ? 0.0
+        : _unlockSheetHeaderExtent(context, hasProgress);
+    final headerExtent = _showPieView ? 0.0 : headerContentExtent + bottomInset;
+    final collapsedExtent = kMapSheetHandleExtent + headerExtent;
+    final minSize = (collapsedExtent / constraints.maxHeight)
+        .clamp(0.03, 0.5)
+        .toDouble();
+    final maxSheetHeight = math.max(0.0, constraints.maxHeight - topClearance);
+    final maxSize = (maxSheetHeight / constraints.maxHeight)
+        .clamp(minSize, kMapSheetMaxSize)
+        .toDouble();
+    final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
+    _sheetMinSize = minSize;
+    _sheetMaxSize = maxSize;
+    // 切换圆环视图只改变面板内容，地图的镜头留白保持不变，避免 WebView 重载。
+    final mapBottomExtent =
+        kMapSheetHandleExtent +
+        _unlockSheetHeaderExtent(context, progressCatalog != null) +
+        bottomInset;
+
+    return MapSheetLayout(
+      map: _buildMapBackground(
+        fitPadding: [
+          math.max(48.0, topClearance + 8).round(),
+          mapBottomExtent.round() + 8,
+          48,
+          48,
+        ],
       ),
+      overlays: [
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: _buildFloatingTopBar(context, width: constraints.maxWidth),
+        ),
+      ],
+      controller: _sheetController,
+      initialSize: midSize,
+      minSize: minSize,
+      maxSize: maxSize,
+      snapSizes: [minSize, midSize, maxSize],
+      builder: (context, controller) => CustomScrollView(
+        controller: controller,
+        physics: const ClampingScrollPhysics(),
+        slivers: [
+          SliverPersistentHeader(
+            pinned: true,
+            delegate: MapSheetHandleDelegate(background: colors.surface),
+          ),
+          if (!_showPieView)
+            SliverToBoxAdapter(
+              child: SizedBox(
+                height: headerExtent,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(16, 0, 16, bottomInset),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: _buildHeaderContent(
+                      context,
+                      entries,
+                      progressCatalog,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (_showPieView)
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(16, 8, 16, 24 + bottomInset),
+              sliver: SliverToBoxAdapter(child: _buildPieChart()),
+            )
+          else
+            SliverPadding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + bottomInset),
+              sliver: SliverList(
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  if (index.isOdd) {
+                    return const Divider(height: 1, indent: 56);
+                  }
+                  final itemIndex = index ~/ 2;
+                  return _buildEntryTile(
+                    context,
+                    rank: itemIndex + 1,
+                    entry: entries[itemIndex],
+                  );
+                }, childCount: entries.isEmpty ? 0 : entries.length * 2 - 1),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeaderContent(
+    BuildContext context,
+    List<DashboardUnlockEntry> entries,
+    Future<List<String>>? progressCatalog,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    if (progressCatalog != null) {
+      return _UnlockProgress(
+        entries: _entries,
+        catalog: progressCatalog,
+        icon: widget.icon,
+      );
+    }
+    return Row(
+      children: [
+        Icon(widget.icon, color: colors.primary),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Text(
+            '${entries.length} 项 · '
+            '${_sortFieldLabel(_sortField)}'
+            '${_descending ? '降序' : '升序'}',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildEntryTile(
+    BuildContext context, {
+    required int rank,
+    required DashboardUnlockEntry entry,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    final focused = _focusedName == entry.name;
+    return M3Reveal(
+      delay: m3RevealDelay(rank),
+      distance: 6,
+      child: ListTile(
+        selected: focused,
+        selectedColor: colors.onSurface,
+        selectedTileColor: colors.primaryContainer.withValues(alpha: 0.34),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.small),
+        ),
+        onTap: () => _openMatchingTrips(entry),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        leading: SizedBox(
+          width: 32,
+          child: Text(
+            rank.toString(),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(color: colors.primary, fontWeight: FontWeight.w700),
+          ),
+        ),
+        title: Text(
+          entry.name,
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w600),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(_tripDescription(entry)),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '${entry.tripCount} 次',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                color: colors.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: focused ? '取消聚焦' : '聚焦',
+              onPressed: () => _toggleFocus(entry),
+              icon: Icon(
+                focused
+                    ? Icons.center_focus_strong
+                    : Icons.center_focus_strong_outlined,
+                size: 20,
+                color: focused ? colors.primary : colors.onSurfaceVariant,
+              ),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              visualDensity: VisualDensity.compact,
+            ),
+            Icon(Icons.chevron_right, size: 20, color: colors.onSurfaceVariant),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<bool?> _openMapTrip(BuildContext context, TripMapTripRef trip) async {
+    final tripId = trip.tripId;
+    if (tripId == null) return null;
+    final opener = widget.openTrip;
+    if (opener != null) {
+      for (final entry in widget.allTrips) {
+        if (entry.id == tripId) return opener(context, entry);
+      }
+    }
+    return Navigator.of(context).push<bool>(
+      m3PageRoute(builder: (_) => TripRecordDetailsPage(tripId: tripId)),
     );
   }
 
@@ -387,6 +839,63 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
   }
 }
 
+/// 一体化浮动胶囊里的单个选项：选中项同样用全圆角胶囊铺底。
+class _ViewSwitchSegment extends StatelessWidget {
+  const _ViewSwitchSegment({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? colors.primaryContainer : Colors.transparent,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const StadiumBorder(),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: selected
+                      ? colors.onPrimaryContainer
+                      : colors.onSurface,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+double _unlockSheetHeaderExtent(BuildContext context, bool hasProgress) {
+  final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
+  final base = hasProgress
+      ? _unlockProgressHeaderExtent
+      : _unlockSummaryHeaderExtent;
+  return base + (scale - 1) * 40;
+}
+
 class _UnlockProgress extends StatelessWidget {
   const _UnlockProgress({
     required this.entries,
@@ -407,9 +916,8 @@ class _UnlockProgress extends StatelessWidget {
         if (snapshot.hasError) {
           return Text(
             '解锁进度暂不可用',
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: colors.onSurfaceVariant),
           );
         }
         if (!snapshot.hasData) {
@@ -457,9 +965,8 @@ class _UnlockProgress extends StatelessWidget {
                   const SizedBox(width: 8),
                   Text(
                     '${(value * 100).round()}%',
-                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.labelMedium
+                        ?.copyWith(color: colors.onSurfaceVariant),
                   ),
                 ],
               ),
@@ -479,116 +986,51 @@ class _UnlockProgress extends StatelessWidget {
   }
 }
 
-class _UnlockPieChartPage extends StatefulWidget {
-  const _UnlockPieChartPage({
-    required this.title,
-    required this.icon,
-    required this.entries,
-  });
-
-  final String title;
-  final IconData icon;
-  final List<DashboardUnlockEntry> entries;
-
-  @override
-  State<_UnlockPieChartPage> createState() => _UnlockPieChartPageState();
-}
-
-class _UnlockPieChartPageState extends State<_UnlockPieChartPage> {
-  int _minPercent = PieChartSettings.defaultMinPercent;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadMinPercent();
-  }
-
-  Future<void> _loadMinPercent() async {
-    final minPercent = await PieChartSettings.loadMinPercent();
-    if (!mounted) return;
-    setState(() => _minPercent = minPercent);
-  }
-
-  void _setMinPercent(int value) {
-    if (value == _minPercent) return;
-    setState(() => _minPercent = value);
-    PieChartSettings.saveMinPercent(value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.title),
-        actions: [
-          PopupMenuButton<int>(
-            tooltip: '占比下限：低于该占比的项目合并为「其他」',
-            icon: const Icon(Icons.filter_alt_outlined),
-            initialValue: _minPercent,
-            onSelected: _setMinPercent,
-            itemBuilder: (context) => [
-              for (final option in PieChartSettings.minPercentOptions)
-                CheckedPopupMenuItem<int>(
-                  value: option,
-                  checked: option == _minPercent,
-                  child: Text(option == 0 ? '不合并（0%）' : '低于 $option% 合并'),
-                ),
-            ],
-          ),
-        ],
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: AppSpacing.page,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: AppLayout.dashboardMaxWidth,
-              ),
-              child: _UnlockPieChart(
-                entries: widget.entries,
-                icon: widget.icon,
-                minPercent: _minPercent,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _UnlockPieChart extends StatefulWidget {
   const _UnlockPieChart({
     required this.entries,
     required this.icon,
     required this.minPercent,
+    this.focusedName,
+    required this.onFocusChanged,
+    required this.onMinPercentChanged,
   });
 
   final List<DashboardUnlockEntry> entries;
   final IconData icon;
   final int minPercent;
+  final String? focusedName;
+  final ValueChanged<String?> onFocusChanged;
+  final ValueChanged<int> onMinPercentChanged;
 
   @override
   State<_UnlockPieChart> createState() => _UnlockPieChartState();
 }
 
 class _UnlockPieChartState extends State<_UnlockPieChart> {
-  int? _selectedIndex;
   int? _hoveredIndex;
 
   @override
   void didUpdateWidget(covariant _UnlockPieChart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.minPercent != widget.minPercent) {
-      _selectedIndex = null;
       _hoveredIndex = null;
     }
   }
 
-  /// 点同一项取消选中；传 null（点空白处）也回到总计。
-  void _select(int? index) {
-    setState(() => _selectedIndex = index == _selectedIndex ? null : index);
+  /// 点同一个聚焦项取消聚焦；传 null（点空白处）也清空聚焦。
+  void _select(int? index, List<_PieSlice> slices) {
+    if (index == null) {
+      widget.onFocusChanged(null);
+      return;
+    }
+    if (index < 0 || index >= slices.length) return;
+    final entryName = slices[index].entryName;
+    if (entryName == null) {
+      widget.onFocusChanged(null);
+      return;
+    }
+    widget.onFocusChanged(entryName);
   }
 
   void _hover(int? index) {
@@ -605,20 +1047,24 @@ class _UnlockPieChartState extends State<_UnlockPieChart> {
 
     final total = slices.fold<int>(0, (sum, slice) => sum + slice.count);
     final pieColors = _pieColors(colors, slices);
-    final selectedIndex =
-        _selectedIndex != null && _selectedIndex! < slices.length
-        ? _selectedIndex
-        : null;
+    final selectedIndex = widget.focusedName == null
+        ? null
+        : () {
+            final index = slices.indexWhere(
+              (slice) => slice.entryName == widget.focusedName,
+            );
+            return index >= 0 ? index : null;
+          }();
     final hoveredIndex = _hoveredIndex != null && _hoveredIndex! < slices.length
         ? _hoveredIndex
         : null;
     final activeIndex = selectedIndex ?? hoveredIndex;
 
-    // 提示只在固定/未固定之间切换。悬停时中心已经在变，提示再跟着变会让
+    // 提示只在聚焦/未聚焦之间切换。悬停时中心已经在变，提示再跟着变会让
     // 鼠标快速划过时两行文字来回跳。
     final hint = selectedIndex == null
-        ? '点按扇区或图例查看单项占比'
-        : '已固定「${slices[selectedIndex].name}」· 再次点按取消';
+        ? '点按扇区或图例聚焦单项占比'
+        : '已聚焦「${slices[selectedIndex].name}」· 再次点按取消';
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -630,7 +1076,28 @@ class _UnlockPieChartState extends State<_UnlockPieChart> {
         final chartCard = AppCard.filled(
           title: '次数占比',
           icon: widget.icon,
-          trailing: _PieTotalBadge(total: total),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _PieTotalBadge(total: total),
+              PopupMenuButton<int>(
+                tooltip: '占比下限：低于该占比的项目合并为「其他」',
+                icon: const Icon(Icons.filter_alt_outlined, size: 20),
+                iconSize: 20,
+                padding: EdgeInsets.zero,
+                initialValue: widget.minPercent,
+                onSelected: widget.onMinPercentChanged,
+                itemBuilder: (context) => [
+                  for (final option in PieChartSettings.minPercentOptions)
+                    CheckedPopupMenuItem<int>(
+                      value: option,
+                      checked: option == widget.minPercent,
+                      child: Text(option == 0 ? '不合并（0%）' : '低于 $option% 合并'),
+                    ),
+                ],
+              ),
+            ],
+          ),
           padding: const EdgeInsets.fromLTRB(
             AppSpacing.sm,
             AppSpacing.xs,
@@ -646,7 +1113,7 @@ class _UnlockPieChartState extends State<_UnlockPieChart> {
                   total: total,
                   colors: pieColors,
                   activeIndex: activeIndex,
-                  onSelect: _select,
+                  onSelect: (index) => _select(index, slices),
                   onHover: _hover,
                 ),
               ),
@@ -690,7 +1157,7 @@ class _UnlockPieChartState extends State<_UnlockPieChart> {
               total: total,
               colors: pieColors,
               activeIndex: activeIndex,
-              onSelect: _select,
+              onSelect: (index) => _select(index, slices),
               onHover: _hover,
             ),
           ),
@@ -1275,6 +1742,32 @@ class _PieLegendRow extends StatelessWidget {
                           ),
                         ),
                       ),
+                      const SizedBox(width: 4),
+                      SizedBox(
+                        width: 32,
+                        height: 32,
+                        child: slice.entryName == null
+                            ? null
+                            : IconButton(
+                                tooltip: active ? '取消聚焦' : '聚焦',
+                                onPressed: () => onSelect(index),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(
+                                  minWidth: 32,
+                                  minHeight: 32,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                icon: Icon(
+                                  active
+                                      ? Icons.center_focus_strong
+                                      : Icons.center_focus_strong_outlined,
+                                  size: 18,
+                                  color: active
+                                      ? colors.primary
+                                      : colors.onSurfaceVariant,
+                                ),
+                              ),
+                      ),
                     ],
                   ),
                 ),
@@ -1288,10 +1781,13 @@ class _PieLegendRow extends StatelessWidget {
 }
 
 class _PieSlice {
-  const _PieSlice({required this.name, required this.count});
+  const _PieSlice({required this.name, required this.count, this.entryName});
 
   final String name;
   final int count;
+
+  /// 合并项「其他」为 null；其余指向能联动聚焦的条目名。
+  final String? entryName;
 }
 
 /// 按次数降序切片；占比低于 [minPercent] 的尾部合并为「其他」。
@@ -1309,7 +1805,13 @@ List<_PieSlice> _buildPieSlices(
     });
   if (minPercent <= 0 || sorted.length <= 5) {
     return sorted
-        .map((entry) => _PieSlice(name: entry.name, count: entry.tripCount))
+        .map(
+          (entry) => _PieSlice(
+            name: entry.name,
+            count: entry.tripCount,
+            entryName: entry.name,
+          ),
+        )
         .toList(growable: false);
   }
   final total = sorted.fold<int>(0, (sum, entry) => sum + entry.tripCount);
@@ -1320,7 +1822,13 @@ List<_PieSlice> _buildPieSlices(
   }
   final result = sorted
       .take(visibleCount)
-      .map((entry) => _PieSlice(name: entry.name, count: entry.tripCount))
+      .map(
+        (entry) => _PieSlice(
+          name: entry.name,
+          count: entry.tripCount,
+          entryName: entry.name,
+        ),
+      )
       .toList();
   if (visibleCount == sorted.length) return result;
   result.add(

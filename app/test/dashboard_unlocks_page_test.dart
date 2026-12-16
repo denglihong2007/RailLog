@@ -117,4 +117,19 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('宽屏下信息区与地图并排且不溢出', (tester) async {
+    await _pumpPage(
+      tester,
+      size: const Size(1000, 800),
+      primaryViewLabel: '车型',
+      otherViews: [
+        DashboardUnlockView(label: '车号', entries: [_entry('CR400AF-2011')]),
+      ],
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.text('车型种类'), findsOneWidget);
+    expect(find.text('车号'), findsOneWidget);
+    expect(find.byIcon(Icons.sort), findsOneWidget);
+  });
 }

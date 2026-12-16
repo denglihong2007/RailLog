@@ -29,15 +29,16 @@ import 'package:raillog/src/services/trip_pass_time_store.dart';
 import 'package:raillog/src/services/trip_schedule_time_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/header_actions_layout.dart';
-import 'package:raillog/src/widgets/cached_avatar.dart';
 import 'package:raillog/src/widgets/engagement_prompt.dart';
 import 'package:raillog/src/widgets/entity_review_card.dart';
+import 'package:raillog/src/widgets/floating_top_bar.dart';
 import 'package:raillog/src/widgets/login_required_view.dart';
+import 'package:raillog/src/widgets/map_sheet_layout.dart';
+import 'package:raillog/src/widgets/public_owner_info.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/trip_details/timetable_correction_dialog.dart';
 import 'package:raillog/src/widgets/trip_details/trip_via_route_map.dart';
 import 'package:raillog/src/widgets/trip_details/via_route_style.dart';
-import 'package:raillog/src/widgets/user_level_badge.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 const _tripLoginRequiredMessage = '登录后查看';
@@ -89,15 +90,31 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
     final publicTicketId = widget.publicTicketId;
     if (publicTicketId != null) {
       final details = await PublicTripService.fetch(publicTicketId);
-      return _LoadedTrip.public(details);
+      return _LoadedTrip.public(
+        details,
+        mapBuild: await _loadMapBuild(details.trip),
+      );
     }
     final lookupTicketId = widget.lookupTicketId;
     if (lookupTicketId != null) {
       final trip = await DbHelper.instance.getTripByTicketId(lookupTicketId);
-      return trip == null ? null : _LoadedTrip.local(trip);
+      if (trip == null) return null;
+      return _LoadedTrip.local(trip, mapBuild: await _loadMapBuild(trip));
     }
     final trip = await DbHelper.instance.getTripById(widget.tripId!);
-    return trip == null ? null : _LoadedTrip.local(trip);
+    if (trip == null) return null;
+    return _LoadedTrip.local(trip, mapBuild: await _loadMapBuild(trip));
+  }
+
+  /// 在页面首次渲染前就确定能否画出经由地图；不可用时返回 null。
+  Future<TripViaRouteMapBuild?> _loadMapBuild(TripRecord trip) async {
+    if (!trip.isRailTrip || trip.viaRouteSegments.isEmpty) return null;
+    try {
+      final build = await loadTripViaRouteMap(trip);
+      return build.data.routes.isEmpty ? null : build;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _editTrip(TripRecord trip) async {
@@ -158,6 +175,16 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
       future: _tripFuture,
       builder: (context, snapshot) {
         final trip = snapshot.data?.trip;
+        final loaded = snapshot.data;
+        final mapBuild = snapshot.connectionState == ConnectionState.done
+            ? loaded?.mapBuild
+            : null;
+        if (loaded != null &&
+            mapBuild != null &&
+            mapBuild.data.routes.isNotEmpty) {
+          // 地图布局自己摆放顶栏：桌面端顶栏只占信息区，移动端作浮动组件。
+          return Scaffold(body: _buildContent(loaded));
+        }
         return Scaffold(
           appBar: AppBar(
             title: const Text('行程详情'),
@@ -188,6 +215,26 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
     );
   }
 
+  Widget _buildContent(_LoadedTrip loaded) {
+    final trip = loaded.trip;
+    return AnimatedBuilder(
+      animation: SessionService.instance,
+      builder: (context, _) => _TripDetailsContent(
+        trip: trip,
+        mapBuild: loaded.mapBuild,
+        ownerName: loaded.ownerName,
+        ownerAvatarUrl: loaded.ownerAvatarUrl,
+        ownerBio: loaded.ownerBio,
+        ownerAchievementExperience: loaded.ownerAchievementExperience,
+        onOwnerTap: widget.onOwnerTap,
+        isOwnerView: !widget.isReadOnly,
+        onEdit: widget.isReadOnly ? null : () => _editTrip(trip),
+        onDelete: widget.isReadOnly ? null : () => _deleteTrip(trip),
+        isDeleting: _isDeleting,
+      ),
+    );
+  }
+
   Widget _buildBody(AsyncSnapshot<_LoadedTrip?> snapshot) {
     if (snapshot.hasError) {
       return _MessageState(
@@ -205,29 +252,18 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
         message: '未找到这条行程记录',
       );
     }
-    return AnimatedBuilder(
-      animation: SessionService.instance,
-      builder: (context, _) => _TripDetailsContent(
-        trip: loaded.trip,
-        ownerName: loaded.ownerName,
-        ownerAvatarUrl: loaded.ownerAvatarUrl,
-        ownerBio: loaded.ownerBio,
-        ownerAchievementExperience: loaded.ownerAchievementExperience,
-        onOwnerTap: widget.onOwnerTap,
-        isOwnerView: !widget.isReadOnly,
-      ),
-    );
+    return _buildContent(loaded);
   }
 }
 
 class _LoadedTrip {
-  const _LoadedTrip.local(this.trip)
+  const _LoadedTrip.local(this.trip, {this.mapBuild})
     : ownerName = null,
       ownerAvatarUrl = null,
       ownerBio = null,
       ownerAchievementExperience = 0;
 
-  _LoadedTrip.public(PublicTripDetails details)
+  _LoadedTrip.public(PublicTripDetails details, {this.mapBuild})
     : trip = details.trip,
       ownerName = details.user.displayName,
       ownerAvatarUrl = details.user.avatarUrl,
@@ -235,240 +271,680 @@ class _LoadedTrip {
       ownerAchievementExperience = details.user.achievementExperience;
 
   final TripRecord trip;
+  final TripViaRouteMapBuild? mapBuild;
   final String? ownerName;
   final String? ownerAvatarUrl;
   final String? ownerBio;
   final int ownerAchievementExperience;
 }
 
-class _TripDetailsContent extends StatelessWidget {
+/// 地图和顶部悬浮栏共用的标题。
+const _tripDetailsTitle = '行程详情';
+
+/// 手机端底部面板收起时，顶端拖动条下方到车票的间距。
+const _detailsSheetTopPadding = 8.0;
+const _detailsSheetBottomGap = 12.0;
+
+class _TripDetailsContent extends StatefulWidget {
   const _TripDetailsContent({
     required this.trip,
+    this.mapBuild,
     this.ownerName,
     this.ownerAvatarUrl,
     this.ownerBio,
     this.ownerAchievementExperience = 0,
     this.onOwnerTap,
     required this.isOwnerView,
+    this.onEdit,
+    this.onDelete,
+    this.isDeleting = false,
   });
 
   final TripRecord trip;
+  final TripViaRouteMapBuild? mapBuild;
   final String? ownerName;
   final String? ownerAvatarUrl;
   final String? ownerBio;
   final int ownerAchievementExperience;
   final VoidCallback? onOwnerTap;
   final bool isOwnerView;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+  final bool isDeleting;
+
+  @override
+  State<_TripDetailsContent> createState() => _TripDetailsContentState();
+}
+
+class _TripDetailsContentState extends State<_TripDetailsContent> {
+  TripScheduleOverlay _overlay = const TripScheduleOverlay();
+  int _scheduleRequestId = 0;
+  List<TimetableVersionOption> _versions = const [];
+  String? _selectedVersion;
+  String? _scheduleMessage;
+
+  TripRecord get _trip => widget.trip;
+
+  @override
+  void initState() {
+    super.initState();
+    // 不停靠站显示模式改在设置页里，切回来要立刻按新设置重画。
+    MapSettings.instance.addListener(_onSettingsChanged);
+    _loadScheduleTimes();
+  }
+
+  @override
+  void dispose() {
+    MapSettings.instance.removeListener(_onSettingsChanged);
+    super.dispose();
+  }
+
+  void _onSettingsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant _TripDetailsContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.trip.clientId != widget.trip.clientId ||
+        oldWidget.trip.updatedAt != widget.trip.updatedAt) {
+      _selectedVersion = null;
+      _overlay = const TripScheduleOverlay();
+      _loadScheduleTimes();
+    }
+  }
+
+  /// 读历史时刻表：用户手选了版本就用那一版，否则按设置里的推荐规则选。
+  ///
+  /// 读不到或时刻对不上时把原因留给界面提示，简图照常画。
+  Future<void> _loadScheduleTimes() async {
+    final requestId = ++_scheduleRequestId;
+    final versions = await TripScheduleTimeService.suggestedVersions(_trip);
+    final saved = await TripPassTimeStore.load(_trip);
+    final result = await TripScheduleTimeService.loadWithStatus(
+      _trip,
+      version: _selectedVersion,
+    );
+    if (!mounted || requestId != _scheduleRequestId) return;
+    setState(() {
+      _versions = versions;
+      _selectedVersion = result.version ?? _selectedVersion;
+      _scheduleMessage = result.message;
+      final times = result.times;
+      // 手动校准过的通过时刻压在历史时刻之上：它要参与动画时间轴。
+      _overlay = TripScheduleOverlay(
+        times: times?.withPassTimeOverrides(saved.passOverrides),
+        customTimes: saved.customTimes,
+      );
+    });
+  }
+
+  /// 换一个数据版本：缓存按版本隔离，先清一遍再读，避免新旧版本时刻混用。
+  Future<void> _selectVersion(String version) async {
+    if (version == _selectedVersion) return;
+    TripScheduleTimeService.clearCache();
+    setState(() {
+      _selectedVersion = version;
+      _scheduleMessage = null;
+    });
+    await _loadScheduleTimes();
+  }
+
+  Future<void> _openTimetableCorrection(
+    List<String> stationNames,
+    List<StationScheduleTime?> scheduleTimes,
+  ) async {
+    final corrected = await showTimetableCorrectionDialog(
+      context,
+      overlay: _overlay,
+      stationNames: stationNames,
+      scheduleTimes: scheduleTimes,
+      baseDate: _trip.departureTime,
+    );
+    if (!mounted || corrected == null) return;
+    setState(() => _overlay = corrected);
+    // 自定义通过时刻要参与动画时间轴，按行程存下来，再进详情页还在。
+    await TripPassTimeStore.save(_trip, corrected);
+  }
+
+  Future<void> _openFullscreenMap(
+    TripViaRouteMapBuild mapBuild,
+    List<ViaRouteLineStyle> lineStyles,
+  ) {
+    return Navigator.of(context).push<void>(
+      m3PageRoute(
+        builder: (_) => TripViaRouteMapPage(
+          trip: _trip,
+          mapBuild: mapBuild,
+          lineStyles: lineStyles,
+          overlay: _overlay,
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final parsedRollingStock = TrainModelParser.parseFormations(
-      trip.rollingStock,
+    final mapBuild = widget.mapBuild;
+    final lineStyles = buildViaRouteLineStyles(
+      _trip.viaRouteSegments,
+      Theme.of(context).colorScheme,
     );
+    if (mapBuild == null || mapBuild.data.routes.isEmpty) {
+      return _buildSingleColumn(context, lineStyles);
+    }
+    return SafeArea(
+      bottom: false,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= kMapDetailCompactBreakpoint) {
+            return _buildWideLayout(context, constraints, mapBuild, lineStyles);
+          }
+          return _buildCompactLayout(
+            context,
+            constraints,
+            mapBuild,
+            lineStyles,
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildSingleColumn(
+    BuildContext context,
+    List<ViaRouteLineStyle> lineStyles,
+  ) {
     return SafeArea(
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: AppLayout.detailMaxWidth),
           child: ListView(
             padding: AppSpacing.page,
+            children: _buildInfoSections(context, lineStyles),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWideLayout(
+    BuildContext context,
+    BoxConstraints constraints,
+    TripViaRouteMapBuild mapBuild,
+    List<ViaRouteLineStyle> lineStyles,
+  ) {
+    final colors = Theme.of(context).colorScheme;
+    final infoWidth = (constraints.maxWidth * 0.42)
+        .clamp(340.0, 460.0)
+        .toDouble();
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: infoWidth,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (ownerName != null) ...[
-                _PublicOwnerBanner(
-                  name: ownerName!,
+              AppBar(
+                primary: false,
+                title: const Text(_tripDetailsTitle),
+                actions: [
+                  if (widget.onEdit != null)
+                    IconButton(
+                      tooltip: '编辑行程',
+                      onPressed: widget.isDeleting ? null : widget.onEdit,
+                      icon: const Icon(Icons.edit_outlined),
+                    ),
+                  if (widget.onDelete != null)
+                    IconButton(
+                      tooltip: '删除行程',
+                      color: colors.error,
+                      onPressed: widget.isDeleting ? null : widget.onDelete,
+                      icon: widget.isDeleting
+                          ? const SizedBox.square(
+                              dimension: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.delete_outline),
+                    ),
+                  const SizedBox(width: 4),
+                ],
+              ),
+              Expanded(
+                child: ListView(
+                  padding: AppSpacing.page,
+                  children: _buildInfoSections(context, lineStyles),
+                ),
+              ),
+            ],
+          ),
+        ),
+        VerticalDivider(width: 1, thickness: 1, color: colors.outlineVariant),
+        Expanded(
+          child: TripViaRouteMap(
+            trip: _trip,
+            mapBuild: mapBuild,
+            lineStyles: lineStyles,
+            overlay: _overlay,
+            onOpenFullscreen: () => _openFullscreenMap(mapBuild, lineStyles),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCompactLayout(
+    BuildContext context,
+    BoxConstraints constraints,
+    TripViaRouteMapBuild mapBuild,
+    List<ViaRouteLineStyle> lineStyles,
+  ) {
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    return AnimatedBuilder(
+      animation: TicketGeneratorSettings.instance,
+      builder: (context, _) {
+        final collapsedExtent = _collapsedSheetExtent(
+          context,
+          constraints.maxWidth,
+          bottomInset,
+        );
+        final minSize = (collapsedExtent / constraints.maxHeight)
+            .clamp(0.16, 0.62)
+            .toDouble();
+        final maxSheetHeight = math.max(
+          0.0,
+          constraints.maxHeight - kFloatingTopBarClearance,
+        );
+        final maxSize = (maxSheetHeight / constraints.maxHeight)
+            .clamp(minSize, kMapSheetMaxSize)
+            .toDouble();
+        final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
+        // 地图铺满整屏，播放条和控件抬到收起面板上方才不会被挡住。
+        final collapsedHeight = (minSize * constraints.maxHeight).round();
+        final animated =
+            MapSettings.instance.displayMode == MapDisplayMode.animated;
+        final sections = _buildInfoSections(
+          context,
+          lineStyles,
+          includeOwner: false,
+          afterTicketGap: 16 + bottomInset,
+        );
+        return MapSheetLayout(
+          sheetKey: ValueKey(collapsedExtent.round()),
+          minSize: minSize,
+          maxSize: maxSize,
+          snapSizes: [minSize, midSize, maxSize],
+          map: TripViaRouteMap(
+            trip: _trip,
+            mapBuild: mapBuild,
+            lineStyles: lineStyles,
+            overlay: _overlay,
+            playbackBottomInset: collapsedHeight,
+            fitPadding: [72, collapsedHeight + (animated ? 100 : 24), 48, 48],
+          ),
+          overlays: [
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: _TripDetailsFloatingBar(
+                title: _tripDetailsTitle,
+                ownerName: widget.ownerName,
+                ownerAvatarUrl: widget.ownerAvatarUrl,
+                ownerBio: widget.ownerBio,
+                ownerAchievementExperience: widget.ownerAchievementExperience,
+                onOwnerTap: widget.onOwnerTap,
+                onOpenFullscreen: () =>
+                    _openFullscreenMap(mapBuild, lineStyles),
+                onEdit: widget.onEdit,
+                onDelete: widget.onDelete,
+                isDeleting: widget.isDeleting,
+              ),
+            ),
+          ],
+          builder: (context, controller) => CustomScrollView(
+            controller: controller,
+            physics: const ClampingScrollPhysics(),
+            slivers: [
+              SliverPersistentHeader(
+                pinned: true,
+                delegate: MapSheetHandleDelegate(
+                  background: Theme.of(context).colorScheme.surface,
+                ),
+              ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  _detailsSheetTopPadding,
+                  16,
+                  32 + bottomInset,
+                ),
+                sliver: SliverList(delegate: SliverChildListDelegate(sections)),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 收起态刚好露出车票。
+  double _collapsedSheetExtent(
+    BuildContext context,
+    double width,
+    double bottomInset,
+  ) {
+    final contentWidth = math.max(0.0, width - 32);
+    return kMapSheetHandleExtent +
+        _detailsSheetTopPadding +
+        _ticketPanelHeight(context, contentWidth) +
+        _detailsSheetBottomGap +
+        bottomInset;
+  }
+
+  double _ticketPanelHeight(BuildContext context, double width) {
+    final settings = TicketGeneratorSettings.instance;
+    final style = ticketDisplayStyleForTrip(_trip, settings.displayStyle);
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
+    if (style == TicketDisplayStyle.md3) {
+      // 卡片票：表头 + 站名行，文字随系统字号放大。
+      return 140.0 + (scale - 1) * 80;
+    }
+    if (!SessionService.instance.isSignedIn) {
+      // 未登录时车票位置换成登录提示。
+      return 180.0 + (scale - 1) * 20;
+    }
+    final aspect = style == TicketDisplayStyle.cardboard
+        ? 1710 / 750
+        : 1800 / 1120;
+    // 票面图片 + 4 间距 + 48 高的下载/打印/设置动作条。
+    return width / aspect + AppSpacing.xs + 48;
+  }
+
+  List<Widget> _buildInfoSections(
+    BuildContext context,
+    List<ViaRouteLineStyle> lineStyles, {
+    bool includeOwner = true,
+    double afterTicketGap = 16,
+  }) {
+    final trip = _trip;
+    final parsedRollingStock = TrainModelParser.parseFormations(
+      trip.rollingStock,
+    );
+    return [
+      if (includeOwner && widget.ownerName != null) ...[
+        PublicOwnerBanner(
+          name: widget.ownerName!,
+          avatarUrl: widget.ownerAvatarUrl,
+          bio: widget.ownerBio,
+          achievementExperience: widget.ownerAchievementExperience,
+          onTap: widget.onOwnerTap,
+        ),
+        const SizedBox(height: 12),
+      ],
+      AnimatedBuilder(
+        animation: TicketGeneratorSettings.instance,
+        builder: (context, _) {
+          final settings = TicketGeneratorSettings.instance;
+          final displayStyle = ticketDisplayStyleForTrip(
+            trip,
+            settings.displayStyle,
+          );
+          if (displayStyle == TicketDisplayStyle.md3) {
+            return M3Reveal(child: DetailsTicketCard(trip: trip));
+          }
+          if (!SessionService.instance.isSignedIn) {
+            return const M3Reveal(child: _TripLoginRequired());
+          }
+          return M3Reveal(
+            child: _GeneratedTicketPanel(
+              key: ValueKey('${trip.ticketId}|${settings.cacheKey}'),
+              trip: trip,
+            ),
+          );
+        },
+      ),
+      SizedBox(height: afterTicketGap),
+      _DetailsSection(
+        icon: Icons.info_outline,
+        title: '基础信息',
+        child: _InfoGrid(
+          children: [
+            _InfoItem(label: '行程类型', value: trip.isRailTrip ? '铁路行程' : '非铁路行程'),
+            _InfoItem(
+              label: '车次',
+              value: _optionalText(trip.trainNumber),
+              infoTap: trip.isRailTrip
+                  ? () => openEntityPage(
+                      context,
+                      EntityType.train,
+                      trip.trainNumber,
+                    )
+                  : null,
+              infoTooltip: '查看车次详情',
+            ),
+            _InfoItem(
+              label: '始发站',
+              value: _optionalText(trip.fromStation),
+              infoTap: trip.isRailTrip
+                  ? () => openEntityPage(
+                      context,
+                      EntityType.station,
+                      trip.fromStation,
+                    )
+                  : null,
+              infoTooltip: '查看车站详情',
+            ),
+            _InfoItem(
+              label: '终到站',
+              value: _optionalText(trip.toStation),
+              infoTap: trip.isRailTrip
+                  ? () => openEntityPage(
+                      context,
+                      EntityType.station,
+                      trip.toStation,
+                    )
+                  : null,
+              infoTooltip: '查看车站详情',
+            ),
+            _InfoItem(label: '录入时间', value: _formatDateTime(trip.createdAt)),
+            _InfoItem(
+              label: '出发时间',
+              value: _formatDateTime(trip.departureTime),
+            ),
+            _InfoItem(
+              label: '到达时间',
+              value: trip.arrivalTime == null
+                  ? '未记录'
+                  : _formatDateTime(trip.arrivalTime!),
+            ),
+          ],
+        ),
+      ),
+      _DetailsSection(
+        icon: Icons.route_outlined,
+        title: '运行信息',
+        child: _InfoGrid(
+          children: [
+            if (trip.isRailTrip)
+              _RollingStockInfoItem(formations: parsedRollingStock)
+            else
+              _InfoItem(label: '车型', value: _optionalText(trip.rollingStock)),
+            _InfoItem(
+              label: '承运单位',
+              value: _optionalText(trip.companyName),
+              infoTap: trip.isRailTrip
+                  ? () => openEntityPage(
+                      context,
+                      EntityType.company,
+                      trip.companyName ?? '',
+                    )
+                  : null,
+              infoTooltip: '查看承运单位详情',
+            ),
+            _InfoItem(
+              label: '里程',
+              value: trip.mileageKm > 0
+                  ? '${_number(trip.mileageKm)} km'
+                  : '未记录',
+            ),
+            _InfoItem(label: '乘坐时长', value: _tripDuration(trip)),
+            _InfoItem(
+              label: '均速',
+              value: trip.averageSpeedKmh == null
+                  ? '未记录'
+                  : '${_number(trip.averageSpeedKmh!)} km/h',
+            ),
+          ],
+        ),
+      ),
+      _DetailsSection(
+        icon: Icons.event_seat_outlined,
+        title: '票务信息',
+        child: _InfoGrid(
+          children: [
+            _InfoItem(label: '席别', value: _optionalText(trip.seatType)),
+            _InfoItem(label: '座位号', value: _optionalText(trip.seatNumber)),
+            _InfoItem(label: '票价', value: '¥${trip.price.toStringAsFixed(2)}'),
+            _InfoItem(
+              label: '平均价格',
+              value: trip.averagePricePerKm == null
+                  ? '未记录'
+                  : '${trip.averagePricePerKm!.toStringAsFixed(2)} 元/km',
+            ),
+          ],
+        ),
+      ),
+      if (trip.isRailTrip)
+        _DetailsSection(
+          icon: Icons.alt_route,
+          title: '经由线路 · ${trip.viaRouteSegments.length} 段',
+          child: trip.viaRouteSegments.isEmpty
+              ? const Text('未记录')
+              : _ViaRouteSection(
+                  trip: trip,
+                  lineStyles: lineStyles,
+                  overlay: _overlay,
+                  versions: _versions,
+                  selectedVersion: _selectedVersion,
+                  scheduleMessage: _scheduleMessage,
+                  onSelectVersion: _selectVersion,
+                  onCorrectSchedule: _openTimetableCorrection,
+                ),
+        ),
+      _DetailsSection(
+        icon: Icons.notes_outlined,
+        title: '备注',
+        child: Text(_optionalText(trip.notes)),
+      ),
+      if (trip.isRailTrip && trip.ticketId != null && !trip.isLocalOnly) ...[
+        _TripReviewsSection(
+          ticketId: trip.ticketId!,
+          title: '关联评价',
+          icon: Icons.rate_review_outlined,
+          loader: EntityReviewService.fetchForTrip,
+          emptyText: '暂无关联评价',
+          showTripLinks: false,
+          signedIn: SessionService.instance.isSignedIn,
+        ),
+        if (widget.isOwnerView)
+          _TripReviewsSection(
+            ticketId: trip.ticketId!,
+            title: '出行指南',
+            icon: Icons.explore_outlined,
+            loader: EntityReviewService.fetchTravelGuide,
+            emptyText: '暂无出行指南',
+            showTripLinks: true,
+            signedIn: SessionService.instance.isSignedIn,
+          ),
+      ],
+    ];
+  }
+}
+
+/// 手机端悬浮在地图上的分组件顶栏。
+class _TripDetailsFloatingBar extends StatelessWidget {
+  const _TripDetailsFloatingBar({
+    required this.title,
+    this.ownerName,
+    this.ownerAvatarUrl,
+    this.ownerBio,
+    this.ownerAchievementExperience = 0,
+    this.onOwnerTap,
+    this.onOpenFullscreen,
+    this.onEdit,
+    this.onDelete,
+    this.isDeleting = false,
+  });
+
+  final String title;
+  final String? ownerName;
+  final String? ownerAvatarUrl;
+  final String? ownerBio;
+  final int ownerAchievementExperience;
+  final VoidCallback? onOwnerTap;
+  final VoidCallback? onOpenFullscreen;
+  final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
+  final bool isDeleting;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final ownerName = this.ownerName;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, kFloatingTopBarTop, 12, 0),
+      child: Row(
+        children: [
+          FloatingPillButton(
+            icon: Icons.arrow_back,
+            tooltip: '返回',
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+          const SizedBox(width: 8),
+          FloatingTitlePill(title: title),
+          if (onOpenFullscreen != null) ...[
+            const SizedBox(width: 8),
+            FloatingPillButton(
+              icon: Icons.fullscreen,
+              tooltip: '全屏地图',
+              onPressed: onOpenFullscreen,
+            ),
+          ],
+          const SizedBox(width: 8),
+          if (ownerName != null)
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: FloatingOwnerChip(
+                  name: ownerName,
                   avatarUrl: ownerAvatarUrl,
                   bio: ownerBio,
                   achievementExperience: ownerAchievementExperience,
                   onTap: onOwnerTap,
                 ),
-                const SizedBox(height: 12),
-              ],
-              AnimatedBuilder(
-                animation: TicketGeneratorSettings.instance,
-                builder: (context, _) {
-                  final settings = TicketGeneratorSettings.instance;
-                  final displayStyle = ticketDisplayStyleForTrip(
-                    trip,
-                    settings.displayStyle,
-                  );
-                  if (displayStyle == TicketDisplayStyle.md3) {
-                    return M3Reveal(child: DetailsTicketCard(trip: trip));
-                  }
-                  if (!SessionService.instance.isSignedIn) {
-                    return const M3Reveal(child: _TripLoginRequired());
-                  }
-                  return M3Reveal(
-                    child: _GeneratedTicketPanel(
-                      key: ValueKey('${trip.ticketId}|${settings.cacheKey}'),
-                      trip: trip,
-                    ),
-                  );
-                },
               ),
-              const SizedBox(height: 16),
-              _DetailsSection(
-                icon: Icons.info_outline,
-                title: '基础信息',
-                child: _InfoGrid(
-                  children: [
-                    _InfoItem(
-                      label: '行程类型',
-                      value: trip.isRailTrip ? '铁路行程' : '非铁路行程',
-                    ),
-                    _InfoItem(
-                      label: '车次',
-                      value: _optionalText(trip.trainNumber),
-                      infoTap: trip.isRailTrip
-                          ? () => openEntityPage(
-                              context,
-                              EntityType.train,
-                              trip.trainNumber,
-                            )
-                          : null,
-                      infoTooltip: '查看车次详情',
-                    ),
-                    _InfoItem(
-                      label: '始发站',
-                      value: _optionalText(trip.fromStation),
-                      infoTap: trip.isRailTrip
-                          ? () => openEntityPage(
-                              context,
-                              EntityType.station,
-                              trip.fromStation,
-                            )
-                          : null,
-                      infoTooltip: '查看车站详情',
-                    ),
-                    _InfoItem(
-                      label: '终到站',
-                      value: _optionalText(trip.toStation),
-                      infoTap: trip.isRailTrip
-                          ? () => openEntityPage(
-                              context,
-                              EntityType.station,
-                              trip.toStation,
-                            )
-                          : null,
-                      infoTooltip: '查看车站详情',
-                    ),
-                    _InfoItem(
-                      label: '录入时间',
-                      value: _formatDateTime(trip.createdAt),
-                    ),
-                    _InfoItem(
-                      label: '出发时间',
-                      value: _formatDateTime(trip.departureTime),
-                    ),
-                    _InfoItem(
-                      label: '到达时间',
-                      value: trip.arrivalTime == null
-                          ? '未记录'
-                          : _formatDateTime(trip.arrivalTime!),
-                    ),
-                  ],
-                ),
-              ),
-              _DetailsSection(
-                icon: Icons.route_outlined,
-                title: '运行信息',
-                child: _InfoGrid(
-                  children: [
-                    if (trip.isRailTrip)
-                      _RollingStockInfoItem(formations: parsedRollingStock)
-                    else
-                      _InfoItem(
-                        label: '车型',
-                        value: _optionalText(trip.rollingStock),
-                      ),
-                    _InfoItem(
-                      label: '承运单位',
-                      value: _optionalText(trip.companyName),
-                      infoTap: trip.isRailTrip
-                          ? () => openEntityPage(
-                              context,
-                              EntityType.company,
-                              trip.companyName ?? '',
-                            )
-                          : null,
-                      infoTooltip: '查看承运单位详情',
-                    ),
-                    _InfoItem(
-                      label: '里程',
-                      value: trip.mileageKm > 0
-                          ? '${_number(trip.mileageKm)} km'
-                          : '未记录',
-                    ),
-                    _InfoItem(label: '乘坐时长', value: _tripDuration(trip)),
-                    _InfoItem(
-                      label: '均速',
-                      value: trip.averageSpeedKmh == null
-                          ? '未记录'
-                          : '${_number(trip.averageSpeedKmh!)} km/h',
-                    ),
-                  ],
-                ),
-              ),
-              _DetailsSection(
-                icon: Icons.event_seat_outlined,
-                title: '票务信息',
-                child: _InfoGrid(
-                  children: [
-                    _InfoItem(label: '席别', value: _optionalText(trip.seatType)),
-                    _InfoItem(
-                      label: '座位号',
-                      value: _optionalText(trip.seatNumber),
-                    ),
-                    _InfoItem(
-                      label: '票价',
-                      value: '¥${trip.price.toStringAsFixed(2)}',
-                    ),
-                    _InfoItem(
-                      label: '平均价格',
-                      value: trip.averagePricePerKm == null
-                          ? '未记录'
-                          : '${trip.averagePricePerKm!.toStringAsFixed(2)} 元/km',
-                    ),
-                  ],
-                ),
-              ),
-              if (trip.isRailTrip)
-                _DetailsSection(
-                  icon: Icons.alt_route,
-                  title: '经由线路 · ${trip.viaRouteSegments.length} 段',
-                  child: trip.viaRouteSegments.isEmpty
-                      ? const Text('未记录')
-                      : _ViaRouteDisplay(trip: trip),
-                ),
-              _DetailsSection(
-                icon: Icons.notes_outlined,
-                title: '备注',
-                child: Text(_optionalText(trip.notes)),
-              ),
-              if (trip.isRailTrip &&
-                  trip.ticketId != null &&
-                  !trip.isLocalOnly) ...[
-                _TripReviewsSection(
-                  ticketId: trip.ticketId!,
-                  title: '关联评价',
-                  icon: Icons.rate_review_outlined,
-                  loader: EntityReviewService.fetchForTrip,
-                  emptyText: '暂无关联评价',
-                  showTripLinks: false,
-                  signedIn: SessionService.instance.isSignedIn,
-                ),
-                if (isOwnerView)
-                  _TripReviewsSection(
-                    ticketId: trip.ticketId!,
-                    title: '出行指南',
-                    icon: Icons.explore_outlined,
-                    loader: EntityReviewService.fetchTravelGuide,
-                    emptyText: '暂无出行指南',
-                    showTripLinks: true,
-                    signedIn: SessionService.instance.isSignedIn,
-                  ),
-              ],
-            ],
-          ),
-        ),
+            )
+          else
+            const Spacer(),
+          if (onEdit != null) ...[
+            FloatingPillButton(
+              icon: Icons.edit_outlined,
+              tooltip: '编辑行程',
+              onPressed: isDeleting ? null : onEdit,
+            ),
+            const SizedBox(width: 8),
+          ],
+          if (onDelete != null)
+            FloatingPillButton(
+              icon: Icons.delete_outline,
+              tooltip: '删除行程',
+              foregroundColor: colors.error,
+              busy: isDeleting,
+              onPressed: isDeleting ? null : onDelete,
+            ),
+        ],
       ),
     );
   }
@@ -622,93 +1098,6 @@ class _TripLoginRequired extends StatelessWidget {
     icon: Icons.lock_outline,
     message: _tripLoginRequiredMessage,
   );
-}
-
-class _PublicOwnerBanner extends StatelessWidget {
-  const _PublicOwnerBanner({
-    required this.name,
-    this.avatarUrl,
-    this.bio,
-    required this.achievementExperience,
-    this.onTap,
-  });
-
-  final String name;
-  final String? avatarUrl;
-  final String? bio;
-  final int achievementExperience;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final normalizedBio = bio?.trim() ?? '';
-    final displayBio = normalizedBio.isEmpty ? '这个人很懒，还没有个人简介~' : normalizedBio;
-    final colors = Theme.of(context).colorScheme;
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Row(
-        children: [
-          _OwnerAvatar(name: name, avatarUrl: avatarUrl, size: 48),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    UserLevelBadge(experience: achievementExperience),
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  displayBio,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodyMedium
-                      ?.copyWith(color: colors.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-          if (onTap != null) ...[
-            const SizedBox(width: 8),
-            Icon(Icons.chevron_right, color: colors.onSurfaceVariant),
-          ],
-        ],
-      ),
-    );
-    return AppCard.outlined(
-      color: colors.surface,
-      padding: EdgeInsets.zero,
-      onTap: onTap,
-      child: content,
-    );
-  }
-}
-
-class _OwnerAvatar extends StatelessWidget {
-  const _OwnerAvatar({
-    required this.name,
-    required this.avatarUrl,
-    required this.size,
-  });
-
-  final String name;
-  final String? avatarUrl;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) =>
-      CachedAvatar(name: name, imageUrl: avatarUrl, size: size);
 }
 
 class _GeneratedTicketPanel extends StatefulWidget {
@@ -1527,162 +1916,47 @@ class _RollingStockEntityChip extends StatelessWidget {
   }
 }
 
-enum _ViaRouteDisplayMode { diagram, map }
-
-/// 经由线路的两种视图：简图与地图。
-///
-/// 两者共用 [ViaRouteLineStyle]：简图里的轨道颜色、地图上的折线颜色，以及
-/// 底部图例里的色块都是同一份配色。
-class _ViaRouteDisplay extends StatefulWidget {
-  const _ViaRouteDisplay({required this.trip});
+/// 经由线路区：简图与底部图例。地图已拆到右侧/背景独立区域，共用同一份
+/// [ViaRouteLineStyle] 配色与时刻表 overlay。
+class _ViaRouteSection extends StatelessWidget {
+  const _ViaRouteSection({
+    required this.trip,
+    required this.lineStyles,
+    required this.overlay,
+    required this.versions,
+    required this.selectedVersion,
+    required this.scheduleMessage,
+    required this.onSelectVersion,
+    required this.onCorrectSchedule,
+  });
 
   final TripRecord trip;
-
-  @override
-  State<_ViaRouteDisplay> createState() => _ViaRouteDisplayState();
-}
-
-class _ViaRouteDisplayState extends State<_ViaRouteDisplay> {
-  _ViaRouteDisplayMode _mode = _ViaRouteDisplayMode.diagram;
-  TripScheduleOverlay _overlay = const TripScheduleOverlay();
-  int _scheduleRequestId = 0;
-  List<TimetableVersionOption> _versions = const [];
-  String? _selectedVersion;
-  String? _scheduleMessage;
-
-  @override
-  void initState() {
-    super.initState();
-    // 不停靠站显示模式改在设置页里，切回来要立刻按新设置重画。
-    MapSettings.instance.addListener(_onSettingsChanged);
-    _loadScheduleTimes();
-  }
-
-  @override
-  void dispose() {
-    MapSettings.instance.removeListener(_onSettingsChanged);
-    super.dispose();
-  }
-
-  void _onSettingsChanged() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void didUpdateWidget(covariant _ViaRouteDisplay oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.trip.clientId != widget.trip.clientId ||
-        oldWidget.trip.updatedAt != widget.trip.updatedAt) {
-      _selectedVersion = null;
-      _overlay = const TripScheduleOverlay();
-      _loadScheduleTimes();
-    }
-  }
-
-  /// 读历史时刻表：用户手选了版本就用那一版，否则按设置里的推荐规则选。
-  ///
-  /// 读不到或时刻对不上时把原因留给界面提示，简图照常画。
-  Future<void> _loadScheduleTimes() async {
-    final requestId = ++_scheduleRequestId;
-    final versions = await TripScheduleTimeService.suggestedVersions(
-      widget.trip,
-    );
-    final saved = await TripPassTimeStore.load(widget.trip);
-    final result = await TripScheduleTimeService.loadWithStatus(
-      widget.trip,
-      version: _selectedVersion,
-    );
-    if (!mounted || requestId != _scheduleRequestId) return;
-    setState(() {
-      _versions = versions;
-      _selectedVersion = result.version ?? _selectedVersion;
-      _scheduleMessage = result.message;
-      final times = result.times;
-      // 手动校准过的通过时刻压在历史时刻之上：它要参与动画时间轴。
-      _overlay = TripScheduleOverlay(
-        times: times?.withPassTimeOverrides(saved.passOverrides),
-        customTimes: saved.customTimes,
-      );
-    });
-  }
-
-  /// 换一个数据版本：缓存按版本隔离，先清一遍再读，避免新旧版本时刻混用。
-  Future<void> _selectVersion(String version) async {
-    if (version == _selectedVersion) return;
-    TripScheduleTimeService.clearCache();
-    setState(() {
-      _selectedVersion = version;
-      _scheduleMessage = null;
-    });
-    await _loadScheduleTimes();
-  }
-
-  Future<void> _openTimetableCorrection(
+  final List<ViaRouteLineStyle> lineStyles;
+  final TripScheduleOverlay overlay;
+  final List<TimetableVersionOption> versions;
+  final String? selectedVersion;
+  final String? scheduleMessage;
+  final ValueChanged<String> onSelectVersion;
+  final Future<void> Function(
     List<String> stationNames,
     List<StationScheduleTime?> scheduleTimes,
-  ) async {
-    final corrected = await showTimetableCorrectionDialog(
-      context,
-      overlay: _overlay,
-      stationNames: stationNames,
-      scheduleTimes: scheduleTimes,
-      baseDate: widget.trip.departureTime,
-    );
-    if (!mounted || corrected == null) return;
-    setState(() => _overlay = corrected);
-    // 自定义通过时刻要参与动画时间轴，按行程存下来，再进详情页还在。
-    await TripPassTimeStore.save(widget.trip, corrected);
-  }
+  )
+  onCorrectSchedule;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final lineStyles = buildViaRouteLineStyles(
-      widget.trip.viaRouteSegments,
-      colors,
-    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: SegmentedButton<_ViaRouteDisplayMode>(
-            segments: const [
-              ButtonSegment(
-                value: _ViaRouteDisplayMode.diagram,
-                icon: Icon(Icons.account_tree_outlined, size: 18),
-                label: Text('简图'),
-              ),
-              ButtonSegment(
-                value: _ViaRouteDisplayMode.map,
-                icon: Icon(Icons.map_outlined, size: 18),
-                label: Text('地图'),
-              ),
-            ],
-            selected: {_mode},
-            showSelectedIcon: false,
-            onSelectionChanged: (selection) =>
-                setState(() => _mode = selection.first),
-          ),
+        _ViaRouteDiagram(
+          trip: trip,
+          lineStyles: lineStyles,
+          overlay: overlay,
+          nonStopDisplay: MapSettings.instance.nonStopDisplay,
+          onCorrectSchedule: onCorrectSchedule,
+          header: versions.isEmpty ? null : _buildVersionBar(context),
+          hintMessage: scheduleMessage,
         ),
-        const SizedBox(height: 12),
-        if (_mode == _ViaRouteDisplayMode.diagram)
-          _ViaRouteDiagram(
-            trip: widget.trip,
-            lineStyles: lineStyles,
-            overlay: _overlay,
-            nonStopDisplay: MapSettings.instance.nonStopDisplay,
-            onCorrectSchedule: _openTimetableCorrection,
-            // 版本切换只在简图里出现：地图自己不带播放条之外的控件。
-            header: _versions.isEmpty ? null : _buildVersionBar(context),
-            hintMessage: _scheduleMessage,
-          )
-        else
-          TripViaRouteMap(
-            trip: widget.trip,
-            lineStyles: lineStyles,
-            overlay: _overlay,
-          ),
         _ViaRouteLegend(lines: lineStyles),
       ],
     );
@@ -1692,12 +1966,11 @@ class _ViaRouteDisplayState extends State<_ViaRouteDisplay> {
   Widget _buildVersionBar(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final selected =
-        _versions.any((option) => option.version == _selectedVersion)
-        ? _selectedVersion
-        : _versions.first.version;
+    final selected = versions.any((option) => option.version == selectedVersion)
+        ? selectedVersion
+        : versions.first.version;
     final labels = {
-      for (final option in _versions)
+      for (final option in versions)
         option.version: option.recommended
             ? '${option.label} · 推荐'
             : option.label,
@@ -1730,7 +2003,7 @@ class _ViaRouteDisplayState extends State<_ViaRouteDisplay> {
                   borderRadius: BorderRadius.circular(8),
                   style: style,
                   items: [
-                    for (final option in _versions)
+                    for (final option in versions)
                       DropdownMenuItem<String>(
                         value: option.version,
                         child: SizedBox(
@@ -1744,7 +2017,7 @@ class _ViaRouteDisplayState extends State<_ViaRouteDisplay> {
                       ),
                   ],
                   onChanged: (value) {
-                    if (value != null) _selectVersion(value);
+                    if (value != null) onSelectVersion(value);
                   },
                 ),
               );
@@ -1778,7 +2051,7 @@ class _ViaRouteDisplayState extends State<_ViaRouteDisplay> {
   }
 }
 
-/// 两种视图底部共用的线路图例：颜色、线路名、本次行程的线路总里程。
+/// 简图与地图共用的线路图例：颜色、线路名、本次行程的线路总里程。
 class _ViaRouteLegend extends StatelessWidget {
   const _ViaRouteLegend({required this.lines});
 
