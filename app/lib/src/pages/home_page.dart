@@ -17,6 +17,8 @@ import 'package:raillog/src/pages/dashboard_unlocks_page.dart';
 import 'package:raillog/src/pages/more_statistics_page.dart';
 import 'package:raillog/src/pages/notifications_page.dart';
 import 'package:raillog/src/pages/partner_applications_page.dart';
+import 'package:raillog/src/pages/search_page.dart';
+import 'package:raillog/src/pages/statistics_page.dart';
 import 'package:raillog/src/pages/travel_guide_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
 import 'package:raillog/src/pages/trip_chart_page.dart';
@@ -59,11 +61,9 @@ const _homeMediumBreakpoint = 840.0;
 /// 说明和底栏，因此下限高得多。
 const _achievementCardMinWidth = 265.0;
 const _metricCardMinWidth = 150.0;
+const _metricCardHeight = 60.0;
+const _metricCardGap = 4.0;
 const _dashboardGridSpacing = 12.0;
-
-/// 足迹卡窄到这个宽度（正好是手机上并排两列时的一格），左右内边距从 16 收到
-/// 12，让「同一线路只算一次」这类八字段说明不被省略号截断。
-const _metricCardTightBreakpoint = 170.0;
 
 /// 概览卡片里的三项累计：一项里最长的是「419 时 29 分」这类数值，约 110 宽，
 /// 留出余量取 146；两条竖分隔线各占 16。三项放得下就并排，放不下改三行表格。
@@ -73,8 +73,8 @@ const _overviewMetricDividerWidth = 16.0;
 /// 概览卡片窄到这个宽度，标题行与分隔线的上下留白收紧一档。
 const _overviewCardTightBreakpoint = 380.0;
 
-/// 区块标题行放不下三个「图标 + 文字」入口时，收成只有图标的按钮。
-const _sectionActionsCompactBreakpoint = 420.0;
+/// 区块标题行放不下全部「图标 + 文字」入口时，收成只有图标的按钮。
+const _sectionActionsCompactBreakpoint = 620.0;
 
 const _travelGuidePreviewLimit = 5;
 const _dismissedBannerKey = 'home.dismissedBanner';
@@ -418,6 +418,8 @@ class _HomePageState extends State<HomePage> {
                       : null,
                   unreadNotifications: signedIn ? _unreadNotifications : 0,
                   showMapAction: true,
+                  onOpenSearch: _openSearch,
+                  onOpenStatistics: _openStatistics,
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: _dashboardPadding(
                     constraints,
@@ -483,9 +485,20 @@ class _HomePageState extends State<HomePage> {
             canOpenTrips: stats.allTrips.isNotEmpty,
             onAllTrips: () => _openAllTrips(stats),
             onTrend: () => _openTrend(stats),
-            onMap: _openFullMap,
+            onSearch: _openSearch,
+            onStatistics: _openStatistics,
           ),
         ),
+        if (!isFirstRun && stats.allTrips.isNotEmpty)
+          Positioned(
+            top: 12,
+            left: 12,
+            child: _HomeMapActionButton(
+              icon: Icons.fullscreen,
+              tooltip: '全屏地图',
+              onPressed: _openFullMap,
+            ),
+          ),
         Positioned.fill(
           child: DraggableScrollableSheet(
             initialChildSize: minSize,
@@ -596,6 +609,18 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Future<void> _openSearch() async {
+    await Navigator.of(
+      context,
+    ).push<void>(m3PageRoute(builder: (_) => const SearchPage()));
+  }
+
+  Future<void> _openStatistics() async {
+    await Navigator.of(
+      context,
+    ).push<void>(m3PageRoute(builder: (_) => const StatisticsPage()));
+  }
+
   Future<void> _openTravelGuide() async {
     await Navigator.of(
       context,
@@ -629,7 +654,7 @@ class _HomeSheetScrollBehavior extends MaterialScrollBehavior {
   };
 }
 
-/// 地图右上角的动作栏。竖排是为了少遮地图，也避开左上角的底图内容。
+/// 地图右上角的动作栏。横排是为了少遮地图；全屏按钮单独放在左上角。
 class _HomeMapActions extends StatelessWidget {
   const _HomeMapActions({
     required this.unreadNotifications,
@@ -637,7 +662,8 @@ class _HomeMapActions extends StatelessWidget {
     required this.canOpenTrips,
     required this.onAllTrips,
     required this.onTrend,
-    required this.onMap,
+    required this.onSearch,
+    required this.onStatistics,
   });
 
   final int unreadNotifications;
@@ -645,22 +671,25 @@ class _HomeMapActions extends StatelessWidget {
   final bool canOpenTrips;
   final VoidCallback onAllTrips;
   final VoidCallback onTrend;
-  final VoidCallback onMap;
+  final VoidCallback onSearch;
+  final VoidCallback onStatistics;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
+    return Row(
       mainAxisSize: MainAxisSize.min,
+      spacing: 8,
       children: [
-        if (onNotifications != null)
-          _HomeMapActionButton(
-            icon: Icons.notifications_outlined,
-            tooltip: unreadNotifications > 0
-                ? '通知（$unreadNotifications 条未读）'
-                : '通知',
-            badgeCount: unreadNotifications,
-            onPressed: onNotifications,
-          ),
+        _HomeMapActionButton(
+          icon: Icons.search,
+          tooltip: '搜索',
+          onPressed: onSearch,
+        ),
+        _HomeMapActionButton(
+          icon: Icons.leaderboard_outlined,
+          tooltip: '排行统计',
+          onPressed: onStatistics,
+        ),
         if (canOpenTrips) ...[
           _HomeMapActionButton(
             icon: Icons.format_list_bulleted,
@@ -672,12 +701,16 @@ class _HomeMapActions extends StatelessWidget {
             tooltip: '里程趋势',
             onPressed: onTrend,
           ),
-          _HomeMapActionButton(
-            icon: Icons.map_outlined,
-            tooltip: '详细地图',
-            onPressed: onMap,
-          ),
         ],
+        if (onNotifications != null)
+          _HomeMapActionButton(
+            icon: Icons.notifications_outlined,
+            tooltip: unreadNotifications > 0
+                ? '通知（$unreadNotifications 条未读）'
+                : '通知',
+            badgeCount: unreadNotifications,
+            onPressed: onNotifications,
+          ),
       ],
     );
   }
@@ -702,24 +735,21 @@ class _HomeMapActionButton extends StatelessWidget {
     final iconWidget = badgeCount > 0
         ? Badge.count(count: badgeCount, child: Icon(icon, size: 20))
         : Icon(icon, size: 20);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: FloatingActionButton.small(
-        // 四个按钮同屏，默认 heroTag 会互相冲突。
-        heroTag: null,
-        tooltip: tooltip,
-        onPressed: onPressed,
-        backgroundColor: colors.surfaceContainerHigh,
-        foregroundColor: onPressed == null
-            ? colors.onSurfaceVariant.withValues(alpha: 0.5)
-            : colors.primary,
-        elevation: 2,
-        highlightElevation: 4,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(12)),
-        ),
-        child: iconWidget,
+    return FloatingActionButton.small(
+      // 多个按钮同屏，默认 heroTag 会互相冲突。
+      heroTag: null,
+      tooltip: tooltip,
+      onPressed: onPressed,
+      backgroundColor: colors.surfaceContainerHigh,
+      foregroundColor: onPressed == null
+          ? colors.onSurfaceVariant.withValues(alpha: 0.5)
+          : colors.primary,
+      elevation: 2,
+      highlightElevation: 4,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(12)),
       ),
+      child: iconWidget,
     );
   }
 }
@@ -1166,6 +1196,8 @@ class _HomeDashboard extends StatelessWidget {
     required this.showMapAction,
     required this.padding,
     required this.physics,
+    this.onOpenSearch,
+    this.onOpenStatistics,
     this.showOverview = true,
     this.scrollController,
     this.leadingSlivers = const [],
@@ -1190,6 +1222,8 @@ class _HomeDashboard extends StatelessWidget {
   final bool showMapAction;
   final EdgeInsetsGeometry padding;
   final ScrollPhysics? physics;
+  final VoidCallback? onOpenSearch;
+  final VoidCallback? onOpenStatistics;
 
   /// 手机端的折叠面板应在收起态直接露出数据，不再重复一张总览卡。
   final bool showOverview;
@@ -1226,6 +1260,8 @@ class _HomeDashboard extends StatelessWidget {
                       showMapAction: showMapAction,
                       onOpenNotifications: onOpenNotifications,
                       unreadNotifications: unreadNotifications,
+                      onOpenSearch: onOpenSearch,
+                      onOpenStatistics: onOpenStatistics,
                     ),
                   ),
                   const SizedBox(height: 24),
@@ -2279,6 +2315,8 @@ class _OverviewSection extends StatelessWidget {
     this.showMapAction = true,
     this.onOpenNotifications,
     this.unreadNotifications = 0,
+    this.onOpenSearch,
+    this.onOpenStatistics,
   });
 
   final TripDashboardStats stats;
@@ -2291,6 +2329,8 @@ class _OverviewSection extends StatelessWidget {
   final bool showMapAction;
   final VoidCallback? onOpenNotifications;
   final int unreadNotifications;
+  final VoidCallback? onOpenSearch;
+  final VoidCallback? onOpenStatistics;
 
   @override
   Widget build(BuildContext context) {
@@ -2318,6 +2358,22 @@ class _OverviewSection extends StatelessWidget {
             return Row(
               children: [
                 const Expanded(child: _SectionHeading(title: '铁路行程总览')),
+                if (onOpenSearch != null)
+                  _SectionAction(
+                    compact: compact,
+                    icon: Icons.search,
+                    label: '搜索',
+                    tooltip: '搜索',
+                    onPressed: onOpenSearch,
+                  ),
+                if (onOpenStatistics != null)
+                  _SectionAction(
+                    compact: compact,
+                    icon: Icons.leaderboard_outlined,
+                    label: '排行',
+                    tooltip: '排行统计',
+                    onPressed: onOpenStatistics,
+                  ),
                 _SectionAction(
                   compact: compact,
                   icon: Icons.show_chart,
@@ -2642,9 +2698,8 @@ class _StatsGrid extends StatelessWidget {
     final footprintCards = [
       _Metric(
         '乘坐线路',
-        '${stats.routeCount}',
-        '同一线路只算一次',
         Icons.route_outlined,
+        value: '${stats.routeCount}',
         onTap: () => _showUnlocks(
           context,
           title: '乘坐线路',
@@ -2657,9 +2712,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '乘坐车次',
-        '${stats.trainCount}',
-        '同一车次只算一次',
         Icons.confirmation_number_outlined,
+        value: '${stats.trainCount}',
         onTap: () => _showUnlocks(
           context,
           title: '乘坐车次',
@@ -2672,9 +2726,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '车型种类',
-        '${stats.rollingStockCount}',
-        '记录过的不同车型',
         Icons.train_outlined,
+        value: '${stats.rollingStockCount}',
         onTap: () => _showUnlocks(
           context,
           title: '车型种类',
@@ -2693,9 +2746,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '承运单位',
-        '${stats.companyCount}',
-        '不同的担当单位',
         Icons.business_outlined,
+        value: '${stats.companyCount}',
         onTap: () => _showUnlocks(
           context,
           title: '承运单位',
@@ -2722,9 +2774,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '到访车站',
-        '${stats.stationCount}',
-        '始发、终到站',
         Icons.location_on_outlined,
+        value: '${stats.stationCount}',
         onTap: () => _showUnlocks(
           context,
           title: '到访车站',
@@ -2737,9 +2788,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '乘车区间',
-        '${stats.routePairCount}',
-        '始发、终到组合',
         Icons.alt_route_outlined,
+        value: '${stats.routePairCount}',
         onTap: () => _showUnlocks(
           context,
           title: '乘车区间',
@@ -2750,9 +2800,8 @@ class _StatsGrid extends StatelessWidget {
       ),
       _Metric(
         '到访城市',
-        '${stats.cityCount}',
-        '车站所在城市',
         Icons.location_city_outlined,
+        value: '${stats.cityCount}',
         onTap: () => _showUnlocks(
           context,
           title: '到访城市',
@@ -2762,31 +2811,28 @@ class _StatsGrid extends StatelessWidget {
           progressCatalog: TrainService.getCityNames(),
         ),
       ),
+      _Metric(
+        '坐席统计',
+        Icons.event_seat_outlined,
+        onTap: stats.tripCount == 0
+            ? null
+            : () async {
+                final changed = await Navigator.of(context).push<bool>(
+                  m3PageRoute(
+                    builder: (_) => MoreStatisticsPage(
+                      trips: stats.allTrips,
+                      openTrip: openTrip,
+                    ),
+                  ),
+                );
+                if (changed == true) await onChanged();
+              },
+      ),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            const Expanded(child: _SectionHeading(title: '铁路足迹')),
-            _SectionLink(
-              label: '更多统计',
-              onPressed: stats.tripCount == 0
-                  ? null
-                  : () async {
-                      final changed = await Navigator.of(context).push<bool>(
-                        m3PageRoute(
-                          builder: (_) => MoreStatisticsPage(
-                            trips: stats.allTrips,
-                            openTrip: openTrip,
-                          ),
-                        ),
-                      );
-                      if (changed == true) await onChanged();
-                    },
-            ),
-          ],
-        ),
+        const _SectionHeading(title: '铁路足迹'),
         const SizedBox(height: 12),
         _MetricGrid(cards: footprintCards),
       ],
@@ -2836,7 +2882,7 @@ class _SectionHeading extends StatelessWidget {
   }
 }
 
-/// 区块标题行右侧的单个入口：文字在前、箭头在后，成就、出行指南与更多统计
+/// 区块标题行右侧的单个入口：文字在前、箭头在后，成就与出行指南
 /// 共用同一种写法，视觉上保持一致。
 class _SectionLink extends StatelessWidget {
   const _SectionLink({required this.label, required this.onPressed});
@@ -2907,29 +2953,62 @@ class _MetricGrid extends StatelessWidget {
           constraints.maxWidth,
           minCardWidth: _metricCardMinWidth,
         );
-        final compact =
-            _dashboardCellWidth(constraints.maxWidth, columns) <
-            _metricCardTightBreakpoint;
-        return GridView.builder(
-          shrinkWrap: true,
-          padding: EdgeInsets.zero,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisSpacing: _dashboardGridSpacing,
-            crossAxisSpacing: _dashboardGridSpacing,
-            mainAxisExtent: 120,
-          ),
-          itemCount: cards.length,
-          itemBuilder: (context, index) {
-            return M3Reveal(
-              delay: m3RevealDelay(index),
-              distance: 8,
-              child: _MetricCard(metric: cards[index], compact: compact),
-            );
-          },
+        final rowCount = (cards.length / columns).ceil();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (var row = 0; row < rowCount; row++) ...[
+              if (row > 0) const SizedBox(height: _metricCardGap),
+              Row(
+                children: [
+                  for (var column = 0; column < columns; column++) ...[
+                    if (column > 0) const SizedBox(width: _metricCardGap),
+                    Expanded(
+                      child: SizedBox(
+                        height: _metricCardHeight,
+                        child: _buildCell(
+                          row: row,
+                          column: column,
+                          columns: columns,
+                          rowCount: rowCount,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ],
         );
       },
+    );
+  }
+
+  Widget _buildCell({
+    required int row,
+    required int column,
+    required int columns,
+    required int rowCount,
+  }) {
+    final index = row * columns + column;
+    final metric = index < cards.length ? cards[index] : null;
+    const outer = Radius.circular(AppRadius.card);
+    const inner = Radius.circular(AppRadius.extraSmall);
+    final borderRadius = BorderRadius.only(
+      topLeft: row == 0 && column == 0 ? outer : inner,
+      topRight: row == 0 && column == columns - 1 ? outer : inner,
+      bottomLeft: row == rowCount - 1 && column == 0 ? outer : inner,
+      bottomRight: row == rowCount - 1 && column == columns - 1
+          ? outer
+          : inner,
+    );
+    if (metric == null) {
+      return _MetricCard(metric: null, borderRadius: borderRadius);
+    }
+    return M3Reveal(
+      delay: m3RevealDelay(index),
+      distance: 8,
+      child: _MetricCard(metric: metric, borderRadius: borderRadius),
     );
   }
 }
@@ -2944,82 +3023,98 @@ int _dashboardGridColumns(double width, {required double minCardWidth}) {
   return columns.clamp(1, 4);
 }
 
-/// 网格里一格算上间距后的宽度，卡片据此决定内边距收不收。
-double _dashboardCellWidth(double width, int columns) =>
-    (width - _dashboardGridSpacing * (columns - 1)) / columns;
-
+/// 铁路足迹的卡片：左侧圆形色调图标、右侧上方标签、标签正下方数值。
+/// 卡片间留细缝，整块外围四角用标准圆角，其余角收成小圆角；[metric] 为空
+/// 时作为末行补齐的占位格，保持同样的底色与圆角。
 class _MetricCard extends StatelessWidget {
-  const _MetricCard({required this.metric, this.compact = false});
+  const _MetricCard({required this.metric, required this.borderRadius});
 
-  final _Metric metric;
-
-  /// 一格里放不下常规内边距时收紧到 12，说明文字才不会被省略号吃掉。
-  final bool compact;
+  final _Metric? metric;
+  final BorderRadius borderRadius;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-
-    final content = Padding(
-      padding: EdgeInsets.all(compact ? 12 : 16),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  metric.label,
-                  style: Theme.of(context).textTheme.titleSmall,
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final item = metric;
+    if (item == null) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerLow,
+          borderRadius: borderRadius,
+        ),
+      );
+    }
+    final value = item.value;
+    final enabled = item.onTap != null;
+    return Material(
+      color: colors.surfaceContainerLow,
+      borderRadius: borderRadius,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: item.onTap,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 12, right: 8),
+          child: Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: colors.secondaryContainer,
+                  shape: BoxShape.circle,
                 ),
-                const SizedBox(height: 4),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        metric.value,
-                        style: Theme.of(context).textTheme.headlineSmall,
+                child: Icon(
+                  item.icon,
+                  size: 18,
+                  color: colors.onSecondaryContainer,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                        height: 1.2,
                       ),
                     ),
-                  ),
+                    if (value.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          value,
+                          maxLines: 1,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            height: 1.15,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                Text(
-                  metric.description,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Column(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Icon(metric.icon, color: colors.primary),
-              if (metric.onTap != null)
-                Icon(
-                  Icons.chevron_right,
-                  size: 20,
-                  color: colors.onSurfaceVariant,
-                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: enabled
+                    ? colors.onSurfaceVariant
+                    : colors.onSurfaceVariant.withValues(alpha: 0.38),
+              ),
             ],
           ),
-        ],
+        ),
       ),
-    );
-
-    return AppCard.filled(
-      padding: EdgeInsets.zero,
-      onTap: metric.onTap,
-      child: content,
     );
   }
 }
@@ -3178,14 +3273,12 @@ class _HomeStatus extends StatelessWidget {
 class _Metric {
   const _Metric(
     this.label,
-    this.value,
-    this.description,
     this.icon, {
+    this.value = '',
     this.onTap,
   });
   final String label;
   final String value;
-  final String description;
   final IconData icon;
   final VoidCallback? onTap;
 }

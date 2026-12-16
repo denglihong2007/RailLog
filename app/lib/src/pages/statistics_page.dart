@@ -6,7 +6,6 @@ import 'package:raillog/src/models/trip_metrics_statistics.dart';
 import 'package:raillog/src/pages/home_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
-import 'package:raillog/src/pages/search_page.dart';
 import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/statistics_service.dart';
@@ -103,7 +102,12 @@ class _StatisticsPageState extends State<StatisticsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('排行统计')),
+    body: _buildContent(context),
+  );
+
+  Widget _buildContent(BuildContext context) {
     if (!SessionService.instance.isSignedIn) {
       return LoginRequiredView(
         message: '登录后查看全站统计',
@@ -164,31 +168,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       constraints: const BoxConstraints(
                         maxWidth: AppLayout.dashboardMaxWidth,
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(20, 8, 12, 8),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '统计',
-                                    style: Theme.of(
-                                      context,
-                                    ).textTheme.headlineSmall,
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: '搜索',
-                                  onPressed: _openSearch,
-                                  icon: const Icon(Icons.search),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (statistics != null)
-                            const TabBar(
+                      child: statistics == null
+                          ? const SizedBox.shrink()
+                          : const TabBar(
                               dividerHeight: 0,
                               tabs: [
                                 Tab(icon: Icon(Icons.public), text: '全站'),
@@ -208,8 +190,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
                                 ),
                               ],
                             ),
-                        ],
-                      ),
                     ),
                   ),
                 ),
@@ -220,10 +200,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
         );
       },
     );
-  }
-
-  void _openSearch() {
-    Navigator.of(context).push(m3PageRoute(builder: (_) => const SearchPage()));
   }
 
   void _loadAfterSignIn() {

@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/pages/add_trip_page.dart';
+import 'package:raillog/src/pages/discover_page.dart';
 import 'package:raillog/src/pages/home_page.dart';
 import 'package:raillog/src/pages/settings/settings_page.dart';
-import 'package:raillog/src/pages/statistics_page.dart';
 import 'package:raillog/src/services/cloud_sync_service.dart';
 import 'package:raillog/src/services/engagement_prompt_service.dart';
 import 'package:raillog/src/services/session_service.dart';
@@ -24,9 +24,9 @@ const _mainDestinations = [
     label: '录入',
   ),
   NavigationDestination(
-    icon: Icon(Icons.bar_chart_outlined),
-    selectedIcon: Icon(Icons.bar_chart),
-    label: '统计',
+    icon: Icon(Icons.explore_outlined),
+    selectedIcon: Icon(Icons.explore),
+    label: '发现',
   ),
   NavigationDestination(
     icon: Icon(Icons.settings_outlined),
@@ -56,7 +56,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     _pages = [
       HomePage(onAddTrip: _openAddTrip),
       AddTripPage(key: UniqueKey(), onTripSaved: _showHomeAfterSave),
-      const StatisticsPage(),
+      const DiscoverPage(),
       const SettingsPage(),
     ];
     CloudSyncService.instance.onDataChanged = _refreshHome;
@@ -83,7 +83,6 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
         onAddTrip: _openAddTrip,
         refreshToken: ++_homeRefreshToken,
       );
-      _pages[2] = StatisticsPage(key: UniqueKey());
     });
   }
 
