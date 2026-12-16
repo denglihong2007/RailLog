@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Data.Sqlite;
 using System.Globalization;
 using System.Text.Json.Serialization;
@@ -11,6 +12,10 @@ namespace RailLog.API.Services;
 /// <para>
 /// 这里直接读 Release 库的 <c>stops</c> 表，不再转成按版本分表的旧结构。库还没同步下来时
 /// 接口返回空结果。
+/// <para>
+/// 号对归一化结果预计算在 <see cref="TimetablePairsIndex"/> 的派生索引里，查询不再每次
+/// 对 <c>stops</c> 全表重算；索引缺失时按需生成，生成失败则退回现场归一化。
+/// </para>
 /// </para>
 /// </summary>
 public sealed class TrainTimetableService(
@@ -23,6 +28,15 @@ public sealed class TrainTimetableService(
     private IReadOnlyList<string>? _versions;
     private bool _missingDirectoryReported;
 
+    // 派生号对索引每个版本只建一次；构建失败（目录只读、磁盘满）时本进程内退回
+    // 旧的现场归一化查询，不再反复尝试。
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _indexGates =
+        new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _readyIndexes =
+        new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _unavailableIndexes =
+        new(StringComparer.Ordinal);
+
     /// <summary>
     /// Release 库的 <c>train_no</c> 还没有归一化，查询时按旧接口的规则还原成号对：
     /// <list type="bullet">
@@ -34,10 +48,8 @@ public sealed class TrainTimetableService(
     /// </list>
     /// 这套规则与原来的构建脚本一致 —— 客户端看到的车次号不变。
     /// </summary>
-    private const string PairsCte = """
-        codes AS (
-            SELECT DISTINCT train_no FROM stops
-        ),
+    private const string PairsCteTemplate = """
+        codes AS (__CODES__),
         parts AS (
             SELECT train_no,
                    trim(CASE WHEN instr(train_no, '/') > 0
@@ -79,6 +91,17 @@ public sealed class TrainTimetableService(
             GROUP BY code1, code2
         )
         """;
+
+    /// <summary>查询回退路径用的号对 CTE：直接从停站表取去重车次号。</summary>
+    private static readonly string PairsCte =
+        PairsCteTemplate.Replace("__CODES__", "SELECT DISTINCT train_no FROM stops");
+
+    /// <summary>
+    /// 建索引时用的号对 CTE。<c>trains</c> 以 <c>train_no</c> 为主键，一行对应一趟车，
+    /// 与去重后的 <c>stops.train_no</c> 完全一致；省掉对停站表的全表去重，冷启动建索引快很多。
+    /// </summary>
+    internal static string PairsCteFromTrains =>
+        PairsCteTemplate.Replace("__CODES__", "SELECT train_no FROM trains");
 
     /// <summary>Release 库里 <c>-</c> 表示没有到发时刻，对外统一成空串。</summary>
     private static string Time(string column) =>
@@ -166,36 +189,27 @@ public sealed class TrainTimetableService(
         var prefix = trainNumberPrefix.Trim().ToUpperInvariant();
         if (prefix.Length == 0) return [];
 
-        await using var connection = await OpenVersionAsync(version, cancellationToken);
-        if (connection is null) return [];
+        await using var session = await OpenVersionAsync(version, cancellationToken);
+        if (session is null) return [];
 
-        await using var command = connection.CreateCommand();
+        await using var command = session.Connection.CreateCommand();
         var limitClause = limit.HasValue ? "\n    LIMIT @limit" : string.Empty;
         // 匹配按**单个号**（输入 D114 也要能搜到 D111/D114 这趟车），但结果按**号对**
         // 去重：同一趟车只出一行，匹配到的号排在展示号前面。同一个单号若挂在两个
         // 号对下（如 D8269 与 D8269/D8272 是两趟不同的车），两行都在，绝不合并。
-        command.CommandText = WithPairs($"""
-    SELECT
+        command.CommandText = $"""
+    {session.PlainPrefix}SELECT
         p.code1,
         p.code2,
         CASE WHEN p.code1 LIKE @prefix || '%' THEN p.code1 ELSE p.code2 END AS train_number,
-        (
-            SELECT trim(station) FROM stops
-            WHERE train_no = p.winner
-            ORDER BY seq ASC
-            LIMIT 1
-        ) AS departure_station,
-        (
-            SELECT trim(station) FROM stops
-            WHERE train_no = p.winner
-            ORDER BY seq DESC
-            LIMIT 1
-        ) AS arrival_station
-    FROM pairs p
+        trim(t.origin) AS departure_station,
+        trim(t.terminus) AS arrival_station
+    FROM {session.PairsTable} p
+    JOIN trains t ON t.train_no = p.winner
     WHERE p.code1 LIKE @prefix || '%'
        OR p.code2 LIKE @prefix || '%'
     ORDER BY train_number, p.code1, p.code2{limitClause}
-    """);
+    """;
         command.Parameters.AddWithValue("@prefix", prefix);
         if (limit.HasValue)
             command.Parameters.AddWithValue("@limit", Math.Clamp(limit.Value, 1, MaxSearchLimit));
@@ -258,17 +272,17 @@ public sealed class TrainTimetableService(
         string version,
         CancellationToken cancellationToken = default)
     {
-        await using var connection = await OpenVersionAsync(version, cancellationToken);
-        if (connection is null) return [];
-        await using var command = connection.CreateCommand();
+        await using var session = await OpenVersionAsync(version, cancellationToken);
+        if (session is null) return [];
+        await using var command = session.Connection.CreateCommand();
         // 只算归一化后留下的那趟车：重号被丢弃的原始车次不进车站表。
-        command.CommandText = WithPairs("""
-            SELECT DISTINCT trim(s.station) AS station_name
+        command.CommandText = $"""
+            {session.PlainPrefix}SELECT DISTINCT trim(s.station) AS station_name
             FROM stops s
-            JOIN pairs p ON p.winner = s.train_no
+            JOIN {session.PairsTable} p ON p.winner = s.train_no
             WHERE trim(s.station) <> ''
             ORDER BY station_name;
-            """);
+            """;
         var result = new List<string>();
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
@@ -302,17 +316,17 @@ public sealed class TrainTimetableService(
         var name = station.Trim();
         if (name.Length == 0) return [];
 
-        await using var connection = await OpenVersionAsync(version, cancellationToken);
-        if (connection is null) return [];
+        await using var session = await OpenVersionAsync(version, cancellationToken);
+        if (session is null) return [];
 
-        await using var command = connection.CreateCommand();
-        command.CommandText = WithPairs($"""
-            , station_rows AS (
+        await using var command = session.Connection.CreateCommand();
+        command.CommandText = $"""
+            {session.CteChainPrefix}station_rows AS (
                 SELECT p.code1 AS code1, p.code2 AS code2, s.train_no AS winner,
                        {Time("s.arrival")} AS arrive_time,
                        {Time("s.departure")} AS start_time
                 FROM stops s
-                JOIN pairs p ON p.winner = s.train_no
+                JOIN {session.PairsTable} p ON p.winner = s.train_no
                 WHERE trim(s.station) = @station
             ), hits AS (
                 -- DISTINCT 只用来挡脏数据里完全重复的停站行；同一趟车在这站本来就只有一行。
@@ -340,7 +354,7 @@ public sealed class TrainTimetableService(
             FROM hits h
             ORDER BY h.code1, h.code2
             LIMIT @limit
-            """);
+            """;
         command.Parameters.AddWithValue("@station", name);
         command.Parameters.AddWithValue("@limit", MaxTrainsAtStation);
 
@@ -382,22 +396,22 @@ public sealed class TrainTimetableService(
         var to = toStation.Trim();
         if (from.Length == 0 || to.Length == 0 || from == to) return [];
 
-        await using var connection = await OpenVersionAsync(version, cancellationToken);
-        if (connection is null) return [];
+        await using var session = await OpenVersionAsync(version, cancellationToken);
+        if (session is null) return [];
 
-        await using var command = connection.CreateCommand();
+        await using var command = session.Connection.CreateCommand();
         // 分组键是**号对** (code1, code2)，不是单个号：合并运行的 D111+D114 是一趟车，
         // 早先按单号展开会把同一趟车的每一站各出两行，站序被走成"两趟"，跨天推演跟着错。
         // 号对还有一个好处：万一同一个号出现在两个不同的对里，也不会把两趟车搅在一起。
-        command.CommandText = WithPairs($"""
-            , train_stops AS (
+        command.CommandText = $"""
+            {session.CteChainPrefix}train_stops AS (
                 SELECT p.code1 AS code1, p.code2 AS code2,
                        s.seq AS OrderID, trim(s.station) AS station,
                        {Time("s.arrival")} AS ArriveTime,
                        {Time("s.departure")} AS StartTime,
                        s.km AS Mileage
                 FROM stops s
-                JOIN pairs p ON p.winner = s.train_no
+                JOIN {session.PairsTable} p ON p.winner = s.train_no
             ), matching AS (
                 SELECT code1, code2,
                        MIN(CASE WHEN station = @fromStation THEN OrderID END) AS from_order,
@@ -416,7 +430,7 @@ public sealed class TrainTimetableService(
             FROM train_stops s
             JOIN selected sel ON sel.code1 = s.code1 AND sel.code2 = s.code2
             ORDER BY s.code1, s.code2, s.OrderID;
-            """);
+            """;
         command.Parameters.AddWithValue("@fromStation", from);
         command.Parameters.AddWithValue("@toStation", to);
         command.Parameters.AddWithValue("@limit", BetweenLimit);
@@ -596,10 +610,11 @@ public sealed class TrainTimetableService(
             StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (parts.Length == 0) return new TrainTimetableSchedule([], normalizedTrainNumber);
 
-        await using var connection = await OpenVersionAsync(version, cancellationToken);
-        if (connection is null) return new TrainTimetableSchedule([], normalizedTrainNumber);
+        await using var session = await OpenVersionAsync(version, cancellationToken);
+        if (session is null) return new TrainTimetableSchedule([], normalizedTrainNumber);
+        var connection = session.Connection;
 
-        var pair = await ResolvePairAsync(connection, parts, cancellationToken);
+        var pair = await ResolvePairAsync(session, parts, cancellationToken);
         if (pair is null) return new TrainTimetableSchedule([], normalizedTrainNumber);
 
         var (code1, code2, winner) = pair.Value;
@@ -702,36 +717,36 @@ public sealed class TrainTimetableService(
     /// 单号按固定优先级挑一个号对，不跨号对合并。
     /// </summary>
     private static async Task<(string Code1, string Code2, string Winner)?> ResolvePairAsync(
-        SqliteConnection connection,
+        VersionConnection session,
         string[] parts,
         CancellationToken cancellationToken)
     {
-        await using var command = connection.CreateCommand();
+        await using var command = session.Connection.CreateCommand();
         if (parts.Length >= 2)
         {
-            command.CommandText = WithPairs("""
-                SELECT code1, code2, winner
-                FROM pairs
+            command.CommandText = $"""
+                {session.PlainPrefix}SELECT code1, code2, winner
+                FROM {session.PairsTable}
                 WHERE (code1 = @first AND code2 = @second)
                    OR (code1 = @second AND code2 = @first)
                 ORDER BY code1, code2
                 LIMIT 1
-                """);
+                """;
             command.Parameters.AddWithValue("@first", parts[0]);
             command.Parameters.AddWithValue("@second", parts[1]);
         }
         else
         {
             // priority: 0 = 无第二号的号对（D8269），1 = 第一段命中，2 = 第二段命中。
-            command.CommandText = WithPairs("""
-                SELECT code1, code2, winner
-                FROM pairs
+            command.CommandText = $"""
+                {session.PlainPrefix}SELECT code1, code2, winner
+                FROM {session.PairsTable}
                 WHERE code1 = @code OR code2 = @code
                 ORDER BY
                     CASE WHEN code2 = '' THEN 0 WHEN code1 = @code THEN 1 ELSE 2 END,
                     code1, code2
                 LIMIT 1
-                """);
+                """;
             command.Parameters.AddWithValue("@code", parts[0]);
         }
 
@@ -762,7 +777,74 @@ public sealed class TrainTimetableService(
         }
     }
 
-    private async Task<SqliteConnection?> OpenVersionAsync(
+    /// <summary>同步写完新版本后预先建好号对索引，避免首个查询卡在冷构建上。</summary>
+    public async Task PrepareIndexAsync(
+        string version,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureIndexAsync(version, cancellationToken);
+    }
+
+    /// <summary>同步覆盖了某版本库后丢弃旧索引，下次查询按新库重建。</summary>
+    public void InvalidateVersionIndex(string version)
+    {
+        _readyIndexes.TryRemove(version, out _);
+        _unavailableIndexes.TryRemove(version, out _);
+        TimetablePairsIndex.Delete(environment, version);
+    }
+
+    private async Task<bool> EnsureIndexAsync(
+        string version,
+        CancellationToken cancellationToken)
+    {
+        if (_readyIndexes.ContainsKey(version)) return true;
+        if (_unavailableIndexes.ContainsKey(version)) return false;
+
+        var gate = _indexGates.GetOrAdd(version, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        try
+        {
+            if (_readyIndexes.ContainsKey(version)) return true;
+            if (_unavailableIndexes.ContainsKey(version)) return false;
+
+            var sourcePath = TimetableDatabasePath.Resolve(environment, version);
+            if (!File.Exists(sourcePath)) return false;
+            var indexPath = TimetablePairsIndex.ResolvePath(environment, version);
+            var sourceSize = new FileInfo(sourcePath).Length;
+            try
+            {
+                if (!await TimetablePairsIndex.IsCurrentAsync(
+                        indexPath, sourceSize, cancellationToken))
+                {
+                    await TimetablePairsIndex.BuildAsync(
+                        sourcePath, indexPath, version, sourceSize, cancellationToken);
+                }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
+            {
+                _unavailableIndexes.TryAdd(version, 0);
+                logger.LogWarning(
+                    exception,
+                    "Failed to build historical timetable pairs index for {Version}; " +
+                    "falling back to inline normalization.",
+                    version);
+                return false;
+            }
+
+            _readyIndexes.TryAdd(version, 0);
+            return true;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<VersionConnection?> OpenVersionAsync(
         string version,
         CancellationToken cancellationToken)
     {
@@ -772,7 +854,46 @@ public sealed class TrainTimetableService(
         var path = TimetableDatabasePath.Resolve(environment, version);
         if (!File.Exists(path)) return null;
 
-        return await OpenConnectionAsync(path, cancellationToken);
+        var connection = await OpenConnectionAsync(path, cancellationToken);
+        bool indexed;
+        try
+        {
+            indexed = await EnsureIndexAsync(version, cancellationToken);
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+
+        if (!indexed) return new VersionConnection(connection, indexed: false);
+
+        try
+        {
+            await using var attach = connection.CreateCommand();
+            attach.CommandText = "ATTACH DATABASE @path AS idx";
+            attach.Parameters.AddWithValue(
+                "@path",
+                TimetablePairsIndex.ResolvePath(environment, version));
+            await attach.ExecuteNonQueryAsync(cancellationToken);
+            return new VersionConnection(connection, indexed: true);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(
+                exception,
+                "Failed to attach historical timetable pairs index for {Version}; " +
+                "falling back to inline normalization.",
+                version);
+            _readyIndexes.TryRemove(version, out _);
+            _unavailableIndexes.TryAdd(version, 0);
+            return new VersionConnection(connection, indexed: false);
+        }
     }
 
     private static async Task<SqliteConnection> OpenConnectionAsync(
@@ -784,13 +905,24 @@ public sealed class TrainTimetableService(
             DataSource = databasePath,
             Mode = SqliteOpenMode.ReadOnly,
             Cache = SqliteCacheMode.Shared,
+            // 查询连接每次都会 ATTACH 号对索引；池化复用会让同名 idx 还挂着，
+            // 再次 ATTACH 报「database idx is already in use」，也容易占住文件句柄。
+            Pooling = false,
         }.ToString();
         var connection = new SqliteConnection(connectionString);
         await connection.OpenAsync(cancellationToken);
         return connection;
     }
 
-    private static string WithPairs(string body) => $"WITH {PairsCte}{body}";
+    private sealed class VersionConnection(SqliteConnection connection, bool indexed)
+        : IAsyncDisposable
+    {
+        public SqliteConnection Connection { get; } = connection;
+        public string PairsTable => indexed ? "idx.pairs" : "pairs";
+        public string PlainPrefix => indexed ? string.Empty : $"WITH {PairsCte}\n";
+        public string CteChainPrefix => indexed ? "WITH " : $"WITH {PairsCte},\n";
+        public ValueTask DisposeAsync() => Connection.DisposeAsync();
+    }
 
     /// <summary>版本号形如 2003.11.25。</summary>
     public static bool IsValidVersion(string? version) =>

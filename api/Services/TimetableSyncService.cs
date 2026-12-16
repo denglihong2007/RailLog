@@ -380,10 +380,13 @@ public sealed class TimetableSyncService(
                 downloadPath, release.Version, cancellationToken);
             // 校验通过才换名，查询服务不会读到半个文件（同目录 rename 是原子的）。
             File.Move(downloadPath, finalPath, overwrite: true);
+            timetables.InvalidateVersionIndex(release.Version);
             logger.LogInformation(
                 "Synced historical timetable version {Version} to {Path}.",
                 release.Version,
                 finalPath);
+            // 号对索引由同步侧提前建好，当天第一个查询不用再等冷构建。
+            await timetables.PrepareIndexAsync(release.Version, cancellationToken);
         }
         finally
         {
