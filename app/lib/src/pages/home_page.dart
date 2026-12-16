@@ -6,6 +6,7 @@ import 'package:raillog/src/models/dashboard_unlock_entry.dart';
 import 'package:raillog/src/models/partner_advertisement.dart';
 import 'package:raillog/src/models/public_user_dashboard.dart';
 import 'package:raillog/src/models/railway_bureau.dart';
+import 'package:raillog/src/models/seat_statistics.dart';
 import 'package:raillog/src/models/trip_dashboard_stats.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
@@ -14,7 +15,7 @@ import 'package:raillog/src/pages/achievement_requirements_page.dart';
 import 'package:raillog/src/pages/achievement_unlock_trips_page.dart';
 import 'package:raillog/src/pages/auth_page.dart';
 import 'package:raillog/src/pages/dashboard_unlocks_page.dart';
-import 'package:raillog/src/pages/more_statistics_page.dart';
+import 'package:raillog/src/pages/seat_statistics_page.dart';
 import 'package:raillog/src/pages/notifications_page.dart';
 import 'package:raillog/src/pages/partner_applications_page.dart';
 import 'package:raillog/src/pages/search_page.dart';
@@ -2695,6 +2696,9 @@ class _StatsGrid extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final seatClassCount = SeatStatistics.fromTrips(
+      stats.allTrips,
+    ).seatClasses.length;
     final footprintCards = [
       _Metric(
         '乘坐线路',
@@ -2814,12 +2818,13 @@ class _StatsGrid extends StatelessWidget {
       _Metric(
         '坐席统计',
         Icons.event_seat_outlined,
+        value: '$seatClassCount',
         onTap: stats.tripCount == 0
             ? null
             : () async {
                 final changed = await Navigator.of(context).push<bool>(
                   m3PageRoute(
-                    builder: (_) => MoreStatisticsPage(
+                    builder: (_) => SeatStatisticsPage(
                       trips: stats.allTrips,
                       openTrip: openTrip,
                     ),

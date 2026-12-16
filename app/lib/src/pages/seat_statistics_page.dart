@@ -12,8 +12,8 @@ typedef _OpenTrips =
 /// 铁路足迹区块的「坐席统计」：席别、坐席与铺位。
 ///
 /// 数据全部来自本地行程记录，不请求后端。
-class MoreStatisticsPage extends StatelessWidget {
-  const MoreStatisticsPage({super.key, required this.trips, this.openTrip});
+class SeatStatisticsPage extends StatelessWidget {
+  const SeatStatisticsPage({super.key, required this.trips, this.openTrip});
 
   final List<DashboardTripEntry> trips;
   final TripEntryOpener? openTrip;
@@ -25,7 +25,7 @@ class MoreStatisticsPage extends StatelessWidget {
         _openTrips(context, title, trips);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('更多统计')),
+      appBar: AppBar(title: const Text('坐席统计')),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
