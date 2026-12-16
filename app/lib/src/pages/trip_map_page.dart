@@ -47,6 +47,11 @@ class _TripMapPageState extends State<TripMapPage> {
   DateTimeRange? _customRange;
   bool _colorByRoute = MapSettings.instance.colorByRoute;
 
+  TripMapSourceData? _builtSource;
+  String? _builtRangeKey;
+  bool? _builtColorByRoute;
+  TripMapData? _builtData;
+
   @override
   void initState() {
     super.initState();
@@ -134,28 +139,7 @@ class _TripMapPageState extends State<TripMapPage> {
 
         final range = _selectedRange();
         final source = snapshot.data!;
-        final focusedTripIds = widget.focusedTripIds;
-        final trips = focusedTripIds == null
-            ? source.trips
-            : source.trips
-                  .where((trip) => focusedTripIds.contains(trip.id))
-                  .toList(growable: false);
-        var data = TripMapService.buildData(
-          trips,
-          source.coordinates,
-          journeyStations: source.journeyStations,
-          tracks: source.tracks,
-          // 按线路着色时不能跨线合并，否则一条跨线行程会被涂成同一种颜色。
-          mergeAcrossLines: !MapSettings.instance.colorByRoute,
-          start: range?.start,
-          endExclusive: range == null
-              ? null
-              : DateTime(range.end.year, range.end.month, range.end.day + 1),
-        );
-        final focusedLineName = widget.focusedLineName;
-        if (focusedLineName != null) {
-          data = TripMapService.retainLine(data, focusedLineName);
-        }
+        final data = _resolveData(source, range);
         return Column(
           children: [
             _FilterBar(
@@ -177,6 +161,46 @@ class _TripMapPageState extends State<TripMapPage> {
       },
     ),
   );
+
+  TripMapData _resolveData(TripMapSourceData source, DateTimeRange? range) {
+    final rangeKey = range == null
+        ? ''
+        : '${range.start.microsecondsSinceEpoch}:${range.end.microsecondsSinceEpoch}:${widget.focusedTripIds?.length ?? -1}:${widget.focusedTripIds?.map((id) => id).join(',') ?? ''}:${widget.focusedLineName ?? ''}';
+    final cached = _builtData;
+    if (cached != null &&
+        identical(source, _builtSource) &&
+        rangeKey == _builtRangeKey &&
+        _colorByRoute == _builtColorByRoute) {
+      return cached;
+    }
+    final focusedTripIds = widget.focusedTripIds;
+    final trips = focusedTripIds == null
+        ? source.trips
+        : source.trips
+              .where((trip) => focusedTripIds.contains(trip.id))
+              .toList(growable: false);
+    var data = TripMapService.buildData(
+      trips,
+      source.coordinates,
+      journeyStations: source.journeyStations,
+      tracks: source.tracks,
+      // 按线路着色时不能跨线合并，否则一条跨线行程会被涂成同一种颜色。
+      mergeAcrossLines: !_colorByRoute,
+      start: range?.start,
+      endExclusive: range == null
+          ? null
+          : DateTime(range.end.year, range.end.month, range.end.day + 1),
+    );
+    final focusedLineName = widget.focusedLineName;
+    if (focusedLineName != null) {
+      data = TripMapService.retainLine(data, focusedLineName);
+    }
+    _builtSource = source;
+    _builtRangeKey = rangeKey;
+    _builtColorByRoute = _colorByRoute;
+    _builtData = data;
+    return data;
+  }
 
   DateTimeRange? _selectedRange() {
     final now = DateTime.now();

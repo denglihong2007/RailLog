@@ -17,7 +17,7 @@ class RailTrackIndex {
   /// 空索引：查任何段都返回 null，绘制退回站间直线。
   const RailTrackIndex.empty() : _tracks = const {};
 
-  final Map<String, List<List<double>>> _tracks;
+  final Map<String, _TrackEntry> _tracks;
 
   int get length => _tracks.length;
 
@@ -29,14 +29,14 @@ class RailTrackIndex {
   /// `from→to` 的点列（首尾各补一个站坐标），于是画成「站间直线 + 倒着走的真轨 +
   /// 站间直线」的往返折返，地图上就是真轨旁边多出一条直线。
   List<List<double>>? findOriented(String routeName, String from, String to) {
-    final forward = _tracks[trackKeyOf(routeName, from, to)];
+    final forward = _tracks[trackKeyOf(routeName, from, to)]?.decode();
     if (forward != null) return forward;
-    final backward = _tracks[trackKeyOf(routeName, to, from)];
+    final backward = _tracks[trackKeyOf(routeName, to, from)]?.decode();
     return backward?.reversed.toList();
   }
 
   static RailTrackIndex fromBatches(List<Map<String, Object?>> rows) {
-    final tracks = <String, List<List<double>>>{};
+    final tracks = <String, _TrackEntry>{};
     for (final row in rows) {
       final routeName = row['route_name']?.toString() ?? '';
       final from = row['from_station']?.toString() ?? '';
@@ -45,15 +45,9 @@ class RailTrackIndex {
       if (routeName.isEmpty || from.isEmpty || to.isEmpty || blob is! List<int>) {
         continue;
       }
-      try {
-        final points = _decodePolyline(blob);
-        if (points.length < 2) continue;
-        tracks[trackKeyOf(routeName, from, to)] = points;
-      } on FormatException {
-        continue; // 单条数据损坏不影响其余折线
-      } on TypeError {
-        continue; // 结构不是 [[lat, lon], ...] 时同样跳过
-      }
+      // 数据库里 6000 多条折线压缩后共 2.4 MB，解压 + JSON 解析全部做一遍
+      // 会让首屏地图白白等上一段；这里只保留压缩字节，真正画到某一段时再解码。
+      tracks[trackKeyOf(routeName, from, to)] = _TrackEntry(blob);
     }
     return RailTrackIndex._(tracks);
   }
@@ -65,6 +59,35 @@ class RailTrackIndex {
       for (final point in decoded as List<dynamic>)
         [for (final value in point as List<dynamic>) (value as num).toDouble()],
     ];
+  }
+}
+
+/// 单条折线的延迟解码缓存：坏数据只尝试一次，成功后再查直接复用。
+class _TrackEntry {
+  _TrackEntry(this._blob);
+
+  final List<int> _blob;
+  List<List<double>>? _points;
+  bool _failed = false;
+
+  List<List<double>>? decode() {
+    final cached = _points;
+    if (cached != null) return cached;
+    if (_failed) return null;
+    try {
+      final points = RailTrackIndex._decodePolyline(_blob);
+      if (points.length < 2) {
+        _failed = true;
+        return null;
+      }
+      return _points = points;
+    } on FormatException {
+      _failed = true;
+      return null;
+    } on TypeError {
+      _failed = true;
+      return null;
+    }
   }
 }
 
@@ -176,7 +199,6 @@ class RailTrackService {
     await Directory(databasesPath).create(recursive: true);
     await File(databasePath).writeAsBytes(
       data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
-      flush: true,
     );
 
     final database = await openDatabase(databasePath, readOnly: true);

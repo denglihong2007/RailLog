@@ -535,6 +535,35 @@ void main() {
       );
       expect(track, isNull);
     });
+
+    test('坏折线在查询时跳过，并继续尝试反向键', () {
+      final tracks = RailTrackIndex.fromBatches([
+        {
+          'route_name': '京沪高速线',
+          'from_station': '北京南',
+          'to_station': '廊坊',
+          'polyline': [1, 2, 3],
+        },
+        {
+          'route_name': '京沪高速线',
+          'from_station': '廊坊',
+          'to_station': '北京南',
+          'polyline': gzip.encode(
+            utf8.encode(
+              jsonEncode([
+                [39.52, 116.7],
+                [39.865, 116.378],
+              ]),
+            ),
+          ),
+        },
+      ]);
+
+      final points = tracks.findOriented('京沪高速线', '北京南', '廊坊');
+      expect(points, hasLength(2));
+      expect(points!.first, [39.865, 116.378]);
+      expect(points.last, [39.52, 116.7]);
+    });
   });
 
   group('TripMapService polyline injection', () {
@@ -1139,6 +1168,70 @@ void main() {
     // 彩线复刻动画地图的描边：白色衬底 7px，彩色线芯 4px。
     expect(html, contains("strokeColor: '#FFFFFF'"));
     expect(html, contains('strokeWeight: 7'));
+    // 按线路着色不用 Loca 脉冲图层，也不必下载 loca.js。
+    expect(html, isNot(contains('/api/amap/sdk/loca.js')));
+  });
+
+  test('车次按紧凑数组下发，坐标只保留 6 位小数', () {
+    final route = TripMapRoute(
+      name: '北京站 - 上海虹桥站',
+      entries: [
+        TripMapRouteEntry(
+          trainNumber: 'G1',
+          departureDate: DateTime(2026, 1, 1),
+          direction: TripMapDirection.direction1,
+          tripId: 11,
+          ticketId: 22,
+        ),
+      ],
+      fromStation: '北京站',
+      toStation: '上海虹桥站',
+      fromCoordinate: StationCoordinate(latitude: 39.9, longitude: 116.4),
+      toCoordinate: StationCoordinate(latitude: 31.2, longitude: 121.3),
+      points: [
+        StationCoordinate(latitude: 39.9, longitude: 116.4),
+        StationCoordinate(latitude: 31.2, longitude: 121.3),
+      ],
+    );
+    final html = buildAmapHtml(
+      [route],
+      darkMode: false,
+      backgroundColor: '#FFFFFF',
+      showStationMarkers: true,
+      endpoints: [
+        TripMapEndpoint(
+          station: '北京站',
+          coordinate: StationCoordinate(latitude: 39.9, longitude: 116.4),
+          entries: route.entries,
+        ),
+      ],
+    );
+
+    expect(html, contains('const hydrateEntries ='));
+    expect(html, contains('route.entries = hydrateEntries(route.entries);'));
+    expect(
+      html,
+      contains('endpoint.entries = hydrateEntries(endpoint.entries);'),
+    );
+    final match = RegExp(r'const routes = (.+);\n').firstMatch(html);
+    expect(match, isNotNull);
+    final routes = jsonDecode(match!.group(1)!) as List<dynamic>;
+    final encoded = routes.single as Map<String, dynamic>;
+    expect(encoded['entries'], [
+      ['G1', '2026-01-01', 0, 11, 22],
+    ]);
+    for (final point in encoded['coordinates'] as List<dynamic>) {
+      for (final value in point as List<dynamic>) {
+        final text = (value as num).toString();
+        final dot = text.indexOf('.');
+        if (dot >= 0) {
+          expect(text.length - dot - 1, lessThanOrEqualTo(6), reason: text);
+        }
+      }
+    }
+    // 脚本需要先并行加载再初始化，且并行下载保持执行顺序。
+    expect(html, contains('Promise.all(mapScriptUrls.map(loadMapScript))'));
+    expect(html, contains('element.async = false;'));
   });
 
   group('buildAmapHtml 生成的脚本', () {

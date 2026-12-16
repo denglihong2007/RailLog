@@ -229,8 +229,17 @@ class StationCoordinateIndex {
 
   final Map<String, StationCoordinate> _coordinates;
 
+  // coordinates.csv 与 rail_tracks.db 在 App 生命周期内都是只读的内置数据，
+  // 主页、全量地图、行程详情每次打开都会构建同一份索引。缓存解析结果与最近一次
+  // 合并结果，避免反复解析 7000 行 CSV、重复做归一化与删除。
+  static String? _csvCacheCsv;
+  static Map<String, StationCoordinate>? _csvCacheMap;
+  static Map<String, List<double>>? _resultSource;
+  static String? _resultCsv;
+  static StationCoordinateIndex? _resultIndex;
+
   factory StationCoordinateIndex.fromCsv(String csv) =>
-      StationCoordinateIndex._(_parseCsv(csv));
+      StationCoordinateIndex._(_parseCsvCached(csv));
 
   /// 管线（rail_tracks.db 的 `stations` 表）为权威，coordinates.csv 只补它没有的站。
   ///
@@ -258,8 +267,16 @@ class StationCoordinateIndex {
     Map<String, List<double>> resolvedStations,
     String csv,
   ) {
-    final coordinates = _parseCsv(csv);
-    final explicitlyUnknown = <String>[];
+    final cached = _resultIndex;
+    if (cached != null &&
+        identical(resolvedStations, _resultSource) &&
+        identical(csv, _resultCsv)) {
+      return cached;
+    }
+    final coordinates = Map<String, StationCoordinate>.of(
+      _parseCsvCached(csv),
+    );
+    final explicitlyUnknown = <String>{};
     for (final entry in resolvedStations.entries) {
       final values = entry.value;
       if (values.isEmpty) {
@@ -285,11 +302,30 @@ class StationCoordinateIndex {
     // 删掉所有归一化后与它同属一个站的键，而不是只删同名的那个：同一个站可能以
     // 多种写法进了索引（CSV 一行「永乐」、OSM 节点叫「永乐站」），留着另一种写法
     // 就等于这个站没被舍去，错坐标照旧画到地图上。
-    for (final unknown in explicitlyUnknown) {
-      coordinates.removeWhere((key, _) => _stationKeys(key).contains(unknown));
+    if (explicitlyUnknown.isNotEmpty) {
+      coordinates.removeWhere(
+        (key, _) => _stationKeys(key).any(explicitlyUnknown.contains),
+      );
     }
-    return StationCoordinateIndex._(coordinates);
+    final result = StationCoordinateIndex._(coordinates);
+    _resultSource = resolvedStations;
+    _resultCsv = csv;
+    _resultIndex = result;
+    return result;
   }
+
+  static Map<String, StationCoordinate> _parseCsvCached(String csv) {
+    final cached = _csvCacheMap;
+    if (cached != null && identical(csv, _csvCacheCsv)) return cached;
+    final parsed = _parseCsv(csv);
+    _csvCacheCsv = csv;
+    _csvCacheMap = parsed;
+    return parsed;
+  }
+
+  static final RegExp _annotationSuffix = RegExp(r'\s*\([^)]*\)\s*$');
+  static final RegExp _stationSuffix = RegExp(r'(火车站|站)$');
+  static final RegExp _whitespace = RegExp(r'\s+');
 
   static Map<String, StationCoordinate> _parseCsv(String csv) {
     final coordinates = <String, StationCoordinate>{};
@@ -601,6 +637,18 @@ String buildAmapHtml(
   int zoomCooldownMs = 1500,
 }) {
   final apiBaseUrl = ApiClient.baseUrl.replaceFirst(RegExp(r'/+$'), '');
+  // 同一坐标会被多段线路、站点标记与动画时间轴反复引用（尤其是取自车站索引的
+  // 那些实例），按对象身份缓存坐标转换；同时把精度收拢到 6 位小数（约 0.1 米），
+  // 既够画铁轨，又能把整份 HTML 里的坐标文本缩掉近一半。
+  final positionCache = <StationCoordinate, List<double>>{};
+  List<double> amapPosition(StationCoordinate coordinate) {
+    final cached = positionCache[coordinate];
+    if (cached != null) return cached;
+    final value = _roundedAmapPosition(coordinate);
+    positionCache[coordinate] = value;
+    return value;
+  }
+
   // 要素名全是 ASCII，不必像 routeJson 那样做尖括号转义。
   final featuresJson = jsonEncode(detailLevel.features);
   final routeJson = jsonEncode(
@@ -611,24 +659,16 @@ String buildAmapHtml(
             'lineName': route.lineName,
             'color': route.color,
             'direction': route.direction.name,
-            'entries': route.entries
-                .map(
-                  (entry) => {
-                    'trainNumber': entry.trainNumber,
-                    'departureDate': _dateOnly(entry.departureDate),
-                    'direction': entry.direction.name,
-                    'tripId': entry.tripId,
-                    'ticketId': entry.ticketId,
-                  },
-                )
-                .toList(),
+            'entries': route.entries.map(_entryPayload).toList(),
             'fromStation': route.fromStation,
             'toStation': route.toStation,
-            'fromPosition': route.fromCoordinate?.amapPosition,
-            'toPosition': route.toCoordinate?.amapPosition,
-            'coordinates': route.points
-                .map((point) => point.amapPosition)
-                .toList(),
+            'fromPosition': route.fromCoordinate == null
+                ? null
+                : amapPosition(route.fromCoordinate!),
+            'toPosition': route.toCoordinate == null
+                ? null
+                : amapPosition(route.toCoordinate!),
+            'coordinates': route.points.map(amapPosition).toList(),
           },
         )
         .toList(),
@@ -640,18 +680,9 @@ String buildAmapHtml(
             ..sort((a, b) => b.departureDate.compareTo(a.departureDate));
           return {
             'station': endpoint.station,
-            'position': endpoint.coordinate.amapPosition,
+            'position': amapPosition(endpoint.coordinate),
             'visits': endpoint.visits,
-            'entries': [
-              for (final entry in entries)
-                {
-                  'trainNumber': entry.trainNumber,
-                  'departureDate': _dateOnly(entry.departureDate),
-                  'direction': entry.direction.name,
-                  'tripId': entry.tripId,
-                  'ticketId': entry.ticketId,
-                },
-            ],
+            'entries': [for (final entry in entries) _entryPayload(entry)],
           };
         })
         .toList(),
@@ -683,7 +714,7 @@ String buildAmapHtml(
             for (final stop in animation.stops)
               {
                 'name': stop.name,
-                'position': stop.coordinate.amapPosition,
+                'position': amapPosition(stop.coordinate),
                 'time': stop.time.millisecondsSinceEpoch,
                 'arrival': stop.arrival?.millisecondsSinceEpoch,
                 'departure': stop.departure?.millisecondsSinceEpoch,
@@ -701,7 +732,7 @@ String buildAmapHtml(
                 'end': move.end.millisecondsSinceEpoch,
                 'color': move.color,
                 'line': move.lineName,
-                'path': [for (final point in move.points) point.amapPosition],
+                'path': [for (final point in move.points) amapPosition(point)],
               },
           ],
         }).replaceAll('<', r'\u003c');
@@ -822,6 +853,12 @@ String buildAmapHtml(
   final playbackScript = animation == null
       ? ''
       : _buildAnimationScript(animationJson, playback);
+  // 脉冲图层只在非按线路着色且确有线路时才用，按线路着色（例如单趟行程详情）
+  // 不必下载 loca.js；脚本并行下载、按顺序执行可以少等一个来回。
+  final usesLoca = !colorByRoute && routes.isNotEmpty;
+  final locaScriptEntry = usesLoca
+      ? ",\n      '$apiBaseUrl/api/amap/sdk/loca.js'"
+      : '';
   // 主页地图的面板会盖住大部分底图，左上角的图例既挤又没意义。
   final legendMarkup = showLegend
       ? '''<div class="map-legend" aria-hidden="true">
@@ -873,10 +910,38 @@ $animationCss$playbackThemeCss  </style>
 </head>
 <body>
   <div id="map"></div>
-$animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></script>
-  <script src="$apiBaseUrl/api/amap/sdk/loca.js"></script>
-  <script>
+$animationMarkup  $legendMarkup<script>
+    // 两份 SDK 并行下载、按顺序执行：loca 依赖 maps 定义的全局 AMap。
+    // 动态脚本设 async=false 时，下载可以并发，执行仍按插入顺序。
+    const mapScriptUrls = [
+      '$apiBaseUrl/api/amap/sdk/maps.js'$locaScriptEntry
+    ];
+    const loadMapScript = (url) => new Promise((resolve, reject) => {
+      const element = document.createElement('script');
+      element.src = url;
+      element.async = false;
+      element.onload = () => resolve();
+      element.onerror = () => reject(new Error('地图脚本加载失败'));
+      document.head.appendChild(element);
+    });
+    Promise.all(mapScriptUrls.map(loadMapScript)).then(() => {
     const routes = $routeJson;
+    // 车次数据按紧凑数组传输（全量地图里同一趟车会出现在沿途每一段与端点上，
+    // 对象形式的重复键名占了大半体积），进页面后还原成具名字段。
+    const hydrateEntry = (entry) => Array.isArray(entry)
+      ? {
+          trainNumber: entry[0],
+          departureDate: entry[1],
+          direction: entry[2] === 0 ? 'direction1' : 'direction2',
+          tripId: entry[3],
+          ticketId: entry[4]
+        }
+      : entry;
+    const hydrateEntries = (entries) =>
+      Array.isArray(entries) ? entries.map(hydrateEntry) : entries;
+    routes.forEach((route) => {
+      route.entries = hydrateEntries(route.entries);
+    });
     // 按线路着色的实线折线收在这里，动画开始后要把它们压暗，让「已走过」的高亮
     // 折线更醒目。
     const routePolylines = [];
@@ -931,7 +996,8 @@ $animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></
       // 底图的地名和 POI 默认在 PC 上会悬停高亮、看着像能点，但点了什么也不会发生
       // （我们的点击处理全在自绘的折线上）。关掉，免得空欢喜。
       isHotspot: false,
-      viewMode: '3D',
+      // 二维模式省掉 3D 视角的倾斜渲染，WebView 里滚动、缩放更轻。
+      viewMode: '2D',
       resizeEnable: true,
       zoomEnable: true,
       scrollWheel: true,
@@ -1066,6 +1132,25 @@ $animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></
         });
         loca.add(lines);
         loca.animate.start();
+        // 应用切到后台或页面不可见时停掉脉冲动画的帧循环，回来再续上，
+        // 免得 WebView 在后台空转耗电。
+        let locaPaused = false;
+        document.addEventListener('visibilitychange', () => {
+          const hidden = document.hidden;
+          if (hidden === locaPaused) return;
+          locaPaused = hidden;
+          try {
+            if (hidden) {
+              if (typeof loca.animate.pause === 'function') loca.animate.pause();
+              else loca.animate.stop();
+            } else {
+              if (typeof loca.animate.resume === 'function') loca.animate.resume();
+              else loca.animate.start();
+            }
+          } catch (error) {
+            console.error(error);
+          }
+        });
       }
 
       // 有 id 才能跳到行程详情：自己的行程用本地 id，他人主页的公开行程用
@@ -1171,6 +1256,9 @@ $animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></
       map.add(hitLines);
 
       ${showStationMarkers ? '''const endpoints = $endpointJson;
+      endpoints.forEach((endpoint) => {
+        endpoint.entries = hydrateEntries(endpoint.entries);
+      });
       const endpointMaxVisits = endpoints.reduce(
         (max, endpoint) => Math.max(max, Number(endpoint.visits) || 1), 1);
       // 车站圆点沿用动画地图的外观，直径随「始发/终到」次数按对数增长，
@@ -1259,7 +1347,10 @@ $animationMarkup  $legendMarkup<script src="$apiBaseUrl/api/amap/sdk/maps.js"></
       setTimeout(fitRoute, 200);
       window.addEventListener('resize', fitRoute);
     }
-$playbackScript  </script>
+$playbackScript    }).catch((error) => {
+      console.error(error);
+    });
+  </script>
 </body>
 </html>''';
 }
@@ -1357,38 +1448,65 @@ String _buildAnimationScript(String animationJson, bool playback) =>
 
       const slicePath = (move, distance) => {
         if (distance <= 0 || !move.path.length) return [];
-        if (distance >= move.length) return move.path.slice();
-        const path = [move.path[0]];
-        for (let index = 1; index < move.path.length; index++) {
-          if (move.cumulative[index] <= distance) {
-            path.push(move.path[index]);
-            continue;
-          }
-          const segment = move.cumulative[index] - move.cumulative[index - 1];
-          const ratio = segment > 0 ? (distance - move.cumulative[index - 1]) / segment : 0;
-          path.push([
-            move.path[index - 1][0] + (move.path[index][0] - move.path[index - 1][0]) * ratio,
-            move.path[index - 1][1] + (move.path[index][1] - move.path[index - 1][1]) * ratio
-          ]);
-          break;
+        const last = move.path.length - 1;
+        // 累计里程可能比被下限夹过的 move.length 略小（极短区间），走到头就
+        // 直接返回整段，别让后面的插值外推出去。
+        if (last === 0 || distance >= move.cumulative[last]) return move.path.slice();
+        // 累计里程单调递增：二分定位所在段，长区间不再从起点逐点扫一遍。
+        let low = 1;
+        let high = last;
+        while (low < high) {
+          const mid = (low + high) >> 1;
+          if (move.cumulative[mid] <= distance) low = mid + 1;
+          else high = mid;
         }
+        const index = low;
+        const path = move.path.slice(0, index);
+        const segment = move.cumulative[index] - move.cumulative[index - 1];
+        const ratio = segment > 0 ? (distance - move.cumulative[index - 1]) / segment : 0;
+        path.push([
+          move.path[index - 1][0] + (move.path[index][0] - move.path[index - 1][0]) * ratio,
+          move.path[index - 1][1] + (move.path[index][1] - move.path[index - 1][1]) * ratio
+        ]);
         return path;
       };
+      // 每帧跟随只需要当前位置这一个点：直接二分插值，不构造整段前缀数组。
       const pointAt = (move, distance) => {
-        const path = slicePath(move, distance);
-        return path.length ? path[path.length - 1] : move.path[0];
+        if (!move.path.length) return null;
+        const last = move.path.length - 1;
+        if (distance <= 0 || last === 0) return move.path[0];
+        if (distance >= move.cumulative[last]) return move.path[last];
+        let low = 1;
+        let high = last;
+        while (low < high) {
+          const mid = (low + high) >> 1;
+          if (move.cumulative[mid] <= distance) low = mid + 1;
+          else high = mid;
+        }
+        const index = low;
+        const segment = move.cumulative[index] - move.cumulative[index - 1];
+        const ratio = segment > 0 ? (distance - move.cumulative[index - 1]) / segment : 0;
+        return [
+          move.path[index - 1][0] + (move.path[index][0] - move.path[index - 1][0]) * ratio,
+          move.path[index - 1][1] + (move.path[index][1] - move.path[index - 1][1]) * ratio
+        ];
       };
       const bearingAt = (move, distance) => {
-        for (let index = 1; index < move.path.length; index++) {
-          if (move.cumulative[index] < distance && index < move.path.length - 1) continue;
-          const from = move.path[index - 1];
-          const to = move.path[index];
-          const dLat = toRadians(to[1] - from[1]);
-          const dLng = toRadians(to[0] - from[0]);
-          const lat = toRadians((from[1] + to[1]) / 2);
-          return Math.atan2(dLng * Math.cos(lat), dLat) * 180 / Math.PI;
+        if (move.path.length < 2) return 0;
+        let low = 1;
+        let high = move.path.length - 1;
+        while (low < high) {
+          const mid = (low + high) >> 1;
+          if (move.cumulative[mid] < distance && mid < move.path.length - 1) low = mid + 1;
+          else high = mid;
         }
-        return 0;
+        const index = low;
+        const from = move.path[index - 1];
+        const to = move.path[index];
+        const dLat = toRadians(to[1] - from[1]);
+        const dLng = toRadians(to[0] - from[0]);
+        const lat = toRadians((from[1] + to[1]) / 2);
+        return Math.atan2(dLng * Math.cos(lat), dLat) * 180 / Math.PI;
       };
 
       const findState = (timeMs) => {
@@ -2133,6 +2251,8 @@ String _buildAnimationScript(String animationJson, bool playback) =>
       let lastSliderPos = -1;
       let lastStatusText = null;
       let lastColor = null;
+      let lastTrainPosition = null;
+      let lastTrainAngle = null;
       const setStatus = (text) => {
         if (text === lastStatusText) return;
         lastStatusText = text;
@@ -2184,7 +2304,13 @@ String _buildAnimationScript(String animationJson, bool playback) =>
             applyDrawn(traveled[index], moves[index], distance);
           }
         }
-        trainMarker.setPosition(state.position);
+        const position = state.position;
+        if (!lastTrainPosition ||
+            position[0] !== lastTrainPosition[0] ||
+            position[1] !== lastTrainPosition[1]) {
+          lastTrainPosition = position;
+          trainMarker.setPosition(position);
+        }
         const color = colorOf(state);
         if (color !== lastColor) {
           lastColor = color;
@@ -2193,7 +2319,10 @@ String _buildAnimationScript(String animationJson, bool playback) =>
           // 滑块的圆点跟着当前线路的颜色走，和分段轨道对得上。
           pbRange.style.setProperty('--thumb', color);
         }
-        trainArrow.style.transform = 'rotate(' + state.angle + 'deg)';
+        if (state.angle !== lastTrainAngle) {
+          lastTrainAngle = state.angle;
+          trainArrow.style.transform = 'rotate(' + state.angle + 'deg)';
+        }
         const clock = clockText(timeMs);
         if (clock !== lastClockText) {
           lastClockText = clock;
@@ -2242,7 +2371,9 @@ String _buildAnimationScript(String animationJson, bool playback) =>
         const delta = Math.min(speeds[speedIndex] <= 1 ? 60000 : 240, elapsed);
         lastFrameMs = frameMs;
         currentMs = Math.min(arrivalMs, currentMs + delta * speeds[speedIndex]);
-        const drawPath = frameMs - lastPathMs >= 45;
+        // 已走过折线的重绘会跨 WebView 桥替换整条几何，按 15fps 左右更新即可：
+        // 列车图标仍逐帧移动，但长区间的整条 setPath 不必每帧重传。
+        const drawPath = frameMs - lastPathMs >= 70;
         if (drawPath) lastPathMs = frameMs;
         const state = render(currentMs, drawPath);
         // 只有播放时才冒泡：拖进度条会一下子跨过很多站，逐站弹提示反而吵。
@@ -2445,8 +2576,10 @@ List<TripMapRoute> _mergeAdjacentRoutes(
   for (final route in routes) {
     if (merged.isNotEmpty) {
       final previous = merged.last;
-      final sameEntries =
-          _entryKey(previous.entries) == _entryKey(route.entries);
+      final sameEntries = _sameRouteEntries(
+        previous.entries,
+        route.entries,
+      );
       final connected = _sameCoordinate(
         previous.points.last,
         route.points.first,
@@ -2576,12 +2709,23 @@ TripMapRoute _withEntries(TripMapRoute route, List<TripMapRouteEntry> entries) {
   );
 }
 
-String _entryKey(List<TripMapRouteEntry> entries) => entries
-    .map(
-      (entry) =>
-          '${entry.trainNumber}|${entry.departureDate.toIso8601String()}|${entry.direction.name}',
-    )
-    .join(';');
+bool _sameRouteEntries(
+  List<TripMapRouteEntry> first,
+  List<TripMapRouteEntry> second,
+) {
+  if (identical(first, second)) return true;
+  if (first.length != second.length) return false;
+  for (var index = 0; index < first.length; index++) {
+    final a = first[index];
+    final b = second[index];
+    if (a.trainNumber != b.trainNumber ||
+        a.departureDate != b.departureDate ||
+        a.direction != b.direction) {
+      return false;
+    }
+  }
+  return true;
+}
 
 bool _sameCoordinate(StationCoordinate a, StationCoordinate b) =>
     a.latitude == b.latitude && a.longitude == b.longitude;
@@ -2614,6 +2758,26 @@ void _addEndpoint(
 String _dateOnly(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
+/// 地图脚本里使用的紧凑车次数组：`[车次, 日期, 方向(0/1), tripId, ticketId]`。
+///
+/// 全量地图里同一趟车会出现在沿途每一段与端点上，对象形式的重复键名占了大半体积；
+/// 进页面后由 JS 的 hydrateEntries 还原成具名字段。
+List<Object?> _entryPayload(TripMapRouteEntry entry) => [
+  entry.trainNumber,
+  _dateOnly(entry.departureDate),
+  entry.direction == TripMapDirection.direction1 ? 0 : 1,
+  entry.tripId,
+  entry.ticketId,
+];
+
+List<double> _roundedAmapPosition(StationCoordinate point) {
+  final position = point.amapPosition;
+  return [_roundCoordinate(position[0]), _roundCoordinate(position[1])];
+}
+
+double _roundCoordinate(double value) =>
+    (value * 1000000).roundToDouble() / 1000000;
+
 /// 建组用的线路名：去首尾空白、大小写不敏感（客里表里同一条线的写法并不统一）。
 String _lineKey(String routeName) => routeName.trim().toLowerCase();
 
@@ -2629,9 +2793,17 @@ Iterable<String> _stationKeys(String value) sync* {
   if (trimmed.isEmpty) return;
   yield trimmed.toLowerCase();
 
-  var normalized = trimmed.replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '');
-  normalized = normalized.replaceFirst(RegExp(r'(火车站|站)$'), '');
-  normalized = normalized.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+  var normalized = trimmed.replaceFirst(
+    StationCoordinateIndex._annotationSuffix,
+    '',
+  );
+  normalized = normalized.replaceFirst(
+    StationCoordinateIndex._stationSuffix,
+    '',
+  );
+  normalized = normalized
+      .replaceAll(StationCoordinateIndex._whitespace, '')
+      .toLowerCase();
   if (normalized.isNotEmpty) {
     yield normalized;
     // 与管线侧 _station_keys 一致：线路所 → 所（曹坊线路所 ↔ 曹坊所）。

@@ -44,21 +44,68 @@ class RouteService {
     );
   }
 
+  /// 经停站展开结果缓存：线路图只读且不变，同一趟行程（起终点与经由段相同）
+  /// 在主页地图、全量地图与行程详情里会反复展开，不必每次都再开 isolate 算一遍。
+  static final Map<String, JourneyStations> _journeyStationsCache = {};
+  static const int _journeyStationsCacheLimit = 4096;
+
+  static String _journeyStationsKey(TripRecord trip) {
+    final buffer = StringBuffer()
+      ..write(trip.fromStation)
+      ..write('\u0001')
+      ..write(trip.toStation);
+    for (final segment in trip.viaRouteSegments) {
+      buffer
+        ..write('\u0001')
+        ..write(segment.routeName)
+        ..write('\u0002')
+        ..write(segment.fromStation)
+        ..write('\u0002')
+        ..write(segment.toStation);
+    }
+    return buffer.toString();
+  }
+
   static Future<Map<String, JourneyStations>> resolveTripStations(
     Iterable<TripRecord> source,
   ) async {
     final trips = source.where((trip) => trip.isRailTrip).toList();
-    final graph = await (_graphFuture ??= _loadGraph());
-    return Isolate.run(
-      () => {
-        for (final trip in trips)
-          trip.clientId: graph.stationsForJourney(
-            trip.fromStation,
-            trip.toStation,
-            trip.viaRouteSegments,
-          ),
-      },
-    );
+    if (trips.isEmpty) return <String, JourneyStations>{};
+    final results = <String, JourneyStations>{};
+    final pending = <TripRecord>[];
+    final pendingKeys = <String>[];
+    for (final trip in trips) {
+      final key = _journeyStationsKey(trip);
+      final cached = _journeyStationsCache[key];
+      if (cached != null) {
+        results[trip.clientId] = cached;
+      } else {
+        pending.add(trip);
+        pendingKeys.add(key);
+      }
+    }
+    if (pending.isNotEmpty) {
+      final graph = await (_graphFuture ??= _loadGraph());
+      final resolved = await Isolate.run(
+        () => {
+          for (var index = 0; index < pending.length; index++)
+            pendingKeys[index]: graph.stationsForJourney(
+              pending[index].fromStation,
+              pending[index].toStation,
+              pending[index].viaRouteSegments,
+            ),
+        },
+      );
+      if (_journeyStationsCache.length + resolved.length >
+          _journeyStationsCacheLimit) {
+        _journeyStationsCache.clear();
+      }
+      _journeyStationsCache.addAll(resolved);
+      for (var index = 0; index < pending.length; index++) {
+        results[pending[index].clientId] = resolved[pendingKeys[index]]!;
+      }
+    }
+    return results;
   }
 
   static Future<RouteResolution> resolveShortestJourney(

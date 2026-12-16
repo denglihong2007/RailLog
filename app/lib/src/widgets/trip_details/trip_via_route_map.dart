@@ -102,6 +102,12 @@ class TripViaRouteMap extends StatefulWidget {
 }
 
 class _TripViaRouteMapState extends State<TripViaRouteMap> {
+  String? _cachedKey;
+  String? _cachedHtml;
+  TripRecord? _cachedTrip;
+  TripViaRouteMapBuild? _cachedBuild;
+  TripScheduleOverlay? _cachedOverlay;
+
   @override
   void initState() {
     super.initState();
@@ -119,6 +125,34 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
     if (mounted) setState(() {});
   }
 
+  String _cacheKey(ThemeData theme) {
+    final settings = MapSettings.instance;
+    final styles = widget.lineStyles
+        .map((style) => '${style.route}:${style.color.toARGB32()}')
+        .join(',');
+    final padding = (widget.fitPadding ?? const <int>[]).join(',');
+    return [
+      theme.brightness.name,
+      theme.colorScheme.surface.toARGB32(),
+      theme.colorScheme.primary.toARGB32(),
+      styles,
+      settings.detailLevel.name,
+      settings.displayMode.name,
+      settings.nonStopDisplay.name,
+      settings.followMode.name,
+      settings.autoZoom,
+      settings.initialZoom,
+      settings.originZoom,
+      settings.terminalZoom,
+      settings.junctionZoom,
+      settings.stopZoom,
+      settings.zoomTransitionMs,
+      settings.zoomCooldownMs,
+      widget.playbackBottomInset,
+      padding,
+    ].join('|');
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -134,44 +168,55 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
         ),
       );
     }
-    // 线路名对不上（例如整条经由都没记线路名）时退回第一条线路的
-    // 颜色：地图至少和简图的第一条线同色，不会另起一种配色。
-    final fallbackColor = widget.lineStyles.isNotEmpty
-        ? widget.lineStyles.first.color
-        : theme.colorScheme.primary;
-    final routes = [
-      for (final route in data.routes)
-        route.withColor(
-          _cssColor(
-            findViaRouteColor(route.lineName, widget.lineStyles) ??
-                fallbackColor,
-          ),
-        ),
-    ];
-    final fallbackCss = _cssColor(fallbackColor);
-    // 每次 build 都按当前 overlay 重算一次：改了时刻，播放条也能立刻跟着变，
-    // 不需要重新读地图数据。
-    final animation = TripAnimationService.build(
-      trip: widget.trip,
-      stationNames: build.stationNames,
-      legRouteNames: build.legRouteNames,
-      coordinates: build.coordinates,
-      tracks: build.tracks,
-      overlay: widget.overlay,
-      lineColors: {
-        for (final style in widget.lineStyles)
-          style.route: _cssColor(style.color),
-        '手动线路': fallbackCss,
-      },
-      fallbackColor: fallbackCss,
-    );
     final settings = MapSettings.instance;
-    // 静态地图只画站点与线路，不带播放器和列车图标；站点数据仍然用
-    // 同一份时间轴，所以切换模式不会丢行程、也不会重新读库。
-    final animated = settings.displayMode == MapDisplayMode.animated;
-    final map = TripMapWebView(
-      backgroundColor: theme.colorScheme.surface,
-      html: buildAmapHtml(
+    final cacheKey = _cacheKey(theme);
+    final cachedHtml = _cachedHtml;
+    // 详情页里时刻加载完成、车票设置变化等都会让整页重建，而地图输入往往没变。
+    // 重算时间轴与生成数 MB 的 HTML 都放在缓存判断之后；命中原字符串还能让
+    // WebView 跳过整页重载（缩放状态与已加载的 SDK 都不会丢）。
+    final String html;
+    if (cachedHtml != null &&
+        cacheKey == _cachedKey &&
+        identical(widget.trip, _cachedTrip) &&
+        identical(build, _cachedBuild) &&
+        identical(widget.overlay, _cachedOverlay)) {
+      html = cachedHtml;
+    } else {
+      // 线路名对不上（例如整条经由都没记线路名）时退回第一条线路的
+      // 颜色：地图至少和简图的第一条线同色，不会另起一种配色。
+      final fallbackColor = widget.lineStyles.isNotEmpty
+          ? widget.lineStyles.first.color
+          : theme.colorScheme.primary;
+      final routes = [
+        for (final route in data.routes)
+          route.withColor(
+            _cssColor(
+              findViaRouteColor(route.lineName, widget.lineStyles) ??
+                  fallbackColor,
+            ),
+          ),
+      ];
+      final fallbackCss = _cssColor(fallbackColor);
+      // 按当前 overlay 重算一次：改了时刻，播放条也能立刻跟着变，
+      // 不需要重新读地图数据。
+      final animation = TripAnimationService.build(
+        trip: widget.trip,
+        stationNames: build.stationNames,
+        legRouteNames: build.legRouteNames,
+        coordinates: build.coordinates,
+        tracks: build.tracks,
+        overlay: widget.overlay,
+        lineColors: {
+          for (final style in widget.lineStyles)
+            style.route: _cssColor(style.color),
+          '手动线路': fallbackCss,
+        },
+        fallbackColor: fallbackCss,
+      );
+      // 静态地图只画站点与线路，不带播放器和列车图标；站点数据仍然用
+      // 同一份时间轴，所以切换模式不会丢行程、也不会重新读库。
+      final animated = settings.displayMode == MapDisplayMode.animated;
+      html = buildAmapHtml(
         routes,
         darkMode: theme.brightness == Brightness.dark,
         backgroundColor: _cssColor(theme.colorScheme.surface),
@@ -199,7 +244,16 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
         zoomCooldownMs: settings.zoomCooldownMs,
         fitPadding: widget.fitPadding,
         playbackBottomInset: widget.playbackBottomInset,
-      ),
+      );
+      _cachedKey = cacheKey;
+      _cachedHtml = html;
+      _cachedTrip = widget.trip;
+      _cachedBuild = build;
+      _cachedOverlay = widget.overlay;
+    }
+    final map = TripMapWebView(
+      backgroundColor: theme.colorScheme.surface,
+      html: html,
     );
     final onOpenFullscreen = widget.onOpenFullscreen;
     if (onOpenFullscreen == null) return SizedBox.expand(child: map);

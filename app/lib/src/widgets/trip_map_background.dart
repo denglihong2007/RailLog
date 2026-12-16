@@ -55,6 +55,14 @@ class _TripMapBackgroundState extends State<TripMapBackground> {
   int _requestId = 0;
   bool _colorByRoute = MapSettings.instance.colorByRoute;
 
+  // 父级（主页、看板、拖拽面板）每帧重建时数据与设置通常都没变；把上一次的
+  // 建图结果缓存下来，别每次都把全部行程重新展开、查折线、合并区段。
+  TripMapSourceData? _builtSource;
+  Set<int>? _builtFocusedTripIds;
+  String? _builtFocusedLineName;
+  bool? _builtColorByRoute;
+  TripMapData? _builtData;
+
   @override
   void initState() {
     super.initState();
@@ -149,6 +157,26 @@ class _TripMapBackgroundState extends State<TripMapBackground> {
       );
     }
 
+    final data = _resolveData(source);
+    return TripMapCanvas(
+      data: data,
+      showLegend: widget.showLegend,
+      fitPadding: widget.fitPadding,
+      onOpenTrip: _openTrip,
+      onOpenEntity: _openEntity,
+    );
+  }
+
+  TripMapData _resolveData(TripMapSourceData source) {
+    final focusedLineName = widget.focusedLineName;
+    final cached = _builtData;
+    if (cached != null &&
+        identical(source, _builtSource) &&
+        _sameTripIdSet(widget.focusedTripIds, _builtFocusedTripIds) &&
+        focusedLineName == _builtFocusedLineName &&
+        _colorByRoute == _builtColorByRoute) {
+      return cached;
+    }
     final focused = widget.focusedTripIds;
     final trips = focused == null
         ? source.trips
@@ -160,20 +188,25 @@ class _TripMapBackgroundState extends State<TripMapBackground> {
       tracks: source.tracks,
       // 按线路着色或聚焦线路时不能跨线合并，否则一条跨线行程会被涂成同一种
       // 颜色，也会把其他线路的区段一起保留下来。
-      mergeAcrossLines: !_colorByRoute && widget.focusedLineName == null,
+      mergeAcrossLines: !_colorByRoute && focusedLineName == null,
     );
-    final focusedLineName = widget.focusedLineName;
     if (focusedLineName != null) {
       data = TripMapService.retainLine(data, focusedLineName);
     }
-    return TripMapCanvas(
-      data: data,
-      showLegend: widget.showLegend,
-      fitPadding: widget.fitPadding,
-      onOpenTrip: _openTrip,
-      onOpenEntity: _openEntity,
-    );
+    _builtSource = source;
+    _builtFocusedTripIds = focused;
+    _builtFocusedLineName = focusedLineName;
+    _builtColorByRoute = _colorByRoute;
+    _builtData = data;
+    return data;
   }
+}
+
+bool _sameTripIdSet(Set<int>? first, Set<int>? second) {
+  if (identical(first, second)) return true;
+  if (first == null || second == null) return false;
+  if (first.length != second.length) return false;
+  return first.every(second.contains);
 }
 
 int _tripSignatureOf(List<TripRecord> trips) {
