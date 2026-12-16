@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:raillog/src/models/historical_schedule_lookup.dart';
 import 'package:raillog/src/models/rolling_stock_lookup_result.dart';
 import 'package:raillog/src/models/rolling_stock_record.dart';
+import 'package:raillog/src/models/station_search.dart';
 import 'package:raillog/src/models/ticket_seat_option.dart';
 import 'package:raillog/src/models/train_distance_info.dart';
 import 'package:raillog/src/models/train_model_parser.dart';
@@ -37,6 +38,7 @@ class TrainService {
   );
   static Map<String, String> _stationCodes = const {};
   static Map<String, String> _stationCities = const {};
+  static Map<String, StationPinyinAlias> _stationPinyinAliases = const {};
   static Map<String, String> get stationCities => _stationCities;
 
   static Future<List<String>> getCityNames() async {
@@ -52,6 +54,10 @@ class TrainService {
     final codes = await initializeStationCodes();
     return codes.keys.toList()..sort();
   }
+
+  /// 车站搜索是否命中：站名包含，或 station_name.js 里的全拼 / 首字母缩写从首字母开始匹配。
+  static bool stationMatchesQuery(String station, String query) =>
+      matchesStationQuery(station, query, _stationPinyinAliases);
 
   /// 12306 车站字典的内置副本（站名 → 电报码 / 站名 → 城市）。
   ///
@@ -142,6 +148,7 @@ class TrainService {
     if (codes.isEmpty) return;
     _stationCodes = Map.unmodifiable(codes);
     _stationCities = Map.unmodifiable(parseStationCities(script));
+    _stationPinyinAliases = Map.unmodifiable(parseStationPinyinAliases(script));
   }
 
   static Future<String> _fetchStationScript() async {

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
+import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/theme/app_theme.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 
@@ -584,6 +585,7 @@ class _SegmentEditorState extends State<_SegmentEditor> {
                           isLoading: _isLoadingStations,
                           showSearchIcon: false,
                           searchAutoFocus: false,
+                          matchStationPinyin: true,
                           onSelected: _selectEndStation,
                           validator: (value) => !_routeStations.contains(value)
                               ? '请选择当前线路车站'
@@ -771,6 +773,7 @@ class _SearchPickerFormField extends StatelessWidget {
     this.isLoading = false,
     this.showSearchIcon = true,
     this.searchAutoFocus = true,
+    this.matchStationPinyin = false,
   });
 
   final String label;
@@ -782,6 +785,7 @@ class _SearchPickerFormField extends StatelessWidget {
   final bool isLoading;
   final bool showSearchIcon;
   final bool searchAutoFocus;
+  final bool matchStationPinyin;
 
   @override
   Widget build(BuildContext context) {
@@ -803,6 +807,7 @@ class _SearchPickerFormField extends StatelessWidget {
                       options: options,
                       selectedValue: field.value,
                       searchAutoFocus: searchAutoFocus,
+                      matchStationPinyin: matchStationPinyin,
                     ),
                   );
                   if (selected == null) return;
@@ -844,12 +849,14 @@ class _SearchPickerSheet extends StatefulWidget {
     required this.options,
     required this.selectedValue,
     required this.searchAutoFocus,
+    required this.matchStationPinyin,
   });
 
   final String title;
   final List<String> options;
   final String? selectedValue;
   final bool searchAutoFocus;
+  final bool matchStationPinyin;
 
   @override
   State<_SearchPickerSheet> createState() => _SearchPickerSheetState();
@@ -864,7 +871,11 @@ class _SearchPickerSheetState extends State<_SearchPickerSheet> {
     final filtered = normalizedQuery.isEmpty
         ? widget.options
         : widget.options
-              .where((option) => option.toLowerCase().contains(normalizedQuery))
+              .where(
+                (option) => widget.matchStationPinyin
+                    ? TrainService.stationMatchesQuery(option, _query)
+                    : option.toLowerCase().contains(normalizedQuery),
+              )
               .toList();
     return FractionallySizedBox(
       heightFactor: 0.78,

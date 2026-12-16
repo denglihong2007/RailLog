@@ -633,7 +633,7 @@ extension on _SearchScope {
   };
 
   String get hint => switch (this) {
-    _SearchScope.station => '输入车站名称',
+    _SearchScope.station => '输入车站名称、全拼或首字母',
     _SearchScope.route => '输入线路名称',
     _SearchScope.company => '输入承运单位名称',
     _SearchScope.rollingStock => '输入车型代码',
@@ -643,7 +643,7 @@ extension on _SearchScope {
   };
 
   String get emptyMessage => switch (this) {
-    _SearchScope.station => '输入车站名称后点击搜索',
+    _SearchScope.station => '输入车站名称、全拼或首字母后点击搜索',
     _SearchScope.route => '输入线路名称后点击搜索',
     _SearchScope.company => '输入承运单位名称后点击搜索',
     _SearchScope.rollingStock => '输入车型代码后点击搜索',

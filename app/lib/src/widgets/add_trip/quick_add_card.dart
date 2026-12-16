@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/train_schedule_stop.dart';
 import 'package:raillog/src/models/train_search_result.dart';
 import 'package:raillog/src/models/timetable_source.dart';
+import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 
@@ -435,13 +436,10 @@ class _StationPickerSheetState extends State<_StationPickerSheet> {
   String query = '';
   @override
   Widget build(BuildContext context) {
-    final normalizedQuery = query.trim().toLowerCase();
-    final filtered = normalizedQuery.isEmpty
+    final filtered = query.trim().isEmpty
         ? widget.stations
         : widget.stations
-              .where(
-                (station) => station.toLowerCase().contains(normalizedQuery),
-              )
+              .where((station) => TrainService.stationMatchesQuery(station, query))
               .toList();
     return FractionallySizedBox(
       heightFactor: 0.78,
