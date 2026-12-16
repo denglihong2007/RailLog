@@ -813,25 +813,35 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
 
   Future<void> _openMatchingTrips(DashboardUnlockEntry entry) async {
     final entityType = _entityType;
-    if (entityType != null) {
-      await openEntityPage(context, entityType, entry.name);
-      return;
-    }
     final tripIds = entry.tripIds.toSet();
     final trips = widget.allTrips
         .where((trip) => tripIds.contains(trip.id))
         .toList();
-    final changed = trips.length == 1 && widget.openTrip != null
+    // 有实体的条目也先进行程列表，实体详情收进列表右上角入口。
+    final directTrip = entityType == null && trips.length == 1;
+    final changed = directTrip && widget.openTrip != null
         ? await widget.openTrip!(context, trips.single)
         : await Navigator.of(context).push<bool>(
             m3PageRoute(
-              builder: (context) => trips.length == 1
+              builder: (pageContext) => directTrip
                   ? TripRecordDetailsPage(tripId: trips.single.id)
                   : AllTripsPage(
                       title: entry.name,
                       trips: trips,
                       showTripKindFilter: false,
                       openTrip: widget.openTrip,
+                      appBarActions: [
+                        if (entityType != null)
+                          IconButton(
+                            tooltip: '查看${entityTypeLabel(entityType)}详情',
+                            onPressed: () => openEntityPage(
+                              pageContext,
+                              entityType,
+                              entry.name,
+                            ),
+                            icon: Icon(entityTypeIcon(entityType)),
+                          ),
+                      ],
                     ),
             ),
           );

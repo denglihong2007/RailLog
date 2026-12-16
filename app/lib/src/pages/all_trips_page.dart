@@ -93,6 +93,7 @@ class AllTripsPage extends StatefulWidget {
     this.headerBuilder,
     this.selectionBarBuilder,
     this.onSelectionBlocked,
+    this.appBarActions = const [],
   });
 
   final List<DashboardTripEntry> trips;
@@ -120,6 +121,9 @@ class AllTripsPage extends StatefulWidget {
   /// 复用它做别的批量操作（如按历史时刻表重建）时，不需要另写一套列表/多选界面。
   final Widget Function(BuildContext context, TripsSelection selection)?
   selectionBarBuilder;
+
+  /// 顶栏右侧的额外入口，放在排序筛选之后；多选时隐藏。
+  final List<Widget> appBarActions;
 
   @override
   State<AllTripsPage> createState() => _AllTripsPageState();
@@ -962,6 +966,7 @@ class _AllTripsPageState extends State<AllTripsPage> {
                       child: const Icon(Icons.filter_list),
                     ),
                   ),
+                  ...widget.appBarActions,
                 ],
         ),
         bottomNavigationBar: _selectionMode
