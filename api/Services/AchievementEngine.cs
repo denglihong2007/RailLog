@@ -7373,7 +7373,7 @@ public static partial class AchievementEngine
             .GroupBy(section => section.Name, StringComparer.Ordinal)
             .Select(group => new AchievementRequirement(
                 group.Key,
-                SectionLabel(group.ToList()),
+                IntervalLabel(group.First()),
                 coverage.FirstTripByName.GetValueOrDefault(group.Key)))
             .ToList();
     }
