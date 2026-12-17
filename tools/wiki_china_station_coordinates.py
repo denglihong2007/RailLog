@@ -87,7 +87,14 @@ class MediaWikiClient:
                     time.sleep(self.delay)
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
                     return json.load(response)
-            except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                json.JSONDecodeError,
+                http.client.HTTPException,
+            ) as exc:
+                # http.client.HTTPException（IncompleteRead、RemoteDisconnected 等）
+                # 在维基限流时很常见，不接住的话整轮导出会在第一条就中断。
                 if attempt >= self.retries:
                     raise RuntimeError(f"MediaWiki API request failed: {exc}") from exc
                 time.sleep(min(2**attempt, 8))
