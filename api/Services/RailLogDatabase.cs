@@ -945,11 +945,12 @@ public sealed partial class RailLogDatabase
                 AND trip.UserId=r.UserId AND trip.DeletedAt IS NULL
             LEFT JOIN TripRecords secondTrip ON secondTrip.Id=r.SecondTripId
                 AND secondTrip.UserId=r.UserId AND secondTrip.DeletedAt IS NULL
-            WHERE r.EntityType=$type AND r.EntityKey=$key
+            WHERE lower(r.EntityType)=$type
+              AND replace(replace(lower(r.EntityKey),' ',''),'　','')=$key
             ORDER BY r.CreatedAt DESC;
             """;
-        command.Parameters.AddWithValue("$type", type);
-        command.Parameters.AddWithValue("$key", key);
+        command.Parameters.AddWithValue("$type", type.Trim().ToLowerInvariant());
+        command.Parameters.AddWithValue("$key", NormalizeEntity(key));
         var result = new List<EntityReviewResponse>();
         await using (var reader = await command.ExecuteReaderAsync())
         {
