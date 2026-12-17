@@ -62,13 +62,20 @@ class MailMimeParser {
     // 否则同一张车票会被解析两遍。
     final useHtml = htmlParts.isNotEmpty;
     final rawText = (useHtml ? htmlParts : plainParts).join('\n');
+    var text = useHtml ? htmlToText(rawText) : _normalizeText(rawText);
+    // 但 HTML 部分有可能只是摘要版（不含车票行），真正的正文在纯文本里；
+    // 这时不能把纯文本直接丢掉，否则一封邮件都解析不出车票。
+    if (useHtml && plainParts.isNotEmpty && !text.contains('次列车')) {
+      final plain = _normalizeText(plainParts.join('\n'));
+      if (plain.contains('次列车')) text = plain;
+    }
     return ParsedMailContent(
       subject: _decodeHeaderValue(headers['subject'] ?? ''),
       from: _decodeHeaderValue(headers['from'] ?? ''),
       date: _parseMailDate(headers['date'] ?? ''),
       messageId: _cleanMessageId(headers['message-id'] ?? ''),
       // 纯文本里的 <...> 是正文，不是 HTML 标签，不能当标签删掉。
-      text: useHtml ? htmlToText(rawText) : _normalizeText(rawText),
+      text: text,
     );
   }
 

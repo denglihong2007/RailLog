@@ -266,6 +266,40 @@ void main() {
       expect(order.canImport, isTrue);
     });
 
+    test('multipart/alternative 的 HTML 只是摘要时回退到纯文本', () {
+      const ticket =
+          '1.张三，2025年05月25日07:36开，安康站-西安站，C232次列车，'
+          '5车3C号，二等座，成人票，票价70.0元，电子客票。';
+      final raw = _buildEmail(
+        subject: '网上购票系统-用户支付通知',
+        contentType: 'multipart/alternative; boundary="boundary43"',
+        encoding: null,
+        body: [
+          '--boundary43',
+          'Content-Type: text/plain; charset="utf-8"',
+          'Content-Transfer-Encoding: quoted-printable',
+          '',
+          _quotedPrintable(ticket),
+          '--boundary43',
+          'Content-Type: text/html; charset="utf-8"',
+          'Content-Transfer-Encoding: quoted-printable',
+          '',
+          _quotedPrintable('<div>您已成功购票，详情请打开 App 查看。</div>'),
+          '--boundary43--',
+          '',
+        ].join('\r\n'),
+      );
+
+      final content = MailMimeParser.parse(raw);
+      final orders = TicketEmailParser.parse(
+        content.text,
+        messageId: content.messageId,
+        subject: content.subject,
+      );
+      expect(orders, hasLength(1));
+      expect(orders.single.passengerName, '张三');
+    });
+
     test('折行的 GBK 编码主题可以正确还原', () {
       final subject = gbk.encode('网上购票系统-用户支付通知');
       final raw = Uint8List.fromList(
