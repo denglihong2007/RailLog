@@ -136,6 +136,8 @@ void main() {
           '经由线路(JSON)': TextCellValue(exampleJson),
           '备注': TextCellValue('示例'),
           '分组': TextCellValue('京沪往返'),
+          // 轨记导出的文件才有这一列；AI 整理的表格留空即可，导入时按新增处理。
+          '客户端 ID': TextCellValue(''),
         };
 
         final workbook = Excel.createExcel();

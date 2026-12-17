@@ -347,6 +347,21 @@ class DbHelper {
     return maps.map((map) => TripRecord.fromMap(map)).toList();
   }
 
+  /// 按客户端 ID 查行程，包含已软删除的。
+  ///
+  /// 导入 Excel 时用它判断「是不是同一条行程」：软删除的行程也要认出来，
+  /// 否则导入会撞上 client_id 的唯一索引。
+  Future<TripRecord?> getTripByClientId(String clientId) async {
+    final db = await database;
+    final maps = await db.query(
+      'trip_records',
+      where: 'client_id = ?',
+      whereArgs: [clientId],
+      limit: 1,
+    );
+    return maps.isEmpty ? null : TripRecord.fromMap(maps.first);
+  }
+
   Future<TripRecord?> getTripById(int id) async {
     final db = await database;
     final userId = activeUserId?.call();

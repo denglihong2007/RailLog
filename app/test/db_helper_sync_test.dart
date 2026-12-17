@@ -156,6 +156,77 @@ void main() {
 
     expect((await DbHelper.instance.getTripById(id))!.groupName, isNull);
   });
+
+  test('Excel 导入按客户端 ID 匹配，不会覆盖同记录号的其他行程', () async {
+    // 本机已有一条行程，文件里的「本地记录号」和它相同，但客户端 ID 不同：
+    // 这份文件来自另一台设备，绝不能把本机这条行程改掉。
+    final localId = await DbHelper.instance.insertTrip(
+      _trip(clientId: 'local-1', notes: '本机行程'),
+    );
+
+    final workbook = Excel.createExcel();
+    final sheet = workbook['行程'];
+    sheet.appendRow([
+      ...TripExcelImportService.requiredHeaders.map(TextCellValue.new),
+      TextCellValue('客户端 ID'),
+    ]);
+    sheet.appendRow([..._importRow(localId), TextCellValue('other-device-1')]);
+
+    await TripExcelImportService.importBytes(_save(workbook));
+
+    final trips = await DbHelper.instance.getAllTrips();
+    expect(trips, hasLength(2));
+    final untouched = trips.firstWhere((trip) => trip.clientId == 'local-1');
+    expect(untouched.notes, '本机行程');
+    expect(untouched.trainNumber, 'G1');
+    final imported = trips.firstWhere(
+      (trip) => trip.clientId == 'other-device-1',
+    );
+    expect(imported.trainNumber, 'G101');
+  });
+
+  test('Excel 导入按客户端 ID 更新同一条行程', () async {
+    final localId = await DbHelper.instance.insertTrip(
+      _trip(clientId: 'same-1', notes: '旧备注'),
+    );
+
+    final workbook = Excel.createExcel();
+    final sheet = workbook['行程'];
+    sheet.appendRow([
+      ...TripExcelImportService.requiredHeaders.map(TextCellValue.new),
+      TextCellValue('备注'),
+      TextCellValue('客户端 ID'),
+    ]);
+    sheet.appendRow([
+      ..._importRow(localId),
+      TextCellValue('新备注'),
+      TextCellValue('same-1'),
+    ]);
+
+    await TripExcelImportService.importBytes(_save(workbook));
+
+    final trips = await DbHelper.instance.getAllTrips();
+    expect(trips, hasLength(1));
+    expect(trips.single.notes, '新备注');
+    expect(trips.single.trainNumber, 'G101');
+  });
+
+  test('Excel 导入遇到重复的客户端 ID 直接报错', () async {
+    final workbook = Excel.createExcel();
+    final sheet = workbook['行程'];
+    sheet.appendRow([
+      ...TripExcelImportService.requiredHeaders.map(TextCellValue.new),
+      TextCellValue('客户端 ID'),
+    ]);
+    sheet.appendRow([..._importRow(1), TextCellValue('dup-1')]);
+    sheet.appendRow([..._importRow(2), TextCellValue('dup-1')]);
+
+    await expectLater(
+      () => TripExcelImportService.importBytes(_save(workbook)),
+      throwsA(isA<TripExcelImportException>()),
+    );
+    expect(await DbHelper.instance.getAllTrips(), isEmpty);
+  });
 }
 
 List<CellValue> _importRow(int id) => [
