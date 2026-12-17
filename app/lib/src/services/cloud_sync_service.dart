@@ -201,6 +201,7 @@ class CloudSyncService extends ChangeNotifier {
 
   TripRecord _fromCloudJson(Map<String, dynamic> row) {
     final departure = row['departureTime'] as String?;
+    final viaRoutes = row['viaRoutes'];
     return TripRecord.fromMap({
       'id': 0,
       'ticket_id': row['ticketId'],
@@ -216,7 +217,10 @@ class CloudSyncService extends ChangeNotifier {
       'departure_time': departure ?? row['travelDate'],
       'arrival_time': row['arrivalTime'],
       'mileage_km': row['mileageKm'],
-      'via_route_segments': row['viaRoutes'] ?? '[]',
+      // 服务端在无有效经由时可能返回空串，空串会让 jsonDecode 抛异常。
+      'via_route_segments': viaRoutes is String && viaRoutes.trim().isNotEmpty
+          ? viaRoutes
+          : '[]',
       'seat_type': row['seatType'],
       'seat_number': row['seatNumber'],
       'price': row['price'],

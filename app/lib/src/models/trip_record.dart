@@ -136,11 +136,16 @@ class TripRecord {
   }
 
   factory TripRecord.fromMap(Map<String, dynamic> map) {
-    final List<dynamic> segmentsJson = jsonDecode(
-      map['via_route_segments'] as String,
-    );
+    // 经由线路可能缺失或是空串（服务端在无有效数据时返回空串），
+    // 直接 jsonDecode('') 会抛 FormatException，把整批读取打断。
+    final rawSegments = map['via_route_segments'] as String?;
+    final List<dynamic> segmentsJson = (rawSegments == null ||
+            rawSegments.trim().isEmpty)
+        ? const <dynamic>[]
+        : jsonDecode(rawSegments) as List<dynamic>;
     final segments = segmentsJson
-        .map((e) => ViaRouteSegment.fromJson(e as Map<String, dynamic>))
+        .whereType<Map<String, dynamic>>()
+        .map(ViaRouteSegment.fromJson)
         .toList();
 
     return TripRecord(
