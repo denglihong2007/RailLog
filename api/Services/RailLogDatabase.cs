@@ -49,6 +49,9 @@ public sealed partial class RailLogDatabase
     private const string HomeTravelGuideHotOrderCacheKey = "travel-guide-hot:order";
     private readonly string _connectionString;
     private readonly IMemoryCache _cache;
+    // 记录所有在用的排行榜缓存键。缓存体里含全站排行榜，A 用户改了行程会影响
+    // B、C……所有人看到的全站榜，所以失效时必须整批清掉，不能只删本人那一份。
+    private readonly ConcurrentDictionary<string, byte> _statisticsCacheKeys = new();
     private readonly SemaphoreSlim _statisticsLock = new(1, 1);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly TimeSpan _statisticsCacheLifetime;
@@ -2719,6 +2722,7 @@ public sealed partial class RailLogDatabase
                 return cached;
             var result = await CalculateStatisticsAsync(currentUserId);
             _cache.Set(cacheKey, result, _statisticsCacheLifetime);
+            _statisticsCacheKeys[cacheKey] = 0;
             return result;
         }
         finally
@@ -2866,12 +2870,16 @@ public sealed partial class RailLogDatabase
     /// <summary>
     /// 排行榜缓存按「查询者」分键：普通 App 请求带自己的用户 ID，
     /// 管理后台用空字符串取全局榜。任何一次行程变动都会改变全局榜，
-    /// 所以两个键要一起失效。
+    /// 所以所有在用的键要一起失效。
     /// </summary>
     private void InvalidateStatisticsCache(string? userId)
     {
         if (!string.IsNullOrEmpty(userId)) _cache.Remove(StatisticsCacheKey(userId));
-        _cache.Remove(StatisticsCacheKey(string.Empty));
+        foreach (var key in _statisticsCacheKeys.Keys)
+        {
+            _cache.Remove(key);
+            _statisticsCacheKeys.TryRemove(key, out _);
+        }
     }
 
     private void InvalidateTravelGuideHotCache() =>
