@@ -19,11 +19,11 @@ class RailGoService {
 
   static final Map<String, RailGoTrainInfo> _trainCache = {};
   static final Map<String, Future<RailGoTrainInfo>> _trainRequests = {};
-  static const Duration _minRequestInterval = Duration(milliseconds: 125);
+  static const Duration _minRequestInterval = Duration(milliseconds: 200);
   static final Stopwatch _requestClock = Stopwatch()..start();
   static Duration? _nextRequestSlot;
 
-  /// RailGo 接口限速 10 QPS；留出余量按 8 QPS（125ms 间隔）排队发出，避免刚好撞线。
+  /// RailGo 接口限速 10 QPS；留出余量按 5 QPS（200ms 间隔）排队发出，避免撞限流。
   static Future<void> _waitForRequestSlot() async {
     final now = _requestClock.elapsed;
     final slot = _nextRequestSlot;
