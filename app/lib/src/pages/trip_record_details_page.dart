@@ -170,36 +170,46 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
         final mapBuild = snapshot.connectionState == ConnectionState.done
             ? loaded?.mapBuild
             : null;
-        if (loaded != null &&
+        final showsMapLayout =
+            loaded != null &&
             mapBuild != null &&
-            mapBuild.data.routes.isNotEmpty) {
-          // 地图布局自己摆放顶栏：桌面端顶栏只占信息区，移动端作浮动组件。
-          return Scaffold(body: _buildContent(loaded));
-        }
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('行程详情'),
-            actions: [
-              if (trip != null && !widget.isReadOnly) ...[
-                IconButton(
-                  tooltip: '编辑行程',
-                  onPressed: _isDeleting ? null : () => _editTrip(trip),
-                  icon: const Icon(Icons.edit_outlined),
-                ),
-                IconButton(
-                  tooltip: '删除行程',
-                  color: Theme.of(context).colorScheme.error,
-                  onPressed: _isDeleting ? null : () => _deleteTrip(trip),
-                  icon: _isDeleting
-                      ? const AppButtonSpinner()
-                      : const Icon(Icons.delete_outline),
-                ),
-              ],
-            ],
+            mapBuild.data.routes.isNotEmpty;
+        return M3RouteEntranceGate(
+          placeholder: _buildScaffold(
+            trip,
+            const Center(child: CircularProgressIndicator()),
           ),
-          body: _buildBody(snapshot),
+          child: showsMapLayout
+              ? Scaffold(body: _buildContent(loaded))
+              : _buildScaffold(trip, _buildBody(snapshot)),
         );
       },
+    );
+  }
+
+  Widget _buildScaffold(TripRecord? trip, Widget body) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('行程详情'),
+        actions: [
+          if (trip != null && !widget.isReadOnly) ...[
+            IconButton(
+              tooltip: '编辑行程',
+              onPressed: _isDeleting ? null : () => _editTrip(trip),
+              icon: const Icon(Icons.edit_outlined),
+            ),
+            IconButton(
+              tooltip: '删除行程',
+              color: Theme.of(context).colorScheme.error,
+              onPressed: _isDeleting ? null : () => _deleteTrip(trip),
+              icon: _isDeleting
+                  ? const AppButtonSpinner()
+                  : const Icon(Icons.delete_outline),
+            ),
+          ],
+        ],
+      ),
+      body: body,
     );
   }
 
@@ -310,6 +320,7 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
   List<TimetableVersionOption> _versions = const [];
   String? _selectedVersion;
   String? _scheduleMessage;
+  bool _scheduleReady = false;
 
   TripRecord get _trip => widget.trip;
 
@@ -338,6 +349,7 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
         oldWidget.trip.updatedAt != widget.trip.updatedAt) {
       _selectedVersion = null;
       _overlay = const TripScheduleOverlay();
+      _scheduleReady = false;
       _loadScheduleTimes();
     }
   }
@@ -347,24 +359,33 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
   /// 读不到或时刻对不上时把原因留给界面提示，简图照常画。
   Future<void> _loadScheduleTimes() async {
     final requestId = ++_scheduleRequestId;
-    final versions = await TripScheduleTimeService.suggestedVersions(_trip);
-    final saved = await TripPassTimeStore.load(_trip);
-    final result = await TripScheduleTimeService.loadWithStatus(
-      _trip,
-      version: _selectedVersion,
-    );
-    if (!mounted || requestId != _scheduleRequestId) return;
-    setState(() {
-      _versions = versions;
-      _selectedVersion = result.version ?? _selectedVersion;
-      _scheduleMessage = result.message;
-      final times = result.times;
-      // 手动校准过的通过时刻压在历史时刻之上：它要参与动画时间轴。
-      _overlay = TripScheduleOverlay(
-        times: times?.withPassTimeOverrides(saved.passOverrides),
-        customTimes: saved.customTimes,
+    try {
+      final versions = await TripScheduleTimeService.suggestedVersions(_trip);
+      final saved = await TripPassTimeStore.load(_trip);
+      final result = await TripScheduleTimeService.loadWithStatus(
+        _trip,
+        version: _selectedVersion,
       );
-    });
+      if (!mounted || requestId != _scheduleRequestId) return;
+      setState(() {
+        _versions = versions;
+        _selectedVersion = result.version ?? _selectedVersion;
+        _scheduleMessage = result.message;
+        final times = result.times;
+        // 手动校准过的通过时刻压在历史时刻之上：它要参与动画时间轴。
+        _overlay = TripScheduleOverlay(
+          times: times?.withPassTimeOverrides(saved.passOverrides),
+          customTimes: saved.customTimes,
+        );
+        _scheduleReady = true;
+      });
+    } catch (_) {
+      // 时刻表读失败不能让地图一直停在占位态，仍按无时刻表绘制。
+      if (mounted && requestId == _scheduleRequestId && !_scheduleReady) {
+        setState(() => _scheduleReady = true);
+      }
+      rethrow;
+    }
   }
 
   /// 换一个数据版本：缓存按版本隔离，先清一遍再读，避免新旧版本时刻混用。
@@ -456,6 +477,32 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
     );
   }
 
+  /// 首次时刻表读完前先不挂载地图：地图 HTML 内嵌时刻动画，overlay 变化会
+  /// 重建整段 HTML 并让 WebView 整页重载，表现为地图出现后又闪一次。
+  Widget _buildMap(
+    TripViaRouteMapBuild mapBuild,
+    List<ViaRouteLineStyle> lineStyles, {
+    int playbackBottomInset = 0,
+    List<int>? fitPadding,
+    VoidCallback? onOpenFullscreen,
+  }) {
+    if (!_scheduleReady) {
+      return ColoredBox(
+        color: Theme.of(context).colorScheme.surface,
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+    return TripViaRouteMap(
+      trip: _trip,
+      mapBuild: mapBuild,
+      lineStyles: lineStyles,
+      overlay: _overlay,
+      playbackBottomInset: playbackBottomInset,
+      fitPadding: fitPadding,
+      onOpenFullscreen: onOpenFullscreen,
+    );
+  }
+
   Widget _buildWideLayout(
     BuildContext context,
     BoxConstraints constraints,
@@ -507,11 +554,9 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
         ),
         VerticalDivider(width: 1, thickness: 1, color: colors.outlineVariant),
         Expanded(
-          child: TripViaRouteMap(
-            trip: _trip,
-            mapBuild: mapBuild,
-            lineStyles: lineStyles,
-            overlay: _overlay,
+          child: _buildMap(
+            mapBuild,
+            lineStyles,
             onOpenFullscreen: () => _openFullscreenMap(mapBuild, lineStyles),
           ),
         ),
@@ -560,11 +605,9 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
           minSize: minSize,
           maxSize: maxSize,
           snapSizes: [minSize, midSize, maxSize],
-          map: TripViaRouteMap(
-            trip: _trip,
-            mapBuild: mapBuild,
-            lineStyles: lineStyles,
-            overlay: _overlay,
+          map: _buildMap(
+            mapBuild,
+            lineStyles,
             playbackBottomInset: collapsedHeight,
             fitPadding: [72, collapsedHeight + (animated ? 100 : 24), 48, 48],
           ),
