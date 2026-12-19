@@ -14,6 +14,7 @@ class Ticket12306Order {
     required this.seatName,
     required this.price,
     required this.statusText,
+    this.dedupKeyOverride,
   });
 
   final String id;
@@ -31,16 +32,21 @@ class Ticket12306Order {
   final double price;
   final String statusText;
 
+  /// 来源本身提供唯一键时使用它；车票识别没有旅客姓名等字段，需要按图片区分。
+  final String? dedupKeyOverride;
+
   /// 跨来源（订单 / 电子发票）识别同一张车票的稳定键。
-  String get dedupKey => [
-    trainCode,
-    fromStation,
-    toStation,
-    startTime.toIso8601String(),
-    passengerName,
-    coachName,
-    seatName,
-  ].join('|');
+  String get dedupKey =>
+      dedupKeyOverride ??
+      [
+        trainCode,
+        fromStation,
+        toStation,
+        startTime.toIso8601String(),
+        passengerName,
+        coachName,
+        seatName,
+      ].join('|');
 
   String get seatDisplay {
     final number = [if (coachName.isNotEmpty) '$coachName车', seatName].join();
