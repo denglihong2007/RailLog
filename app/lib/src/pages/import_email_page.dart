@@ -35,6 +35,11 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
   Set<String> _existingKeys = const {};
   bool _loadingConfig = true;
   bool _loadingTickets = false;
+  bool _loadingMore = false;
+  bool _hasMore = false;
+  String? _nextCursor;
+  int _loadedMessageCount = 0;
+  int _requestId = 0;
   bool _importing = false;
   int? _preparingPosition;
   String? _message;
@@ -82,62 +87,125 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
     if (_isConfigured) await _loadTickets();
   }
 
-  /// 读取邮箱后直接解析全部 12306 邮件，页面只保留车票卡片。
+  /// 重新读取邮箱：清空已加载的车票并从第一页开始。
   Future<void> _loadTickets() async {
     final config = _config;
     if (!_isConfigured || config == null || _loadingTickets) return;
+    final requestId = ++_requestId;
     setState(() {
       _loadingTickets = true;
+      _loadingMore = false;
+      _orders = const [];
+      _loadedMessageCount = 0;
+      _nextCursor = null;
+      _hasMore = false;
       _selectedKeys.clear();
       _existingKeys = const {};
       _message = null;
       _messageIsError = false;
     });
     try {
-      final messages = await _service.listMessages(config);
-      if (!mounted) return;
-      if (messages.isEmpty) {
-        setState(() {
-          _orders = const [];
-          _message = '近两年没有找到 12306 购票通知邮件';
-        });
-        return;
-      }
-
-      setState(() => _message = '正在解析 ${messages.length} 封 12306 邮件...');
-      final batches = await _service.fetchTickets(config, messages);
-      if (!mounted) return;
-
-      final ordersByKey = <String, Ticket12306Order>{};
-      for (final batch in batches) {
-        for (final order in batch.orders) {
-          // 同一张票可能同时出现在支付通知和退票/改签通知里；
-          // 列表按时间倒序，保留较新的那封里的状态。
-          ordersByKey.putIfAbsent(order.dedupKey, () => order);
-        }
-      }
-      final orders = ordersByKey.values.toList()
-        ..sort((a, b) => b.startTime.compareTo(a.startTime));
-      final existingKeys = await _lookupExisting(orders);
-      if (!mounted) return;
-
-      setState(() {
-        _orders = orders;
-        _existingKeys = existingKeys;
-        _messageIsError = false;
-        _message = orders.isEmpty
-            ? '已读取 ${messages.length} 封 12306 邮件，但没有解析出车票'
-            : '已读取 ${messages.length} 封邮件，找到 ${orders.length} 张车票';
-      });
+      final page = await _service.listMessagePage(config);
+      if (!mounted || requestId != _requestId) return;
+      await _applyPage(config, page, requestId);
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || requestId != _requestId) return;
       setState(() {
         _messageIsError = true;
         _message = '读取邮件失败：$error';
       });
     } finally {
-      if (mounted) setState(() => _loadingTickets = false);
+      if (mounted && requestId == _requestId) {
+        setState(() => _loadingTickets = false);
+      }
     }
+  }
+
+  Future<void> _loadMoreTickets() async {
+    final config = _config;
+    if (!_isConfigured ||
+        config == null ||
+        _loadingTickets ||
+        _loadingMore ||
+        !_hasMore ||
+        _importing) {
+      return;
+    }
+    final requestId = _requestId;
+    setState(() {
+      _loadingMore = true;
+      _messageIsError = false;
+    });
+    try {
+      final page = await _service.listMessagePage(config, cursor: _nextCursor);
+      if (!mounted || requestId != _requestId) return;
+      await _applyPage(config, page, requestId);
+    } catch (error) {
+      if (!mounted || requestId != _requestId) return;
+      setState(() {
+        _messageIsError = true;
+        _message = '加载更多邮件失败：$error';
+      });
+    } finally {
+      if (mounted && requestId == _requestId) {
+        setState(() => _loadingMore = false);
+      }
+    }
+  }
+
+  Future<void> _applyPage(
+    MailAccountConfig config,
+    MailMessagePage page,
+    int requestId,
+  ) async {
+    var orders = _orders;
+    var addedOrders = const <Ticket12306Order>[];
+    if (page.messages.isNotEmpty) {
+      setState(() => _message = '正在解析 ${page.messages.length} 封 12306 邮件...');
+      final batches = await _service.fetchTickets(config, page.messages);
+      if (!mounted || requestId != _requestId) return;
+      final ordersByKey = <String, Ticket12306Order>{
+        for (final order in _orders) order.dedupKey: order,
+      };
+      final added = <Ticket12306Order>[];
+      for (final batch in batches) {
+        for (final order in batch.orders) {
+          // 同一张票可能同时出现在支付通知和退票/改签通知里；
+          // 先加载的较新邮件优先，旧邮件不覆盖已有状态。
+          if (ordersByKey.containsKey(order.dedupKey)) continue;
+          ordersByKey[order.dedupKey] = order;
+          added.add(order);
+        }
+      }
+      orders = ordersByKey.values.toList()
+        ..sort((a, b) => b.startTime.compareTo(a.startTime));
+      addedOrders = added;
+    }
+    final existingKeys = await _lookupExisting(addedOrders);
+    if (!mounted || requestId != _requestId) return;
+    setState(() {
+      _orders = orders;
+      _existingKeys = {..._existingKeys, ...existingKeys};
+      _loadedMessageCount += page.messages.length;
+      _nextCursor = page.nextCursor;
+      _hasMore = page.hasMore;
+      _messageIsError = false;
+      _message = _pageMessage(pageEmpty: page.messages.isEmpty);
+    });
+  }
+
+  String _pageMessage({required bool pageEmpty}) {
+    if (pageEmpty && _hasMore) {
+      return _orders.isEmpty
+          ? '当前这一批邮件中没有找到 12306 购票通知，可继续加载更早邮件'
+          : '当前这一批邮件中没有新的 12306 购票通知，可继续加载更早邮件';
+    }
+    if (_orders.isEmpty) {
+      return _loadedMessageCount == 0
+          ? '近两年没有找到 12306 购票通知邮件'
+          : '已读取 $_loadedMessageCount 封 12306 邮件，但没有解析出车票';
+    }
+    return '已读取 $_loadedMessageCount 封邮件，找到 ${_orders.length} 张车票';
   }
 
   Future<void> _openSettings() async {
@@ -149,14 +217,21 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
     final config = await MailAccountSettings.load();
     if (!mounted || _sameConfig(previous, config)) return;
 
+    _requestId++;
     setState(() {
       _config = config;
       _loadingConfig = false;
+      _loadingTickets = false;
+      _loadingMore = false;
       _orders = const [];
+      _loadedMessageCount = 0;
+      _nextCursor = null;
+      _hasMore = false;
       _selectedKeys.clear();
       _importedKeys.clear();
       _existingKeys = const {};
       _message = null;
+      _messageIsError = false;
     });
     if (_isConfigured) await _loadTickets();
   }
@@ -173,6 +248,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
 
   void _toggleOrder(Ticket12306Order order, bool? selected) {
     if (_loadingTickets ||
+        _loadingMore ||
         !order.canImport ||
         _importedKeys.contains(order.dedupKey)) {
       return;
@@ -187,7 +263,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
   }
 
   void _toggleAll(bool? selected) {
-    if (_loadingTickets) return;
+    if (_loadingTickets || _loadingMore) return;
     setState(() {
       if (selected == true) {
         // 已有行程不默认勾选，用户手动勾过的保留。
@@ -201,7 +277,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
   }
 
   Future<void> _importSelected() async {
-    if (_importing || _loadingTickets) return;
+    if (_importing || _loadingTickets || _loadingMore) return;
     final selected = _orders
         .where((order) => _selectedKeys.contains(order.dedupKey))
         .toList(growable: false);
@@ -303,7 +379,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                     title: '选择待导入车票',
                     trailing: IconButton.filledTonal(
                       tooltip: '重新读取',
-                      onPressed: _loadingTickets || _importing
+                      onPressed: _loadingTickets || _loadingMore || _importing
                           ? null
                           : _loadTickets,
                       icon: _loadingTickets
@@ -313,12 +389,12 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    '读取近两年的 12306 通知邮件并自动解析车票。'
+                    '读取近两年的 12306 通知邮件并自动解析车票，'
+                    '每次加载 ${MailImportService.defaultPageSize} 封。'
                     '勾选后逐条确认导入，不会自动写入。'
                     '与已有行程重复的车票会被标记，全选时不会勾选。',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colors.onSurfaceVariant),
                   ),
                   const SizedBox(height: 12),
                   if (_message != null) ...[
@@ -334,7 +410,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                       selectableCount: selectable.length,
                       allSelected: allSelected,
                       existingCount: _existingCount,
-                      enabled: !_importing && !_loadingTickets,
+                      enabled: !_importing && !_loadingTickets && !_loadingMore,
                       onToggleAll: _toggleAll,
                     ),
                   ],
@@ -344,7 +420,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                       selected: _selectedKeys.contains(order.dedupKey),
                       imported: _importedKeys.contains(order.dedupKey),
                       alreadyExists: _existingKeys.contains(order.dedupKey),
-                      enabled: !_importing && !_loadingTickets,
+                      enabled: !_importing && !_loadingTickets && !_loadingMore,
                       hideSourceStatus: true,
                       onChanged: order.canImport
                           ? (value) => _toggleOrder(order, value)
@@ -357,7 +433,23 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                       padding: EdgeInsets.symmetric(vertical: 24),
                       child: Center(child: AppInlineSpinner()),
                     ),
-                  if (_orders.isEmpty && !_loadingTickets)
+                  if (_loadingMore)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Center(child: AppInlineSpinner()),
+                    )
+                  else if (_hasMore && !_loadingTickets)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Center(
+                        child: OutlinedButton.icon(
+                          onPressed: _importing ? null : _loadMoreTickets,
+                          icon: const Icon(Icons.expand_more),
+                          label: const Text('加载更多邮件'),
+                        ),
+                      ),
+                    ),
+                  if (_orders.isEmpty && !_loadingTickets && !_hasMore)
                     TicketImportEmptyState(
                       title: '暂无可导入车票',
                       hint: '仅读取近两年内 12306 发件人或带转发标记的通知邮件',

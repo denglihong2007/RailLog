@@ -33,6 +33,18 @@ class MailMessageSummary {
   }
 }
 
+class MailMessagePage {
+  const MailMessagePage({required this.messages, this.nextCursor});
+
+  /// 本页筛出的 12306 通知邮件，按日期倒序。
+  final List<MailMessageSummary> messages;
+
+  /// 下一页的游标；为空表示没有更早的邮件了。
+  final String? nextCursor;
+
+  bool get hasMore => nextCursor != null;
+}
+
 class MailTicketBatch {
   const MailTicketBatch({required this.uid, required this.orders});
 
@@ -42,6 +54,13 @@ class MailTicketBatch {
 
 class MailImportService {
   const MailImportService();
+
+  /// 每次加载的邮件数。IMAP 是服务端筛出后的 12306 通知数；
+  /// POP3 没有服务端搜索，是从新到旧扫描的原始邮件数。
+  static const int defaultPageSize = 100;
+
+  static const String _imapCursorPrefix = 'imap:';
+  static const String _pop3CursorPrefix = 'pop3:';
 
   /// 连接并登录后返回收件箱邮件数，用于设置页的「测试连接」。
   Future<int> testConnection(MailAccountConfig config) async {
@@ -61,27 +80,44 @@ class MailImportService {
     }
   }
 
-  Future<List<MailMessageSummary>> listMessages(
+  /// 按 [cursor] 读取一页 12306 通知邮件；首次调用不传游标。
+  Future<MailMessagePage> listMessagePage(
     MailAccountConfig config, {
     DateTime? since,
-    int maxMessages = 300,
+    String? cursor,
+    int pageSize = defaultPageSize,
   }) async {
     final cutoff = since ?? DateTime.now().subtract(const Duration(days: 730));
     if (config.protocol == MailProtocol.pop3) {
-      return _listPop3Messages(config, cutoff, maxMessages);
+      return _listPop3Page(config, cutoff, pageSize, cursor);
     }
+    return _listImapPage(config, cutoff, pageSize, cursor);
+  }
+
+  Future<MailMessagePage> _listImapPage(
+    MailAccountConfig config,
+    DateTime cutoff,
+    int pageSize,
+    String? cursor,
+  ) async {
+    final beforeUid = _parseCursor(cursor, _imapCursorPrefix);
     final client = await _connectImap(config);
     try {
       await client.selectInbox();
       final uids = await client.searchTicketEmails(
         since: cutoff,
-        maxMessages: maxMessages,
+        beforeUid: beforeUid,
       );
-      if (uids.isEmpty) return const [];
-      final headers = await client.fetchHeaders(uids);
+      if (uids.isEmpty) return const MailMessagePage(messages: []);
+      final start = uids.length > pageSize ? uids.length - pageSize : 0;
+      final pageUids = uids.sublist(start);
+      final headers = await client.fetchHeaders(pageUids);
       final summaries = headers.map(_summaryFromHeader).toList();
       _sortByDateDesc(summaries);
-      return summaries;
+      return MailMessagePage(
+        messages: summaries,
+        nextCursor: start > 0 ? '$_imapCursorPrefix${pageUids.first}' : null,
+      );
     } finally {
       await client.logout();
     }
@@ -115,27 +151,28 @@ class MailImportService {
     }
   }
 
-  /// POP3 没有服务端搜索：先取 UIDL，再对最近的邮件逐个 TOP 取头部，
-  /// 最后在本地筛出 12306 的通知。
-  Future<List<MailMessageSummary>> _listPop3Messages(
+  /// POP3 没有服务端搜索：从游标（首次为邮件总数）往前取 [pageSize] 个序号，
+  /// 逐个 TOP 取邮件头，最后在本地筛出 12306 的通知。
+  Future<MailMessagePage> _listPop3Page(
     MailAccountConfig config,
     DateTime cutoff,
-    int maxMessages,
+    int pageSize,
+    String? cursor,
   ) async {
     final client = await _connectPop3(config);
     try {
       final count = await client.messageCount();
-      if (count == 0) return const [];
+      if (count == 0) return const MailMessagePage(messages: []);
+      final cursorNumber = _parseCursor(cursor, _pop3CursorPrefix);
+      final upper = cursorNumber == null || cursorNumber > count
+          ? count
+          : cursorNumber;
+      if (upper < 1) return const MailMessagePage(messages: []);
+      final lower = upper - pageSize + 1 < 1 ? 1 : upper - pageSize + 1;
       final uidl = await client.uidl();
-      final numbers = uidl.isNotEmpty
-          ? (uidl.keys.toList()..sort())
-          : List<int>.generate(count, (index) => index + 1);
-      final selected = numbers.length > maxMessages
-          ? numbers.sublist(numbers.length - maxMessages)
-          : numbers;
 
       final summaries = <MailMessageSummary>[];
-      for (final number in selected) {
+      for (var number = upper; number >= lower; number--) {
         final headerBytes = await client.topHeaders(number);
         final parsed = MailMimeParser.parseHeaders(headerBytes);
         if (!_looksLikeTicketMail(parsed.from, parsed.subject)) continue;
@@ -153,10 +190,18 @@ class MailImportService {
         );
       }
       _sortByDateDesc(summaries);
-      return summaries;
+      return MailMessagePage(
+        messages: summaries,
+        nextCursor: lower > 1 ? '$_pop3CursorPrefix${lower - 1}' : null,
+      );
     } finally {
       await client.quit();
     }
+  }
+
+  static int? _parseCursor(String? cursor, String prefix) {
+    if (cursor == null || !cursor.startsWith(prefix)) return null;
+    return int.tryParse(cursor.substring(prefix.length));
   }
 
   Future<List<MailTicketBatch>> _fetchPop3Tickets(

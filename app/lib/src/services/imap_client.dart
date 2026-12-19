@@ -97,10 +97,10 @@ class ImapClient {
   }
 
   /// 搜索近 [since] 之后、发件人、主题或正文与 12306 有关的邮件 UID。
-  /// 返回按 UID 升序排列的列表，只保留最近 [maxMessages] 封。
+  /// 返回按 UID 升序排列的列表；传 [beforeUid] 时只保留比它更早的邮件。
   Future<List<int>> searchTicketEmails({
     required DateTime since,
-    int maxMessages = 300,
+    int? beforeUid,
   }) async {
     final date = _formatImapDate(since);
     final queries = [
@@ -129,9 +129,10 @@ class ImapClient {
         // 少部分服务器不支持某个搜索键，继续用其余条件。
       }
     }
-    final sorted = uids.toList()..sort();
-    if (sorted.length <= maxMessages) return sorted;
-    return sorted.sublist(sorted.length - maxMessages);
+    final sorted =
+        uids.where((uid) => beforeUid == null || uid < beforeUid).toList()
+          ..sort();
+    return sorted;
   }
 
   Future<List<ImapFetchedHeader>> fetchHeaders(List<int> uids) async {
