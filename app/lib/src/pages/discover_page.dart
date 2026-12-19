@@ -27,7 +27,7 @@ class DiscoverPage extends StatefulWidget {
 
 class _DiscoverPageState extends State<DiscoverPage> {
   DiscoverQueryMode _mode = DiscoverQueryMode.stationToStation;
-  _DiscoverSortMode _sortMode = _DiscoverSortMode.departure;
+  _DiscoverSortMode _sortMode = _DiscoverSortMode.novelty;
   late DateTime _date;
   List<String> _stationNames = const [];
   bool _loadingStations = true;
@@ -207,6 +207,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
     if (_sortMode == _DiscoverSortMode.novelty) {
       final score = b.noveltyScore.compareTo(a.noveltyScore);
       if (score != 0) return score;
+      final countScore = a.existingCountScore.compareTo(b.existingCountScore);
+      if (countScore != 0) return countScore;
     }
     final time = a.departureSortMinutes.compareTo(b.departureSortMinutes);
     if (time != 0) return time;
@@ -1249,6 +1251,7 @@ class _DiscoverTrainCard extends StatelessWidget {
                 label: '车型',
                 value: entry.car.isEmpty ? '--' : entry.car,
                 highlighted: entry.modelNovel,
+                existingCount: entry.modelCount,
               ),
             ),
             const SizedBox(width: AppSpacing.md),
@@ -1258,6 +1261,7 @@ class _DiscoverTrainCard extends StatelessWidget {
                 label: '承运单位',
                 value: entry.runner.isEmpty ? '--' : entry.runner,
                 highlighted: entry.companyNovel,
+                existingCount: entry.companyCount,
               ),
             ),
           ],
@@ -1265,7 +1269,9 @@ class _DiscoverTrainCard extends StatelessWidget {
         if (mode == DiscoverQueryMode.stationToStation) ...[
           const SizedBox(height: AppSpacing.sm),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: entry.routeNovel
+                ? CrossAxisAlignment.center
+                : CrossAxisAlignment.start,
             children: [
               const _DiscoverFieldIcon(
                 icon: Icons.route_outlined,
@@ -1273,6 +1279,10 @@ class _DiscoverTrainCard extends StatelessWidget {
               ),
               const SizedBox(width: AppSpacing.xs),
               Expanded(child: _buildRoutePath(context)),
+              if (!entry.routeNovel && entry.routeCount > 0) ...[
+                const SizedBox(width: AppSpacing.xs),
+                _DiscoverExistingCount(count: entry.routeCount),
+              ],
             ],
           ),
         ],
@@ -1362,12 +1372,14 @@ class _DiscoverFieldValue extends StatelessWidget {
     required this.label,
     required this.value,
     required this.highlighted,
+    this.existingCount = 0,
   });
 
   final IconData icon;
   final String label;
   final String value;
   final bool highlighted;
+  final int existingCount;
 
   @override
   Widget build(BuildContext context) {
@@ -1383,27 +1395,75 @@ class _DiscoverFieldValue extends StatelessWidget {
         _DiscoverFieldIcon(icon: icon, label: label),
         const SizedBox(width: AppSpacing.xs),
         Expanded(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: highlighted
-                ? Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xs,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.primaryContainer,
-                      borderRadius: BorderRadius.circular(AppRadius.extraSmall),
-                    ),
-                    child: Text(value, style: style),
-                  )
-                : Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 1),
-                    child: Text(value, style: style),
-                  ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: highlighted
+                      ? Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xs,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.primaryContainer,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.extraSmall,
+                            ),
+                          ),
+                          child: Text(value, style: style),
+                        )
+                      : Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 1),
+                          child: Text(value, style: style),
+                        ),
+                ),
+              ),
+              if (!highlighted && existingCount > 0) ...[
+                const SizedBox(width: AppSpacing.xs),
+                _DiscoverExistingCount(count: existingCount),
+              ],
+            ],
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DiscoverExistingCount extends StatelessWidget {
+  const _DiscoverExistingCount({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Tooltip(
+      message: '已有 $count 次',
+      child: Semantics(
+        label: '已有 $count 次',
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 20),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+          ),
+          child: Text(
+            '$count',
+            maxLines: 1,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colors.onSurfaceVariant,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

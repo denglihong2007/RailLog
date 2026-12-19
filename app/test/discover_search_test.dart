@@ -160,6 +160,64 @@ void main() {
       expect(history.hasRoute(' 京沪线 '), isTrue);
     });
 
+    test('车型、承运单位与整条路线按历史行程累计次数', () {
+      expect(history.modelCount('CR400BF-B'), 1);
+      expect(history.modelCount('25T'), 1);
+      expect(history.modelCount('CR400AF'), 0, reason: '非铁路行程不计入');
+      expect(history.companyCount('上海客运段'), 1);
+      expect(history.companyCount('北京客运段'), 1);
+      expect(history.companyCount('南京客运段'), 0);
+      expect(history.routeSequenceCount(['京沪高速线']), 1);
+      expect(history.routeSequenceCount(['京沪线']), 1);
+      expect(history.routeSequenceCount(['京沪高速线', '京沪线']), 0);
+
+      final repeated = DiscoverHistoryProfile.fromTrips([
+        TripRecord(
+          id: 11,
+          trainNumber: 'G3',
+          fromStation: '北京南',
+          toStation: '上海虹桥',
+          departureTime: DateTime(2026, 6, 5, 8),
+          viaRouteSegments: const [
+            ViaRouteSegment(
+              routeName: '京沪高速线',
+              fromStation: '北京南',
+              toStation: '济南西',
+            ),
+            ViaRouteSegment(
+              routeName: '胶济客专线',
+              fromStation: '济南西',
+              toStation: '青岛',
+            ),
+          ],
+        ),
+        TripRecord(
+          id: 12,
+          trainNumber: 'G4',
+          fromStation: '北京南',
+          toStation: '上海虹桥',
+          departureTime: DateTime(2026, 6, 6, 8),
+          viaRouteSegments: const [
+            ViaRouteSegment(
+              routeName: '京沪高速线',
+              fromStation: '北京南',
+              toStation: '济南西',
+            ),
+            ViaRouteSegment(
+              routeName: '胶济客专线',
+              fromStation: '济南西',
+              toStation: '青岛',
+            ),
+          ],
+        ),
+      ]);
+      expect(
+        repeated.routeSequenceCount(['京沪高速线', '胶济客专线']),
+        2,
+      );
+      expect(repeated.routeSequenceCount(['京沪高速线']), 2);
+    });
+
     test('完整线路序列按历史连续段匹配', () {
       final routeHistory = DiscoverHistoryProfile.fromTrips([
         TripRecord(
@@ -236,6 +294,9 @@ void main() {
       bool modelNovel = false,
       bool companyNovel = false,
       bool routeSequenceNovel = false,
+      int modelCount = 0,
+      int companyCount = 0,
+      int routeCount = 0,
       Set<String> novelRouteNames = const {},
       List<ViaRouteSegment> pathSegments = const [],
     }) => DiscoverTrainEntry(
@@ -256,6 +317,9 @@ void main() {
       trainNovel: trainNovel,
       modelNovel: modelNovel,
       companyNovel: companyNovel,
+      modelCount: modelCount,
+      companyCount: companyCount,
+      routeCount: routeCount,
       departureSortMinutes: 420,
     );
 
@@ -318,6 +382,17 @@ void main() {
       );
       expect(withNewLine.noveltyScore, 2);
       expect(withNewLine.routeNovel, isTrue);
+    });
+
+    test('已有次数综合分按三项乘积而非简单相加', () {
+      final balanced = entry(modelCount: 3, companyCount: 3, routeCount: 3);
+      final skewed = entry(modelCount: 8, companyCount: 1, routeCount: 1);
+      expect(balanced.modelCount + balanced.companyCount + balanced.routeCount, 9);
+      expect(skewed.modelCount + skewed.companyCount + skewed.routeCount, 10);
+      expect(balanced.existingCountScore, 64);
+      expect(skewed.existingCountScore, 36);
+      expect(balanced.existingCountScore, greaterThan(skewed.existingCountScore));
+      expect(entry().existingCountScore, 1);
     });
   });
 

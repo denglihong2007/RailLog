@@ -200,6 +200,11 @@ class DiscoverService {
           routeSequenceNovel:
               routeSequence.isNotEmpty &&
               !history.hasRouteSequence(routeSequence),
+          modelCount: history.modelCount(train.car),
+          companyCount: history.companyCount(train.runner),
+          routeCount: routeSequence.isEmpty
+              ? 0
+              : history.routeSequenceCount(routeSequence),
           routeUnavailable: segments.isEmpty,
           trainNovel: _isTrainNovel(history, train.number, date),
           modelNovel: _isModelNovel(history, train.car),
@@ -346,6 +351,8 @@ class DiscoverService {
       ),
       modelNovel: _isModelNovel(history, info.car),
       companyNovel: _isCompanyNovel(history, info.runner),
+      modelCount: history.modelCount(info.car),
+      companyCount: history.companyCount(info.runner),
       departureSortMinutes:
           _parseClock(stationDepart) ?? _parseClock(stationArrive) ?? 0,
       stationName: stationDisplayName,
