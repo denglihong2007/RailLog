@@ -8,7 +8,7 @@ typedef ExistingOrderLookup = Future<Set<String>> Function(
   Iterable<Ticket12306Order> orders,
 );
 
-/// 三个导入入口共用的去重：把已获取的车票与本地已有行程比对。
+/// 各导入入口共用的去重：把已获取的车票与本地已有行程比对。
 ///
 /// 判据与「清理重复行程」一致——同一趟车、同一天、同一区间；票价、席位
 /// 和里程都不参与。命中的车票仍然可以手动勾选导入，只是在列表里标记出来，

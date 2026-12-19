@@ -1,7 +1,5 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
+import 'package:raillog/src/utils/date_time_format.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/trip_group_summary.dart';
 import 'package:raillog/src/models/trip_record.dart';
@@ -13,10 +11,13 @@ import 'package:raillog/src/services/journal_settings.dart';
 import 'package:raillog/src/services/ticket_generator_service.dart';
 import 'package:raillog/src/services/trip_list_settings.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
+import 'package:raillog/src/widgets/app_sheet.dart';
+import 'package:raillog/src/utils/external_links.dart';
+import 'package:raillog/src/widgets/app_search_field.dart';
 import 'package:raillog/src/widgets/engagement_prompt.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/selection_actions_bar.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 enum _TripSortField { departureTime, mileage, duration, price }
 
@@ -423,27 +424,13 @@ class _AllTripsPageState extends State<AllTripsPage> {
   Future<void> _deleteSelectedTrips() async {
     final selectedTrips = _selectedTrips;
     if (selectedTrips.isEmpty || _busyLabel != null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        icon: const Icon(Icons.delete_outline),
-        title: Text('删除 ${selectedTrips.length} 趟行程？'),
-        content: const Text('所选行程将被永久删除，此操作无法撤销。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '删除 ${selectedTrips.length} 趟行程？',
+      content: const Text('所选行程将被永久删除，此操作无法撤销。'),
+      confirmLabel: '删除',
+      destructive: true,
+      icon: Icons.delete_outline,
     );
     if (confirmed != true || !mounted) return;
 
@@ -624,87 +611,14 @@ class _AllTripsPageState extends State<AllTripsPage> {
     TicketPdfDownloadKey download,
     int ticketCount,
   ) async {
-    final openTaobao = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        icon: const Icon(Icons.key_outlined),
-        title: const Text('向商家发送下载 Key'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('此 Key 包含 $ticketCount 趟行程，请发送给淘宝商家客服。'),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              decoration: BoxDecoration(
-                color: Theme.of(dialogContext).colorScheme.surfaceContainer,
-                borderRadius: BorderRadius.circular(AppRadius.small),
-              ),
-              child: SelectableText(
-                download.key,
-                textAlign: TextAlign.center,
-                style: Theme.of(dialogContext).textTheme.titleLarge?.copyWith(
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Key 有效期至 ${_formatDateTime(download.expiresAt.toLocal())}。',
-              style: Theme.of(dialogContext).textTheme.bodySmall,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton.icon(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: download.key));
-              if (!mounted) return;
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(const SnackBar(content: Text('Key 已复制')));
-            },
-            icon: const Icon(Icons.copy_outlined),
-            label: const Text('复制 Key'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('关闭'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('前往淘宝'),
-          ),
-        ],
-      ),
+    final openTaobao = await showOrderDownloadKeyDialog(
+      context,
+      key: download.key,
+      expiresAt: download.expiresAt,
+      message: '此 Key 包含 $ticketCount 趟行程，请发送给淘宝商家客服。',
     );
     if (!mounted || openTaobao != true) return;
-    final webUri = Uri.parse('https://m.tb.cn/h.8XSxU6t54xTo7tM');
-    final appUri = Uri.parse(
-      'taobao://shop.m.taobao.com/shop/shop_index.htm?shop_id=587947567',
-    );
-    var opened = false;
-    if (Platform.isAndroid || Platform.isIOS) {
-      try {
-        opened = await launchUrl(appUri, mode: LaunchMode.externalApplication);
-      } catch (_) {
-        opened = false;
-      }
-    }
-    if (!opened) {
-      try {
-        opened = await launchUrl(webUri, mode: LaunchMode.externalApplication);
-      } catch (_) {
-        opened = false;
-      }
-    }
-    if (!opened && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('无法打开购买链接')));
-    }
+    await openTaobaoShop(context);
   }
 
   int _compareEntries(_TripListEntry a, _TripListEntry b) {
@@ -731,9 +645,8 @@ class _AllTripsPageState extends State<AllTripsPage> {
     var dateRange = _dateRange;
     var kindFilter = _kindFilter;
 
-    final settings = await showModalBottomSheet<_TripListSettings>(
-      context: context,
-      isScrollControlled: true,
+    final settings = await showAppBottomSheet<_TripListSettings>(
+      context,
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
@@ -765,7 +678,6 @@ class _AllTripsPageState extends State<AllTripsPage> {
                       decoration: const InputDecoration(
                         labelText: '排序依据',
                         prefixIcon: Icon(Icons.sort),
-                        border: OutlineInputBorder(),
                       ),
                       items: _TripSortField.values
                           .map(
@@ -1034,41 +946,11 @@ class _AllTripsPageState extends State<AllTripsPage> {
                             ),
                           ],
                         );
-                        final search = SizedBox(
-                          height: 44,
-                          child: TextField(
-                            controller: _searchController,
-                            onChanged: (value) =>
-                                setState(() => _searchQuery = value),
-                            decoration: InputDecoration(
-                              hintText: '搜索',
-                              isDense: true,
-                              filled: true,
-                              fillColor: Theme.of(
-                                context,
-                              ).colorScheme.surfaceContainerLow,
-                              prefixIcon: const Icon(Icons.search, size: 20),
-                              prefixIconConstraints: const BoxConstraints(
-                                minWidth: 44,
-                              ),
-                              suffixIcon: _searchQuery.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: '清除搜索',
-                                      onPressed: () {
-                                        _searchController.clear();
-                                        setState(() => _searchQuery = '');
-                                      },
-                                      icon: const Icon(Icons.close, size: 20),
-                                    ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(
-                                  AppRadius.extraSmall,
-                                ),
-                                borderSide: BorderSide.none,
-                              ),
-                            ),
-                          ),
+                        final search = AppSearchField(
+                          controller: _searchController,
+                          hintText: '搜索',
+                          onChanged: (value) =>
+                              setState(() => _searchQuery = value),
                         );
 
                         if (constraints.maxWidth < 720) {
@@ -1889,21 +1771,11 @@ String _seatLabel(DashboardTripEntry trip) {
   return '$seatType/$seatNumber';
 }
 
-String _formatDate(DateTime value) =>
-    '${value.year.toString().padLeft(4, '0')}-'
-    '${value.month.toString().padLeft(2, '0')}-'
-    '${value.day.toString().padLeft(2, '0')}';
+String _formatDate(DateTime value) => formatDate(value);
 
-String _formatDateTime(DateTime value) =>
-    '${_formatDate(value)} '
-    '${value.hour.toString().padLeft(2, '0')}:'
-    '${value.minute.toString().padLeft(2, '0')}';
+String _formatDateTime(DateTime value) => formatDateTimeMinutes(value);
 
-String _formatMonthDayTime(DateTime value) =>
-    '${value.month.toString().padLeft(2, '0')}-'
-    '${value.day.toString().padLeft(2, '0')} '
-    '${value.hour.toString().padLeft(2, '0')}:'
-    '${value.minute.toString().padLeft(2, '0')}';
+String _formatMonthDayTime(DateTime value) => formatMonthDayTime(value);
 
 String _formatDuration(Duration value) {
   final hours = value.inHours;

@@ -32,7 +32,9 @@ public sealed class TicketAssetStore
     {
         CardboardTint.Red => "cardboard_red.png",
         CardboardTint.Blue => "cardboard_blue.png",
-        _ => "cardboard_yellow.png",
+        CardboardTint.OrangeYellow => "cardboard_yellow.png",
+        CardboardTint.Purple => "cardboard_purple.png",
+        _ => "cardboard_green.png",
     });
 
     public string AuxiliaryStationPinyin(string station)

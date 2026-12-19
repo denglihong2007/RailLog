@@ -12,23 +12,17 @@ void main() {
     test('去掉括号说明、汉字与空白并统一大写', () {
       expect(normalizeDiscoverTrainModel('CR400BF-B'), 'CR400BF-B');
       expect(normalizeDiscoverTrainModel('25G (DC600V 供电)'), '25G');
-      expect(normalizeDiscoverTrainModel('CR200J（长编）'), 'CR200J');
+      expect(normalizeDiscoverTrainModel('CR200J（长编）'), 'CR200J-A');
       expect(normalizeDiscoverTrainModel('25T 型'), '25T');
       expect(normalizeDiscoverTrainModel(' cr400af-z '), 'CR400AF-Z');
-      expect(normalizeDiscoverTrainModel('CR200J3'), 'CR200J');
-      expect(normalizeDiscoverTrainModel('cr200j1（长编）'), 'CR200J');
+      expect(normalizeDiscoverTrainModel('CR200J3'), 'CR200J-A');
+      expect(normalizeDiscoverTrainModel('cr200j1（长编）'), 'CR200J-A');
       expect(normalizeDiscoverTrainModel('CR200J1-C'), 'CR200J-C');
-      expect(normalizeDiscoverTrainModel('CR200J'), 'CR200J');
-    });
-
-    test('展示口径洗掉汉字与中英文括号', () {
-      expect(cleanRailGoCarDisplay('25G (DC600V 供电)'), '25G DC600V');
-      expect(cleanRailGoCarDisplay('CR400BF-B（无）'), 'CR400BF-B');
-      expect(cleanRailGoCarDisplay('CR200J（长编组）'), 'CR200J');
-      expect(cleanRailGoCarDisplay('25T 型'), '25T');
-      expect(cleanRailGoCarDisplay('CR200J3 (DC600V 供电)'), 'CR200J DC600V');
-      expect(cleanRailGoCarDisplay('CR200J1'), 'CR200J');
-      expect(cleanRailGoCarDisplay('  '), '');
+      expect(normalizeDiscoverTrainModel('CR200J-B'), 'CR200J-B');
+      expect(normalizeDiscoverTrainModel('CR200J-C'), 'CR200J-C');
+      expect(normalizeDiscoverTrainModel('CR200J-D'), 'CR200J-D');
+      expect(normalizeDiscoverTrainModel('CR200J'), 'CR200J-A');
+      expect(normalizeDiscoverTrainModel('CR200J-A'), 'CR200J-A');
     });
   });
 
@@ -166,6 +160,112 @@ void main() {
       expect(history.hasRoute(' 京沪线 '), isTrue);
     });
 
+    test('车型、承运单位与整条路线按历史行程累计次数', () {
+      expect(history.modelCount('CR400BF-B'), 1);
+      expect(history.modelCount('25T'), 1);
+      expect(history.modelCount('CR400AF'), 0, reason: '非铁路行程不计入');
+      expect(history.companyCount('上海客运段'), 1);
+      expect(history.companyCount('北京客运段'), 1);
+      expect(history.companyCount('南京客运段'), 0);
+      expect(history.routeSequenceCount(['京沪高速线']), 1);
+      expect(history.routeSequenceCount(['京沪线']), 1);
+      expect(history.routeSequenceCount(['京沪高速线', '京沪线']), 0);
+
+      final repeated = DiscoverHistoryProfile.fromTrips([
+        TripRecord(
+          id: 11,
+          trainNumber: 'G3',
+          fromStation: '北京南',
+          toStation: '上海虹桥',
+          departureTime: DateTime(2026, 6, 5, 8),
+          viaRouteSegments: const [
+            ViaRouteSegment(
+              routeName: '京沪高速线',
+              fromStation: '北京南',
+              toStation: '济南西',
+            ),
+            ViaRouteSegment(
+              routeName: '胶济客专线',
+              fromStation: '济南西',
+              toStation: '青岛',
+            ),
+          ],
+        ),
+        TripRecord(
+          id: 12,
+          trainNumber: 'G4',
+          fromStation: '北京南',
+          toStation: '上海虹桥',
+          departureTime: DateTime(2026, 6, 6, 8),
+          viaRouteSegments: const [
+            ViaRouteSegment(
+              routeName: '京沪高速线',
+              fromStation: '北京南',
+              toStation: '济南西',
+            ),
+            ViaRouteSegment(
+              routeName: '胶济客专线',
+              fromStation: '济南西',
+              toStation: '青岛',
+            ),
+          ],
+        ),
+      ]);
+      expect(
+        repeated.routeSequenceCount(['京沪高速线', '胶济客专线']),
+        2,
+      );
+      expect(repeated.routeSequenceCount(['京沪高速线']), 2);
+    });
+
+    test('完整线路序列按历史连续段匹配', () {
+      final routeHistory = DiscoverHistoryProfile.fromTrips([
+        TripRecord(
+          id: 10,
+          trainNumber: 'G2',
+          fromStation: '北京南',
+          toStation: '上海虹桥',
+          departureTime: DateTime(2026, 6, 4, 8),
+          viaRouteSegments: const [
+            ViaRouteSegment(
+              routeName: '京沪高速线',
+              fromStation: '北京南',
+              toStation: '济南西',
+            ),
+            ViaRouteSegment(
+              routeName: '胶济客专线',
+              fromStation: '济南西',
+              toStation: '青岛',
+            ),
+            ViaRouteSegment(
+              routeName: '青盐线',
+              fromStation: '青岛',
+              toStation: '盐城',
+            ),
+          ],
+        ),
+      ]);
+
+      expect(routeHistory.hasRouteSequence(['京沪高速线']), isTrue);
+      expect(
+        routeHistory.hasRouteSequence(['京沪高速线', '胶济客专线']),
+        isTrue,
+      );
+      expect(
+        routeHistory.hasRouteSequence(['胶济客专线', '青盐线']),
+        isTrue,
+      );
+      expect(
+        routeHistory.hasRouteSequence(['胶济客专线', '京沪高速线']),
+        isFalse,
+      );
+      expect(
+        routeHistory.hasRouteSequence(['京沪高速线', '青盐线']),
+        isFalse,
+      );
+      expect(routeHistory.hasRouteSequence([]), isFalse);
+    });
+
     test('历史行程按各自出发日期归入车次字头类别', () {
       expect(history.trainLetterCategories, {'V'});
       expect(
@@ -193,6 +293,10 @@ void main() {
       bool trainNovel = false,
       bool modelNovel = false,
       bool companyNovel = false,
+      bool routeSequenceNovel = false,
+      int modelCount = 0,
+      int companyCount = 0,
+      int routeCount = 0,
       Set<String> novelRouteNames = const {},
       List<ViaRouteSegment> pathSegments = const [],
     }) => DiscoverTrainEntry(
@@ -209,9 +313,13 @@ void main() {
       durationText: '4时30分',
       pathSegments: pathSegments,
       novelRouteNames: novelRouteNames,
+      routeSequenceNovel: routeSequenceNovel,
       trainNovel: trainNovel,
       modelNovel: modelNovel,
       companyNovel: companyNovel,
+      modelCount: modelCount,
+      companyCount: companyCount,
+      routeCount: routeCount,
       departureSortMinutes: 420,
     );
 
@@ -260,6 +368,31 @@ void main() {
       expect(value.noveltyScore, 0);
       expect(value.isNovel, isFalse);
       expect(value.matchesNoveltyTypes({DiscoverNoveltyType.train}), isFalse);
+    });
+
+    test('完整路径序列新颖时路径新颖，新线路另加一分', () {
+      final newPath = entry(routeSequenceNovel: true);
+      expect(newPath.routeNovel, isTrue);
+      expect(newPath.isNovel, isTrue);
+      expect(newPath.noveltyScore, 1);
+
+      final withNewLine = entry(
+        routeSequenceNovel: true,
+        novelRouteNames: {'京沪高速线'},
+      );
+      expect(withNewLine.noveltyScore, 2);
+      expect(withNewLine.routeNovel, isTrue);
+    });
+
+    test('已有次数综合分按三项乘积而非简单相加', () {
+      final balanced = entry(modelCount: 3, companyCount: 3, routeCount: 3);
+      final skewed = entry(modelCount: 8, companyCount: 1, routeCount: 1);
+      expect(balanced.modelCount + balanced.companyCount + balanced.routeCount, 9);
+      expect(skewed.modelCount + skewed.companyCount + skewed.routeCount, 10);
+      expect(balanced.existingCountScore, 64);
+      expect(skewed.existingCountScore, 36);
+      expect(balanced.existingCountScore, greaterThan(skewed.existingCountScore));
+      expect(entry().existingCountScore, 1);
     });
   });
 

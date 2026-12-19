@@ -91,12 +91,14 @@ class FloatingOwnerChip extends StatelessWidget {
                       ],
                     ),
                   ),
-                  const SizedBox(width: 2),
-                  Icon(
-                    Icons.chevron_right,
-                    size: 18,
-                    color: colors.onSurfaceVariant,
-                  ),
+                  if (onTap != null) ...[
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.chevron_right,
+                      size: 18,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -164,8 +166,10 @@ class PublicOwnerBanner extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          Icon(Icons.chevron_right, color: colors.onSurfaceVariant),
+          if (onTap != null) ...[
+            const SizedBox(width: 8),
+            Icon(Icons.chevron_right, color: colors.onSurfaceVariant),
+          ],
         ],
       ),
     );

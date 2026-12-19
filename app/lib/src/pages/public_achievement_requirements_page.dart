@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/models/dashboard_achievement.dart';
 import 'package:raillog/src/pages/achievement_requirements_page.dart';
 import 'package:raillog/src/services/public_user_service.dart';
@@ -105,23 +106,12 @@ class _StatusScaffold extends StatelessWidget {
     final onRetry = this.onRetry;
     return Scaffold(
       appBar: AppBar(title: Text('$title · 成就进度')),
-      body: Center(
-        child: isLoading
-            ? const CircularProgressIndicator()
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(message ?? '暂不可用'),
-                  if (onRetry != null) ...[
-                    const SizedBox(height: 12),
-                    FilledButton.tonalIcon(
-                      onPressed: onRetry,
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('重试'),
-                    ),
-                  ],
-                ],
-              ),
+      body: AppStatusView(
+        message: message ?? '暂不可用',
+        isLoading: isLoading,
+        isError: onRetry != null,
+        actionLabel: onRetry == null ? null : '重试',
+        onAction: onRetry,
       ),
     );
   }

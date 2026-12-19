@@ -1255,9 +1255,9 @@ public sealed partial class RailLogDatabase
 
     /// <summary>
     /// 「出行指南」拆开排序方式后的分页取数：热门按反应数的时间衰减分排序；
-    /// 与我相关以「实体覆盖了我多大比例的行程」衡量特异性，车站/车次/单位
-    /// 的类型权重略高，车型和线路较低；再按我最近乘坐时间、评价新鲜度和
-    /// 多样性惩罚排序。
+    /// 最新按发表时间倒序；与我相关以「实体覆盖了我多大比例的行程」衡量特异性，
+    /// 车站/车次/单位的类型权重略高，车型和线路较低；再按我最近乘坐时间、
+    /// 评价新鲜度和多样性惩罚排序。
     /// 返回条数少于 <paramref name="limit"/> 就表示没有下一页。
     /// </summary>
     public async Task<IReadOnlyList<EntityReviewResponse>> GetTravelGuideFeedAsync(
@@ -1271,6 +1271,15 @@ public sealed partial class RailLogDatabase
 
         await using var connection = OpenConnection();
         await connection.OpenAsync();
+
+        if (string.Equals(mode, "latest", StringComparison.OrdinalIgnoreCase))
+        {
+            return await GetLatestEntityReviewsAsync(
+                connection,
+                currentUserId,
+                limit,
+                offset);
+        }
 
         if (!string.Equals(mode, "related", StringComparison.OrdinalIgnoreCase))
         {
@@ -1364,6 +1373,48 @@ public sealed partial class RailLogDatabase
             while (await reader.ReadAsync())
                 result.Add(ReadEntityReview(reader));
         }
+        var reactions = await GetReviewReactionSummariesAsync(
+            connection,
+            result.Select(review => review.Id).ToList(),
+            currentUserId);
+        return result
+            .Select(review => review with
+            {
+                Reactions = reactions.GetValueOrDefault(review.Id, []),
+            })
+            .ToList();
+    }
+
+    /// <summary>「最新」排序的取数：按发表时间倒序分页，包含自己的评价。</summary>
+    private static async Task<IReadOnlyList<EntityReviewResponse>> GetLatestEntityReviewsAsync(
+        SqliteConnection connection,
+        string currentUserId,
+        int limit,
+        int offset)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT Id
+            FROM EntityReviews
+            ORDER BY CreatedAt DESC, Id DESC
+            LIMIT $limit OFFSET $offset;
+            """;
+        command.Parameters.AddWithValue("$limit", limit);
+        command.Parameters.AddWithValue("$offset", offset);
+        var pageIds = new List<long>();
+        await using (var reader = await command.ExecuteReaderAsync())
+        {
+            while (await reader.ReadAsync())
+                pageIds.Add(reader.GetInt64(0));
+        }
+        if (pageIds.Count == 0) return [];
+
+        var fetched = await QueryEntityReviewsByIdsAsync(connection, pageIds);
+        var byId = fetched.ToDictionary(review => review.Id);
+        var result = pageIds
+            .Where(byId.ContainsKey)
+            .Select(id => byId[id])
+            .ToList();
         var reactions = await GetReviewReactionSummariesAsync(
             connection,
             result.Select(review => review.Id).ToList(),

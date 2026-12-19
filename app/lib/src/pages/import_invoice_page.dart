@@ -1,6 +1,8 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/ticket_12306_order.dart';
 import 'package:raillog/src/services/ticket_invoice_import_service.dart';
 import 'package:raillog/src/services/ticket_order_confirmation.dart';
@@ -295,36 +297,26 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
   }
 
   Future<void> _showFailures() async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        icon: Icon(
-          Icons.error_outline,
-          color: Theme.of(dialogContext).colorScheme.error,
-        ),
-        title: const Text('无法解析的文件'),
-        content: SizedBox(
-          width: AppLayout.compactMaxWidth,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final failure in _failures)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: SelectableText(failure),
-                  ),
-              ],
-            ),
+    await showAppMessageDialog(
+      context,
+      title: '无法解析的文件',
+      icon: Icons.error_outline,
+      isError: true,
+      content: SizedBox(
+        width: AppLayout.compactMaxWidth,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final failure in _failures)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: SelectableText(failure),
+                ),
+            ],
           ),
         ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
-          ),
-        ],
       ),
     );
   }
@@ -332,9 +324,7 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final horizontalPadding = width > 880
-        ? (width - AppLayout.detailMaxWidth) / 2
-        : AppSpacing.lg;
+    final horizontalPadding = AppLayout.horizontalFor(width);
     final colors = Theme.of(context).colorScheme;
     final selectable = _selectableOrders;
     final autoSelectable = _autoSelectableOrders;
@@ -369,10 +359,7 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
               tooltip: '重新选择',
               onPressed: _isBusy ? null : _pickFiles,
               icon: _isReading
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const AppButtonSpinner(size: 16)
                   : const Icon(Icons.refresh),
             ),
           ),
@@ -380,11 +367,13 @@ class _ImportInvoicePageState extends State<ImportInvoicePage> {
           Text(
             '解析所选电子发票后勾选车票，逐条确认导入，不会自动写入。'
             '与已有行程重复的车票会被标记，全选时不会勾选。',
-            style: TextStyle(color: colors.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
           ),
           const SizedBox(height: 12),
           if (_isReading) ...[
-            const LinearProgressIndicator(),
+            const AppLoadingBar(),
             const SizedBox(height: 12),
           ],
           if (_message != null) ...[
@@ -494,7 +483,9 @@ class _SourceCard extends StatelessWidget {
               '支持从 12306 下载的电子发票 PDF / OFD 文件。'
               '可一次选择多个文件${canPickFolder ? '，或选择整个文件夹' : ''}；'
               '同一张发票的 PDF 与 OFD 只会导入一次。',
-              style: TextStyle(color: colors.onSurfaceVariant),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
             ),
             const SizedBox(height: 16),
             Wrap(

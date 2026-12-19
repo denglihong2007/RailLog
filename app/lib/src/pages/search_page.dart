@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/public_user_dashboard.dart';
 import 'package:raillog/src/models/search_result.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
@@ -8,6 +9,7 @@ import 'package:raillog/src/services/public_trip_service.dart';
 import 'package:raillog/src/services/search_service.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/cached_avatar.dart';
 import 'package:raillog/src/widgets/login_required_view.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
@@ -175,11 +177,7 @@ class _SearchPageState extends State<SearchPage> {
     openEntityPage(context, type, result.entityKey);
   }
 
-  void _openUser(String userId) {
-    Navigator.of(
-      context,
-    ).push(m3PageRoute(builder: (_) => PublicUserPage(userId: userId)));
-  }
+  void _openUser(String userId) => openPublicUserPage(context, userId);
 
   void _openTrip(PublicTripDetails details) {
     Navigator.of(context).push(
@@ -370,7 +368,6 @@ class _SearchConditionsCard extends StatelessWidget {
                 decoration: const InputDecoration(
                   labelText: '搜索范围',
                   prefixIcon: Icon(Icons.category_outlined),
-                  border: OutlineInputBorder(),
                 ),
                 items: _SearchScope.values
                     .map(
@@ -407,7 +404,6 @@ class _SearchConditionsCard extends StatelessWidget {
                           onPressed: onClear,
                           icon: const Icon(Icons.close),
                         ),
-                  border: const OutlineInputBorder(),
                 ),
               );
 
@@ -436,10 +432,7 @@ class _SearchConditionsCard extends StatelessWidget {
             child: FilledButton.icon(
               onPressed: loading ? null : onSearch,
               icon: loading
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const AppButtonSpinner()
                   : const Icon(Icons.search),
               label: Text(loading ? '搜索中' : '搜索'),
             ),
@@ -593,32 +586,16 @@ class _SearchStatusCard extends StatelessWidget {
   final VoidCallback? onAction;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return AppCard.filled(
-      color: colors.surfaceContainerLow,
-      child: Column(
-        children: [
-          if (isLoading)
-            const CircularProgressIndicator()
-          else if (icon != null)
-            Icon(icon, size: 36, color: colors.onSurfaceVariant),
-          const SizedBox(height: 16),
-          Text(title, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 6),
-          Text(
-            message,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: colors.onSurfaceVariant),
-          ),
-          if (actionLabel != null && onAction != null) ...[
-            const SizedBox(height: 16),
-            FilledButton.tonal(onPressed: onAction, child: Text(actionLabel!)),
-          ],
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppStatusView(
+    title: title,
+    message: message,
+    icon: icon,
+    isLoading: isLoading,
+    isError: actionLabel != null,
+    actionLabel: actionLabel,
+    onAction: onAction,
+    boxed: true,
+  );
 }
 
 extension on _SearchScope {

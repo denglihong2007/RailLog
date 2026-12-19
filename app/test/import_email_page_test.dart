@@ -165,6 +165,87 @@ void main() {
     expect(find.text('暂无可导入车票'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('分页加载：第一页只显示部分车票，点加载更多后合并后续页', (tester) async {
+    final service = _FakeMailImportService(
+      pages: [
+        MailMessagePage(
+          messages: [
+            MailMessageSummary(
+              uid: 3,
+              remoteId: '3',
+              subject: '网上购票系统-用户支付通知',
+              from: '12306@rails.com.cn',
+              date: DateTime(2026, 5, 24, 10),
+              messageId: 'm3@example.com',
+            ),
+          ],
+          nextCursor: 'imap:3',
+        ),
+        MailMessagePage(
+          messages: [
+            MailMessageSummary(
+              uid: 2,
+              remoteId: '2',
+              subject: '网上购票系统-用户支付通知',
+              from: '12306@rails.com.cn',
+              date: DateTime(2026, 5, 20, 10),
+              messageId: 'm2@example.com',
+            ),
+          ],
+        ),
+      ],
+      batches: [
+        MailTicketBatch(
+          uid: 3,
+          orders: [
+            _order(
+              id: 'newer',
+              trainCode: 'C232',
+              fromStation: '安康站',
+              toStation: '西安站',
+              startTime: DateTime(2026, 5, 25, 7, 36),
+              statusText: '邮件导入',
+            ),
+          ],
+        ),
+        MailTicketBatch(
+          uid: 2,
+          orders: [
+            _order(
+              id: 'older',
+              trainCode: 'G1',
+              fromStation: '北京南',
+              toStation: '上海虹桥',
+              startTime: DateTime(2026, 5, 21, 8),
+              statusText: '邮件导入',
+            ),
+          ],
+        ),
+      ],
+    );
+
+    await pumpNarrow(
+      tester,
+      ImportEmailPage(service: service, existingOrderLookup: _noExistingTrips),
+    );
+
+    expect(find.text('已读取 1 封邮件，找到 1 张车票'), findsOneWidget);
+    expect(find.text('C232'), findsOneWidget);
+    expect(find.text('G1'), findsNothing);
+    expect(find.text('加载更多邮件'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('加载更多邮件'));
+    await tester.tap(find.text('加载更多邮件'));
+    await tester.pumpAndSettle();
+
+    expect(service.requestedCursors, [null, 'imap:3']);
+    expect(find.text('C232'), findsOneWidget);
+    expect(find.text('G1'), findsOneWidget);
+    expect(find.text('已读取 2 封邮件，找到 2 张车票'), findsOneWidget);
+    expect(find.text('加载更多邮件'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 Ticket12306Order _order({
@@ -194,23 +275,41 @@ Ticket12306Order _order({
 );
 
 class _FakeMailImportService extends MailImportService {
-  const _FakeMailImportService({required this.messages, required this.batches});
+  _FakeMailImportService({
+    List<MailMessageSummary> messages = const [],
+    this.batches = const [],
+    List<MailMessagePage>? pages,
+  }) : pages = pages ?? [MailMessagePage(messages: messages)];
 
-  final List<MailMessageSummary> messages;
+  final List<MailMessagePage> pages;
   final List<MailTicketBatch> batches;
+  final List<String?> requestedCursors = [];
+  int _pageIndex = 0;
 
   @override
-  Future<List<MailMessageSummary>> listMessages(
+  Future<MailMessagePage> listMessagePage(
     MailAccountConfig config, {
     DateTime? since,
-    int maxMessages = 300,
-  }) async => messages;
+    String? cursor,
+    int pageSize = MailImportService.defaultPageSize,
+  }) async {
+    requestedCursors.add(cursor);
+    if (cursor == null) _pageIndex = 0;
+    final page = pages[_pageIndex];
+    if (_pageIndex + 1 < pages.length) _pageIndex++;
+    return page;
+  }
 
   @override
   Future<List<MailTicketBatch>> fetchTickets(
     MailAccountConfig config,
     List<MailMessageSummary> messages,
-  ) async => batches;
+  ) async {
+    final uids = messages.map((message) => message.uid).toSet();
+    return batches
+        .where((batch) => uids.contains(batch.uid))
+        .toList(growable: false);
+  }
 }
 
 Future<Set<String>> _noExistingTrips(Iterable<Ticket12306Order> orders) async =>

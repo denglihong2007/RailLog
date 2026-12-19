@@ -4,6 +4,7 @@ import 'package:raillog/src/pages/trip_record_details_page.dart';
 import 'package:raillog/src/services/entity_review_navigation.dart';
 import 'package:raillog/src/services/entity_review_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/entity_review_card.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 
@@ -135,7 +136,6 @@ class _TravelGuidePageState extends State<TravelGuidePage> {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: SegmentedButton<TravelGuideMode>(
-                    showSelectedIcon: false,
                     segments: [
                       for (final option in TravelGuideMode.values)
                         ButtonSegment<TravelGuideMode>(
@@ -262,20 +262,12 @@ class _StatusCard extends StatelessWidget {
   final Future<void> Function()? onRetry;
 
   @override
-  Widget build(BuildContext context) {
-    return AppCard.outlined(
-      padding: EdgeInsets.zero,
-      child: ListTile(
-        leading: Icon(icon),
-        title: Text(message),
-        trailing: onRetry == null
-            ? null
-            : IconButton(
-                tooltip: '重试',
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-              ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppStatusView(
+    icon: icon,
+    message: message,
+    isError: onRetry != null,
+    actionLabel: onRetry == null ? null : '重试',
+    onAction: onRetry == null ? null : () => onRetry!(),
+    boxed: true,
+  );
 }

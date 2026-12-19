@@ -135,6 +135,71 @@ Route<T> m3PageRoute<T>({
   );
 }
 
+/// 等当前页面的入场过渡结束后再显示 [child]，过渡期间显示 [placeholder]。
+///
+/// 路由推入时新页面是淡入的，下层页面仍会透出来；加载够快时如果提前换成
+/// 带底部面板的内容，就会和下层页面的面板把手同时出现在屏幕上。
+class M3RouteEntranceGate extends StatefulWidget {
+  const M3RouteEntranceGate({
+    super.key,
+    required this.placeholder,
+    required this.child,
+  });
+
+  final Widget placeholder;
+  final Widget child;
+
+  @override
+  State<M3RouteEntranceGate> createState() => _M3RouteEntranceGateState();
+}
+
+class _M3RouteEntranceGateState extends State<M3RouteEntranceGate> {
+  Animation<double>? _animation;
+  bool _entered = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final animation = ModalRoute.of(context)?.animation;
+    if (identical(animation, _animation)) return;
+    _animation?.removeStatusListener(_onStatusChanged);
+    _animation = animation;
+    animation?.addStatusListener(_onStatusChanged);
+    if (animation == null) {
+      _entered = true;
+      return;
+    }
+    // 新路由首帧构建时动画可能还没真正开始，帧后再确认是否早已停稳。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _entered) return;
+      final current = _animation;
+      if (current == null ||
+          (current.status == AnimationStatus.completed &&
+              !current.isAnimating)) {
+        setState(() => _entered = true);
+      }
+    });
+  }
+
+  void _onStatusChanged(AnimationStatus status) {
+    if (status != AnimationStatus.completed || _entered || !mounted) return;
+    setState(() => _entered = true);
+  }
+
+  @override
+  void dispose() {
+    _animation?.removeStatusListener(_onStatusChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    return _entered || reduceMotion ? widget.child : widget.placeholder;
+  }
+}
+
 class M3AnimatedVisibility extends StatelessWidget {
   const M3AnimatedVisibility({
     super.key,

@@ -39,7 +39,7 @@ class ResponsiveFieldWrap extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         const gap = 12.0;
-        final width = constraints.maxWidth >= 620
+        final width = constraints.maxWidth >= AppLayout.twoColumnBreakpoint
             ? (constraints.maxWidth - gap) / 2
             : constraints.maxWidth;
         return Wrap(

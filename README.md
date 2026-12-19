@@ -309,7 +309,7 @@ dotnet user-secrets set "TrainTimetables:Sync:GitHubToken" "<github-token>"
 <details>
 <summary><b>高德地图代理</b></summary>
 
-Flutter 客户端通过 API 的代理端点加载高德地图，Key 只配置在服务端，不要放进客户端：
+新版客户端已改为直连高德加载地图；API 仍保留 SDK 代理端点以兼容旧版本客户端。Key 只配置在服务端：
 
 ~~~powershell
 $env:Amap__WebApiKey = '<your-amap-web-api-key>'

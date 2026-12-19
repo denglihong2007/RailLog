@@ -2,6 +2,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/services/ct_photo_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -100,7 +102,7 @@ class _CtPhotoSearchPageState extends State<CtPhotoSearchPage> {
           _PartnerBanner(onTap: _openPartnerSite),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? const AppStatusView(message: '', isLoading: true, icon: null)
                 : _error != null
                 ? _PhotoMessage(
                     icon: Icons.error_outline,
@@ -159,12 +161,7 @@ class _CtPhotoSearchPageState extends State<CtPhotoSearchPage> {
                                     ? null
                                     : () => _load(more: true),
                                 icon: _loadingMore
-                                    ? const SizedBox.square(
-                                        dimension: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
+                                    ? const AppButtonSpinner()
                                     : const Icon(Icons.expand_more),
                                 label: const Text('加载更多'),
                               ),
@@ -361,26 +358,11 @@ class _PhotoMessage extends StatelessWidget {
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          icon,
-          size: 42,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-        const SizedBox(height: 12),
-        Text(message, textAlign: TextAlign.center),
-        if (onRetry != null) ...[
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
-            onPressed: onRetry,
-            icon: const Icon(Icons.refresh),
-            label: const Text('重试'),
-          ),
-        ],
-      ],
-    ),
+  Widget build(BuildContext context) => AppStatusView(
+    icon: icon,
+    message: message,
+    isError: onRetry != null,
+    actionLabel: onRetry == null ? null : '重试',
+    onAction: onRetry,
   );
 }

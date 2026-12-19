@@ -8,9 +8,10 @@ class SettingsSubPage extends StatelessWidget {
   const SettingsSubPage({
     super.key,
     required this.title,
-    required this.children,
+    this.children = const [],
     this.actions,
     this.maxWidth = AppLayout.contentMaxWidth,
+    this.body,
   });
 
   final String title;
@@ -18,22 +19,27 @@ class SettingsSubPage extends StatelessWidget {
   final List<Widget>? actions;
   final double maxWidth;
 
+  /// 需要自带滚动视图/下拉刷新时替换默认的居中限宽列表正文。
+  final Widget? body;
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(title), actions: actions),
-    body: ListView(
-      padding: AppSpacing.page,
-      children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: children,
+    body:
+        body ??
+        ListView(
+          padding: AppSpacing.page,
+          children: [
+            Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: maxWidth),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: children,
+                ),
+              ),
             ),
-          ),
+          ],
         ),
-      ],
-    ),
   );
 }

@@ -7,6 +7,7 @@ import 'package:raillog/src/pages/trip_record_details_page.dart';
 import 'package:raillog/src/services/achievement_unlock_service.dart';
 import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/cached_avatar.dart';
 import 'package:raillog/src/widgets/leaderboard_row.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
@@ -44,20 +45,23 @@ class _AchievementUnlockTripsPageState
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Center(
-            child: FilledButton.tonalIcon(
-              onPressed: _retry,
-              icon: const Icon(Icons.refresh),
-              label: const Text('加载失败，重试'),
-            ),
+          return AppStatusView(
+            icon: Icons.cloud_off_outlined,
+            message: '加载失败',
+            isError: true,
+            actionLabel: '重试',
+            onAction: _retry,
           );
         }
         if (!snapshot.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const AppStatusView(message: '', isLoading: true, icon: null);
         }
         final ranking = snapshot.data!.ranking;
         if (ranking.isEmpty) {
-          return const Center(child: Text('暂无解锁行程'));
+          return const AppStatusView(
+            icon: Icons.emoji_events_outlined,
+            message: '暂无解锁行程',
+          );
         }
         return Center(
           child: ConstrainedBox(
@@ -153,9 +157,7 @@ class AchievementTripRow extends StatelessWidget {
       m3PageRoute(
         builder: (_) => TripRecordDetailsPage.public(
           ticketId: trip.ticketId,
-          onOwnerTap: () => navigator.push(
-            m3PageRoute(builder: (_) => PublicUserPage(userId: trip.userId)),
-          ),
+          onOwnerTap: () => openPublicUserPage(context, trip.userId),
         ),
       ),
     );

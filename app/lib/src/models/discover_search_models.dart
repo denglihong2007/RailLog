@@ -18,8 +18,6 @@ class DiscoverSearchResult {
     this.stationLineDirections = const [],
     this.exploredLineDirections = const {},
     this.lineDirectionTrips = const {},
-    this.hasMore = false,
-    this.remainingTrainCount = 0,
   });
 
   final DiscoverQueryMode mode;
@@ -30,10 +28,6 @@ class DiscoverSearchResult {
 
   /// 每条「线路 + 方向」对应的解锁行程（按出发时间升序）。
   final Map<String, List<TripRecord>> lineDirectionTrips;
-
-  /// 车站查询还有未加载的车次，需要用户点击继续。
-  final bool hasMore;
-  final int remainingTrainCount;
 }
 
 /// 一趟车与用户历史行程比对后的展示模型。
@@ -56,6 +50,10 @@ class DiscoverTrainEntry {
     required this.modelNovel,
     required this.companyNovel,
     required this.departureSortMinutes,
+    this.routeSequenceNovel = false,
+    this.modelCount = 0,
+    this.companyCount = 0,
+    this.routeCount = 0,
     this.routeUnavailable = false,
     this.stationName,
     this.stationArrive,
@@ -82,10 +80,22 @@ class DiscoverTrainEntry {
   final List<ViaRouteSegment> pathSegments;
   final Set<String> novelRouteNames;
 
+  /// 完整线路段序列在历史行程中没有出现过。
+  final bool routeSequenceNovel;
+
   final bool trainNovel;
   final bool modelNovel;
   final bool companyNovel;
   final int departureSortMinutes;
+
+  /// 历史行程里已有该车型 / 承运单位 / 整条线路序列的行程次数。
+  final int modelCount;
+  final int companyCount;
+  final int routeCount;
+
+  /// 三项已有次数的综合分：按乘积比较，越低越稀有，排序时靠前。
+  int get existingCountScore =>
+      (modelCount + 1) * (companyCount + 1) * (routeCount + 1);
 
   /// 站站查询没能匹配出线路：无法确认该路径已体验，不归入已体验车次。
   final bool routeUnavailable;
@@ -95,7 +105,7 @@ class DiscoverTrainEntry {
   final String? stationArrive;
   final String? stationDepart;
 
-  bool get routeNovel => novelRouteNames.isNotEmpty;
+  bool get routeNovel => routeSequenceNovel || novelRouteNames.isNotEmpty;
   bool get hasRouteInfo => pathSegments.isNotEmpty;
 
   Set<DiscoverNoveltyType> get noveltyTypes => {
@@ -113,6 +123,7 @@ class DiscoverTrainEntry {
       (trainNovel ? 1 : 0) +
       (modelNovel ? 1 : 0) +
       (companyNovel ? 1 : 0) +
+      (routeSequenceNovel ? 1 : 0) +
       novelRouteNames.length;
 
   bool get isNovel =>
@@ -131,6 +142,9 @@ class DiscoverHistoryProfile {
     required this.routeNames,
     required this.exploredLineDirections,
     required this.trainLetterCategories,
+    this.modelCounts = const {},
+    this.companyCounts = const {},
+    this.routeSequenceCounts = const {},
     this.lineDirectionTrips = const {},
   });
 
@@ -139,16 +153,42 @@ class DiscoverHistoryProfile {
   final Set<String> routeNames;
   final Set<String> exploredLineDirections;
   final Set<String> trainLetterCategories;
+
+  final Map<String, int> modelCounts;
+  final Map<String, int> companyCounts;
+
+  /// 历史行程中出现过的连续线路名称序列及出现次数。
+  final Map<String, int> routeSequenceCounts;
   final Map<String, List<TripRecord>> lineDirectionTrips;
+
+  bool hasRouteSequence(Iterable<String> routeNames) {
+    final key = _routeSequenceKey(routeNames);
+    return key.isNotEmpty && routeSequenceCounts.containsKey(key);
+  }
+
+  int routeSequenceCount(Iterable<String> routeNames) {
+    final key = _routeSequenceKey(routeNames);
+    return key.isEmpty ? 0 : routeSequenceCounts[key] ?? 0;
+  }
 
   bool hasModel(String? value) {
     final key = normalizeDiscoverTrainModel(value);
     return key.isNotEmpty && modelKeys.contains(key);
   }
 
+  int modelCount(String? value) {
+    final key = normalizeDiscoverTrainModel(value);
+    return key.isEmpty ? 0 : modelCounts[key] ?? 0;
+  }
+
   bool hasCompany(String? runner) {
     final key = discoverCompanyLocationKey(runner);
     return key.isNotEmpty && companyLocationKeys.contains(key);
+  }
+
+  int companyCount(String? runner) {
+    final key = discoverCompanyLocationKey(runner);
+    return key.isEmpty ? 0 : companyCounts[key] ?? 0;
   }
 
   bool hasRoute(String? routeName) {
@@ -175,29 +215,52 @@ class DiscoverHistoryProfile {
     final models = <String>{};
     final companies = <String>{};
     final routes = <String>{};
+    final modelCounts = <String, int>{};
+    final companyCounts = <String, int>{};
+    final routeSequenceCounts = <String, int>{};
     final categories = <String>{};
     for (final trip in trips) {
       if (!trip.isRailTrip) continue;
+      final tripModels = <String>{};
       final parsed = TrainModelParser.parse(trip.rollingStock);
       if (parsed.isEmpty) {
         final key = normalizeDiscoverTrainModel(trip.rollingStock);
-        if (key.isNotEmpty) models.add(key);
+        if (key.isNotEmpty) tripModels.add(key);
       } else {
         for (final item in parsed) {
           final key = normalizeDiscoverTrainModel(item.statisticsCode);
-          if (key.isNotEmpty) models.add(key);
+          if (key.isNotEmpty) tripModels.add(key);
         }
       }
+      for (final key in tripModels) {
+        models.add(key);
+        _incrementCount(modelCounts, key);
+      }
       final companyKey = discoverCompanyLocationKey(trip.companyName);
-      if (companyKey.isNotEmpty) companies.add(companyKey);
+      if (companyKey.isNotEmpty) {
+        companies.add(companyKey);
+        _incrementCount(companyCounts, companyKey);
+      }
       final category = trainLetterCategory(
         trip.trainNumber,
         trip.departureTime,
       );
       if (category != null) categories.add(category);
+      final sequence = <String>[];
       for (final segment in trip.viaRouteSegments) {
         final name = segment.routeName.trim();
-        if (name.isNotEmpty) routes.add(name);
+        if (name.isEmpty) continue;
+        routes.add(name);
+        sequence.add(name);
+      }
+      final tripSequences = <String>{};
+      for (var start = 0; start < sequence.length; start++) {
+        for (var end = start; end < sequence.length; end++) {
+          tripSequences.add(_routeSequenceKey(sequence.sublist(start, end + 1)));
+        }
+      }
+      for (final key in tripSequences) {
+        _incrementCount(routeSequenceCounts, key);
       }
     }
     return DiscoverHistoryProfile(
@@ -206,13 +269,25 @@ class DiscoverHistoryProfile {
       routeNames: routes,
       exploredLineDirections: {...exploredLineDirections},
       trainLetterCategories: categories,
+      modelCounts: modelCounts,
+      companyCounts: companyCounts,
+      routeSequenceCounts: routeSequenceCounts,
       lineDirectionTrips: lineDirectionTrips,
     );
   }
 }
 
+void _incrementCount(Map<String, int> counts, String key) {
+  counts[key] = (counts[key] ?? 0) + 1;
+}
+
+String _routeSequenceKey(Iterable<String> routeNames) => [
+  for (final name in routeNames)
+    if (name.trim().isNotEmpty) name.trim(),
+].join('\u0001');
+
 /// 车型比对口径：去掉括号里的供电/编组说明、汉字与空白，统一大写，
-/// CR200J1 / CR200J3 归一到 CR200J。
+/// CR200J1 / CR200J3 归一到 CR200J；没有 -B/-C/-D 后缀的 CR200J 归到 CR200J-A。
 String normalizeDiscoverTrainModel(String? value) {
   var normalized = value?.trim() ?? '';
   if (normalized.isEmpty) return '';
@@ -220,20 +295,8 @@ String normalizeDiscoverTrainModel(String? value) {
   normalized = normalized.replaceAll(RegExp(r'[一-鿿]'), '');
   normalized = normalized.replaceAll(RegExp(r'\s+'), '');
   normalized = normalized.toUpperCase();
-  return _normalizeCR200JSeries(normalized);
-}
-
-/// RailGo 返回车型的展示口径：洗掉汉字与中英文括号，保留剩余型号信息，
-/// 同时把 CR200J1 / CR200J3 洗成 CR200J。
-String cleanRailGoCarDisplay(String? value) {
-  final source = value?.trim() ?? '';
-  if (source.isEmpty) return '';
-  final cleaned = source
-      .replaceAll(RegExp(r'[一-鿿]'), '')
-      .replaceAll(RegExp(r'[()（）]'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
-  return _normalizeCR200JSeries(cleaned);
+  final series = _normalizeCR200JSeries(normalized);
+  return series == 'CR200J' ? 'CR200J-A' : series;
 }
 
 String _normalizeCR200JSeries(String value) => value.replaceAll(

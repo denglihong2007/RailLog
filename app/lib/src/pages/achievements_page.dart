@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:confetti/confetti.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/dashboard_achievement.dart';
 import 'package:raillog/src/pages/achievement_proposal_page.dart';
 import 'package:raillog/src/pages/achievement_unlock_trips_page.dart';
@@ -571,11 +572,13 @@ class _AchievementCategoryViewState extends State<_AchievementCategoryView>
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = switch (constraints.maxWidth) {
-          < 600 => 1,
+          < AppLayout.compactBreakpoint => 1,
           < 960 => 2,
           _ => 3,
         };
-        final horizontalPadding = constraints.maxWidth < 600 ? 16.0 : 24.0;
+        final horizontalPadding = constraints.maxWidth < AppLayout.compactBreakpoint
+            ? AppSpacing.lg
+            : 24.0;
         return CustomScrollView(
           key: PageStorageKey('${category.apiKey}:${selectedTag ?? 'all'}'),
           controller: locate?.scrollController,
@@ -811,12 +814,10 @@ class _AchievementProgressSummary extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
-          LinearProgressIndicator(
+          AppProgressBar(
             value: levelProgress.value,
             minHeight: 6,
-            borderRadius: BorderRadius.circular(AppRadius.small),
             color: colors.secondary,
-            backgroundColor: colors.secondary.withValues(alpha: 0.14),
             semanticsLabel: levelProgress.isMaxLevel
                 ? '用户等级进度，已满级'
                 : '用户等级进度，LV${levelProgress.level} 到 '
@@ -846,58 +847,14 @@ class _AchievementProgressMetric extends StatelessWidget {
   final String semanticsLabel;
 
   @override
-  Widget build(BuildContext context) {
-    final progress = total == 0 ? 0.0 : unlocked / total;
-    final colors = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 18, color: indicatorColor),
-            const SizedBox(width: AppSpacing.sm),
-            Expanded(
-              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.md),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  '$unlocked / $total',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '${(progress * 100).round()}%',
-              style: Theme.of(
-                context,
-              ).textTheme.labelMedium?.copyWith(color: colors.onSurfaceVariant),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        LinearProgressIndicator(
-          value: progress,
-          minHeight: 6,
-          borderRadius: BorderRadius.circular(AppRadius.small),
-          color: indicatorColor,
-          backgroundColor: indicatorColor.withValues(alpha: 0.14),
-          semanticsLabel: semanticsLabel,
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => AppProgressSummaryTile(
+    icon: icon,
+    label: label,
+    unlocked: unlocked,
+    total: total,
+    color: indicatorColor,
+    semanticsLabel: semanticsLabel,
+  );
 }
 
 IconData _categoryIcon(AchievementCategory category) => switch (category) {

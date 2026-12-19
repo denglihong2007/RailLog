@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/services/cloud_sync_service.dart';
 import 'package:raillog/src/services/engagement_prompt_service.dart';
 import 'package:raillog/src/services/session_service.dart';
@@ -151,10 +152,7 @@ class _DataSyncSettingsPageState extends State<DataSyncSettingsPage> {
                   tooltip: '立即同步',
                   onPressed: sync.isSyncing ? null : _sync,
                   icon: sync.isSyncing
-                      ? const SizedBox.square(
-                          dimension: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
+                      ? const AppInlineSpinner()
                       : const Icon(Icons.sync),
                 ),
               ),
@@ -177,10 +175,7 @@ class _DataSyncSettingsPageState extends State<DataSyncSettingsPage> {
             title: const Text('导出行程到 Excel'),
             subtitle: const Text('保存到系统默认位置，并导出当前可见的全部行程详情'),
             trailing: _isExporting
-                ? const SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
+                ? const AppInlineSpinner()
                 : const Icon(Icons.download_outlined),
             onTap: _isExporting || _isImporting ? null : _export,
           ),
@@ -191,10 +186,7 @@ class _DataSyncSettingsPageState extends State<DataSyncSettingsPage> {
             title: const Text('从 Excel 导入行程'),
             subtitle: const Text('按照规范整理表格后批量导入，重复行程将自动跳过'),
             trailing: _isImporting
-                ? const SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
+                ? const AppInlineSpinner()
                 : const Icon(Icons.chevron_right),
             onTap: _isImporting || _isExporting ? null : _showImportGuide,
           ),

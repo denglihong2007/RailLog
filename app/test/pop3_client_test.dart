@@ -134,17 +134,17 @@ void main() {
         '2 BBB',
         '.',
         '+OK top follows',
-        'Date: Sun, 24 May 2026 10:00:00 +0800',
-        'From: 12306@rails.com.cn',
-        'Subject: =?utf-8?B?$subjectEncoded?=',
-        'Message-ID: <m1@example.com>',
-        '',
-        '.',
-        '+OK top follows',
         'Date: Sat, 23 May 2026 10:00:00 +0800',
         'From: newsletter@example.com',
         'Subject: weekly news',
         'Message-ID: <m2@example.com>',
+        '',
+        '.',
+        '+OK top follows',
+        'Date: Sun, 24 May 2026 10:00:00 +0800',
+        'From: 12306@rails.com.cn',
+        'Subject: =?utf-8?B?$subjectEncoded?=',
+        'Message-ID: <m1@example.com>',
         '',
         '.',
         '+OK bye',
@@ -181,8 +181,10 @@ void main() {
     );
     const service = MailImportService();
 
-    final summaries = await service.listMessages(config);
+    final page = await service.listMessagePage(config);
+    final summaries = page.messages;
     expect(summaries, hasLength(1));
+    expect(page.hasMore, isFalse);
     expect(summaries.single.remoteId, 'AAA');
     expect(summaries.single.uid, 1);
     expect(summaries.single.subject, subject);
@@ -229,10 +231,79 @@ void main() {
       useTls: false,
     );
 
-    final summaries = await const MailImportService().listMessages(config);
+    final page = await const MailImportService().listMessagePage(config);
+    final summaries = page.messages;
     expect(summaries, hasLength(1));
     expect(summaries.single.subject, subject);
     expect(summaries.single.from, 'someone@outlook.com');
+  });
+
+  test('POP3 列表按页从新到旧扫描，并按游标继续加载更早邮件', () async {
+    final greeting = [
+      '+OK POP3 ready',
+      '+OK user accepted',
+      '+OK logged in',
+      '+OK 3 4096',
+      '+OK unique-id listing',
+      '1 AAA',
+      '2 BBB',
+      '3 CCC',
+      '.',
+    ];
+    const ticketHeaders = [
+      '+OK top follows',
+      'Date: Sun, 24 May 2026 10:00:00 +0800',
+      'From: 12306@rails.com.cn',
+      'Subject: ticket notice',
+      'Message-ID: <ticket@example.com>',
+      '',
+      '.',
+      '+OK bye',
+    ];
+    const otherHeaders = [
+      '+OK top follows',
+      'Date: Sat, 23 May 2026 10:00:00 +0800',
+      'From: newsletter@example.com',
+      'Subject: weekly news',
+      'Message-ID: <news@example.com>',
+      '',
+      '.',
+      '+OK bye',
+    ];
+    final server = await _ScriptedServer.start([
+      [...greeting, ...ticketHeaders],
+      [...greeting, ...otherHeaders],
+      [...greeting, ...ticketHeaders],
+    ]);
+    final config = MailAccountConfig(
+      emailAddress: 'user@example.com',
+      password: 'secret',
+      host: server.host,
+      port: server.port,
+      protocol: MailProtocol.pop3,
+      useTls: false,
+    );
+    const service = MailImportService();
+
+    final first = await service.listMessagePage(config, pageSize: 1);
+    expect(first.messages.map((message) => message.remoteId), ['CCC']);
+    expect(first.nextCursor, 'pop3:2');
+
+    final second = await service.listMessagePage(
+      config,
+      pageSize: 1,
+      cursor: first.nextCursor,
+    );
+    expect(second.messages, isEmpty);
+    expect(second.nextCursor, 'pop3:1');
+
+    final third = await service.listMessagePage(
+      config,
+      pageSize: 1,
+      cursor: second.nextCursor,
+    );
+    expect(third.messages.map((message) => message.remoteId), ['AAA']);
+    expect(third.hasMore, isFalse);
   });
 }
 

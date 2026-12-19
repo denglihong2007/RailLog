@@ -1,10 +1,13 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/utils/date_time_format.dart';
 import 'package:raillog/src/models/seat_selection.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
 import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/route_service.dart';
 import 'package:raillog/src/theme/app_theme.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
+import 'package:raillog/src/widgets/app_picker.dart';
 import 'package:raillog/src/widgets/trip_details/form_section.dart';
 import 'package:raillog/src/widgets/trip_details/company_editor.dart';
 import 'package:raillog/src/widgets/trip_details/route_segments_editor.dart';
@@ -434,15 +437,10 @@ class _ManualTripPageState extends State<ManualTripPage> {
           const SizedBox(height: 20),
           Align(
             alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              onPressed: _isSaving ? null : _save,
-              icon: _isSaving
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.save_outlined),
-              label: Text(_existingTrip == null ? '保存行程' : '保存修改'),
+            child: AppSubmitButton(
+              isBusy: _isSaving,
+              onPressed: _save,
+              label: _existingTrip == null ? '保存行程' : '保存修改',
             ),
           ),
         ],
@@ -517,49 +515,17 @@ class _DateTimeInput extends StatelessWidget {
   final VoidCallback? onClear;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: colors.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(AppRadius.extraSmall),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.extraSmall),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: [
-              Icon(Icons.schedule_outlined, color: colors.onSurfaceVariant),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(label, style: Theme.of(context).textTheme.labelMedium),
-                    const SizedBox(height: 2),
-                    Text(
-                      value == null ? '未填写' : _formatDateTime(value!),
-                      style: Theme.of(context).textTheme.bodyLarge,
-                    ),
-                  ],
-                ),
-              ),
-              if (onClear != null)
-                IconButton(
-                  tooltip: '清除终到时间',
-                  onPressed: onClear,
-                  icon: const Icon(Icons.clear),
-                )
-              else
-                const Icon(Icons.chevron_right),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppPickerField<DateTime>(
+    label: label,
+    value: value,
+    icon: Icons.schedule_outlined,
+    hintText: '未填写',
+    valueBuilder: _formatDateTime,
+    trailingIcon: Icons.chevron_right,
+    onTap: onTap,
+    onClear: onClear,
+    clearTooltip: '清除终到时间',
+  );
 }
 
-String _formatDateTime(DateTime value) =>
-    '${value.year}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')} '
-    '${value.hour.toString().padLeft(2, '0')}:${value.minute.toString().padLeft(2, '0')}';
+String _formatDateTime(DateTime value) => formatDateTimeMinutes(value);

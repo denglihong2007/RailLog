@@ -26,8 +26,8 @@ public sealed class PartnersController(
             "CT Photos 中国铁路摄影平台",
             "面向国内铁路摄影爱好者的垂直影像归档与分享平台。",
             "https://train.idcmoss.cn/",
-            "CTPhotos.jpg",
-            "CTPhotos_icon.png",
+            "CTPhotos.webp",
+            "CTPhotos_icon.webp",
             "在CT Photos看见火车迷们拍摄的列车图片",
             15),
         new(
@@ -36,8 +36,8 @@ public sealed class PartnersController(
             "RailGo 铁路行",
             "一个多功能铁路信息查询工具。",
             "https://railgo.dev/",
-            "RailGo.png",
-            "RailGo_icon.png",
+            "RailGo.webp",
+            "RailGo_icon.webp",
             "使用RailGo快捷查询铁路信息",
             10),
         new(
@@ -46,8 +46,8 @@ public sealed class PartnersController(
             "CRSim 车站信息显示模拟",
             "铁路信息显示仿真工具，支持引导屏、购票网站模拟等。",
             "https://home.crsim.raillog.top/",
-            "CRSim.png",
-            "CRSim_icon.png",
+            "CRSim.webp",
+            "CRSim_icon.webp",
             "使用CRSim模拟家乡的火车站",
             5),
     ];
@@ -105,10 +105,7 @@ public sealed class PartnersController(
         var fileName = selectFile(partner);
         var path = Path.Combine(environment.ContentRootPath, "Assets", "ads", fileName);
         if (!System.IO.File.Exists(path)) return NotFound();
-        var contentType = Path.GetExtension(fileName).Equals(".jpg", StringComparison.OrdinalIgnoreCase)
-            ? "image/jpeg"
-            : "image/png";
-        return PhysicalFile(path, contentType, enableRangeProcessing: true);
+        return PhysicalFile(path, "image/webp", enableRangeProcessing: true);
     }
 
     private sealed record PartnerDefinition(

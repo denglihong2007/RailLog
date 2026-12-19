@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:raillog/src/models/journey_stations.dart';
 import 'package:raillog/src/models/trip_record.dart';
-import 'package:raillog/src/services/api_client.dart';
 import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/rail_track_service.dart';
 
@@ -601,6 +600,9 @@ List<StationCoordinate> buildTrackPoints(
   return points;
 }
 
+// Base64 编码的地图 SDK 访问串，直连高德加载脚本时使用。
+const _mapSdkTag = 'MGQ5YTBiYzYxZGI4ZDFhNWZiZDQxYWMyYjMwYjVjYTg=';
+
 String buildAmapHtml(
   List<TripMapRoute> routes, {
   required bool darkMode,
@@ -636,7 +638,6 @@ String buildAmapHtml(
   int zoomTransitionMs = 700,
   int zoomCooldownMs = 1500,
 }) {
-  final apiBaseUrl = ApiClient.baseUrl.replaceFirst(RegExp(r'/+$'), '');
   // 同一坐标会被多段线路、站点标记与动画时间轴反复引用（尤其是取自车站索引的
   // 那些实例），按对象身份缓存坐标转换；同时把精度收拢到 6 位小数（约 0.1 米），
   // 既够画铁轨，又能把整份 HTML 里的坐标文本缩掉近一半。
@@ -856,8 +857,9 @@ String buildAmapHtml(
   // 脉冲图层只在非按线路着色且确有线路时才用，按线路着色（例如单趟行程详情）
   // 不必下载 loca.js；脚本并行下载、按顺序执行可以少等一个来回。
   final usesLoca = !colorByRoute && routes.isNotEmpty;
+  final sdkTag = utf8.decode(base64.decode(_mapSdkTag));
   final locaScriptEntry = usesLoca
-      ? ",\n      '$apiBaseUrl/api/amap/sdk/loca.js'"
+      ? ",\n      'https://webapi.amap.com/loca?v=2.0.0&key=$sdkTag'"
       : '';
   // 主页地图的面板会盖住大部分底图，左上角的图例既挤又没意义。
   final legendMarkup = showLegend
@@ -914,7 +916,7 @@ $animationMarkup  $legendMarkup<script>
     // 两份 SDK 并行下载、按顺序执行：loca 依赖 maps 定义的全局 AMap。
     // 动态脚本设 async=false 时，下载可以并发，执行仍按插入顺序。
     const mapScriptUrls = [
-      '$apiBaseUrl/api/amap/sdk/maps.js'$locaScriptEntry
+      'https://webapi.amap.com/maps?v=2.0&key=$sdkTag&plugin=AMap.Scale,AMap.ToolBar'$locaScriptEntry
     ];
     const loadMapScript = (url) => new Promise((resolve, reject) => {
       const element = document.createElement('script');

@@ -275,6 +275,19 @@ const achievementIconCodepoints: Record<string, number> = {
   attractions: 0xe0b4,
   flight_land: 0xe298,
   content_copy: 0xe190,
+  flare_outlined: 0xf07d,
+  paid_outlined: 0xf24e,
+  gradient: 0xe2e0,
+  directions_run_outlined: 0xefcb,
+  tag: 0xe640,
+  code: 0xe176,
+  remove_road_outlined: 0xf070b,
+  filter_8_outlined: 0xf065,
+  compress_outlined: 0xef73,
+  foundation: 0xe2c9,
+  grid_on_outlined: 0xf0d6,
+  history: 0xe314,
+  view_module_outlined: 0xf499,
 }
 
 const userInitial = computed(() => dashboard.value?.user.displayName.trim().charAt(0) || '旅')

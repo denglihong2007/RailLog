@@ -42,7 +42,7 @@ public sealed class TripsController(
 
     /// <summary>
     /// 首页「出行指南」。不带 mode 时保持「热门 + 相关」混排（老客户端仍在用），
-    /// 相关段已改用与 mode=related 相同的实体覆盖率排序；带 mode=hot|related
+    /// 相关段已改用与 mode=related 相同的实体覆盖率排序；带 mode=hot|related|latest
     /// 时按分页返回单一排序方式，供无限滚动取下一页。
     /// </summary>
     [HttpGet("travel-guide")]
@@ -59,10 +59,16 @@ public sealed class TripsController(
     {
         if (request.Trips.Count > 10_000)
             return BadRequest(new MessageResponse("单次同步的行程数量过多"));
-        if (request.Trips.Any(trip =>
-                sensitiveWords.ContainsSensitiveWord(trip.Notes) ||
-                sensitiveWords.ContainsSensitiveWord(trip.GroupName)))
-            return BadRequest(new MessageResponse("内容不合法"));
+        foreach (var trip in request.Trips)
+        {
+            var invalidField = sensitiveWords.ContainsSensitiveWord(trip.Notes)
+                ? "备注"
+                : sensitiveWords.ContainsSensitiveWord(trip.GroupName) ? "分组名" : null;
+            if (invalidField is null) continue;
+            var date = (trip.DepartureTime ?? trip.TravelDate).ToString("yyyy-MM-dd");
+            return BadRequest(new MessageResponse(
+                $"行程「{trip.TrainNumber} {trip.FromStation}→{trip.ToStation} {date}」的{invalidField}不合法"));
+        }
         var serverTime = DateTime.UtcNow;
         try
         {

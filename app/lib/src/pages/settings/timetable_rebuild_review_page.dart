@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
 import 'package:raillog/src/services/timetable_rebuild_service.dart';
 import 'package:raillog/src/theme/app_theme.dart';
@@ -78,40 +79,32 @@ class _TimetableRebuildReviewPageState
 
   Future<void> _showIssues() async {
     final issues = widget.plan.issues;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text('${issues.length} 张车票无法重建'),
-        content: SizedBox(
-          width: 480,
-          child: ListView.separated(
-            shrinkWrap: true,
-            itemCount: issues.length,
-            separatorBuilder: (_, _) => const Divider(height: AppSpacing.lg),
-            itemBuilder: (context, index) {
-              final issue = issues[index];
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(issue.label),
-                  const SizedBox(height: AppSpacing.xxs),
-                  Text(
-                    issue.reason,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+    await showAppMessageDialog(
+      context,
+      title: '${issues.length} 张车票无法重建',
+      content: SizedBox(
+        width: 480,
+        child: ListView.separated(
+          shrinkWrap: true,
+          itemCount: issues.length,
+          separatorBuilder: (_, _) => const Divider(height: AppSpacing.lg),
+          itemBuilder: (context, index) {
+            final issue = issues[index];
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(issue.label),
+                const SizedBox(height: AppSpacing.xxs),
+                Text(
+                  issue.reason,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
-                ],
-              );
-            },
-          ),
+                ),
+              ],
+            );
+          },
         ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
-          ),
-        ],
       ),
     );
   }
@@ -368,7 +361,6 @@ class _ProposalCard extends StatelessWidget {
             Align(
               alignment: Alignment.centerRight,
               child: SegmentedButton<bool>(
-                showSelectedIcon: false,
                 emptySelectionAllowed: true,
                 segments: const [
                   ButtonSegment(

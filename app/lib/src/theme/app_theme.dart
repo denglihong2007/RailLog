@@ -15,9 +15,8 @@ abstract final class AppSpacing {
 
   /// 页面滚动内容的常规内边距，底部再叠加系统安全区或悬浮底栏占用的高度
   /// （紧凑布局下 Scaffold.extendBody 会把它写进 MediaQuery）。
-  static EdgeInsets pageFor(BuildContext context) => page.copyWith(
-    bottom: page.bottom + MediaQuery.paddingOf(context).bottom,
-  );
+  static EdgeInsets pageFor(BuildContext context) =>
+      page.copyWith(bottom: page.bottom + MediaQuery.paddingOf(context).bottom);
 }
 
 abstract final class AppRadius {
@@ -38,6 +37,23 @@ abstract final class AppLayout {
   static const double authMaxWidth = 440;
   static const double compactMaxWidth = 560;
   static const double sheetMaxWidth = 640;
+
+  /// 手机窄屏与平板/桌面分界，也用于判断是否采用「地图 + 底部面板」布局。
+  static const double compactBreakpoint = 600;
+
+  /// 侧栏由仅图标切换为展开模式的宽度。
+  static const double expandedBreakpoint = 840;
+
+  /// 两列表单字段开始并排的宽度。
+  static const double twoColumnBreakpoint = 620;
+
+  /// 导入页正文按 detailMaxWidth 居中排布的起始宽度。
+  static const double importWideBreakpoint = 880;
+
+  /// 宽屏下按正文最大宽度居中，窄屏留统一页边距。
+  static double horizontalFor(double width) => width > importWideBreakpoint
+      ? (width - detailMaxWidth) / 2
+      : AppSpacing.lg;
 }
 
 abstract final class AppTheme {
@@ -58,7 +74,10 @@ abstract final class AppTheme {
     return base.copyWith(
       scaffoldBackgroundColor: colorScheme.surfaceContainerLowest,
       textTheme: textTheme,
-      extensions: [AchievementTierColors.of(colorScheme.brightness)],
+      extensions: [
+        AchievementTierColors.of(colorScheme.brightness),
+        RankMedalColors.of(colorScheme.brightness),
+      ],
       cardTheme: CardThemeData(
         color: colorScheme.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
@@ -77,28 +96,6 @@ abstract final class AppTheme {
         elevation: 0,
         scrolledUnderElevation: 0,
         titleTextStyle: textTheme.titleLarge,
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: colorScheme.surfaceContainer,
-        elevation: 0,
-        indicatorColor: colorScheme.secondaryContainer,
-        labelTextStyle: WidgetStateProperty.resolveWith((states) {
-          return textTheme.labelMedium?.copyWith(
-            color: states.contains(WidgetState.selected)
-                ? colorScheme.onSurface
-                : colorScheme.onSurfaceVariant,
-            fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w700
-                : FontWeight.w500,
-          );
-        }),
-        iconTheme: WidgetStateProperty.resolveWith((states) {
-          return IconThemeData(
-            color: states.contains(WidgetState.selected)
-                ? colorScheme.onSecondaryContainer
-                : colorScheme.onSurfaceVariant,
-          );
-        }),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: colorScheme.surfaceContainer,
@@ -190,6 +187,53 @@ abstract final class AppTheme {
         padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.sm,
           vertical: AppSpacing.xs,
+        ),
+      ),
+      searchBarTheme: SearchBarThemeData(
+        backgroundColor: WidgetStatePropertyAll(
+          colorScheme.surfaceContainerHighest,
+        ),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        shadowColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: const WidgetStatePropertyAll(0),
+        side: const WidgetStatePropertyAll(BorderSide.none),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.extraSmall),
+          ),
+        ),
+        textStyle: WidgetStatePropertyAll(textTheme.bodyLarge),
+        hintStyle: WidgetStatePropertyAll(
+          textTheme.bodyLarge?.copyWith(color: colorScheme.onSurfaceVariant),
+        ),
+      ),
+      tabBarTheme: TabBarThemeData(
+        labelColor: colorScheme.primary,
+        unselectedLabelColor: colorScheme.onSurfaceVariant,
+        indicatorColor: colorScheme.primary,
+        dividerColor: colorScheme.outlineVariant,
+        labelStyle: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+        unselectedLabelStyle: textTheme.titleSmall,
+      ),
+      expansionTileTheme: const ExpansionTileThemeData(
+        shape: Border(),
+        collapsedShape: Border(),
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: EdgeInsets.zero,
+      ),
+      datePickerTheme: DatePickerThemeData(
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        surfaceTintColor: Colors.transparent,
+        elevation: 3,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.extraLarge),
+        ),
+      ),
+      timePickerTheme: TimePickerThemeData(
+        backgroundColor: colorScheme.surfaceContainerHigh,
+        elevation: 3,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.extraLarge),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
@@ -466,5 +510,67 @@ class FullMarkColors {
       );
       return (scheme.primary, scheme.onPrimary);
     });
+  }
+}
+
+/// 排行榜前三名的金银铜色阶，按明暗主题各一套。
+///
+/// 与 [AchievementTierColors] 一样作为主题扩展挂载，避免在各页面里散落
+/// 明暗两套十六进制值。
+@immutable
+class RankMedalColors extends ThemeExtension<RankMedalColors> {
+  const RankMedalColors({
+    required this.filled,
+    required this.onFilled,
+    required this.ring,
+  });
+
+  /// 名次徽章底色，索引 0 为第 1 名。
+  final List<Color> filled;
+
+  /// 与底色成对的文字/图标色。
+  final List<Color> onFilled;
+
+  /// 名次环颜色。
+  final List<Color> ring;
+
+  static const _dark = RankMedalColors(
+    filled: [Color(0xFF5B4712), Color(0xFF45484C), Color(0xFF563727)],
+    onFilled: [Color(0xFFFFE08A), Color(0xFFE3E5E8), Color(0xFFF6C0A0)],
+    ring: [Color(0xFFB89232), Color(0xFF8D939A), Color(0xFFB77A56)],
+  );
+
+  static const _light = RankMedalColors(
+    filled: [Color(0xFFFFE8A3), Color(0xFFE4E7EB), Color(0xFFF4D0BB)],
+    onFilled: [Color(0xFF4C3900), Color(0xFF30343A), Color(0xFF4E2C1B)],
+    ring: [Color(0xFFC49A24), Color(0xFF9298A0), Color(0xFFB97954)],
+  );
+
+  factory RankMedalColors.of(Brightness brightness) =>
+      brightness == Brightness.dark ? _dark : _light;
+
+  @override
+  RankMedalColors copyWith({
+    List<Color>? filled,
+    List<Color>? onFilled,
+    List<Color>? ring,
+  }) => RankMedalColors(
+    filled: filled ?? this.filled,
+    onFilled: onFilled ?? this.onFilled,
+    ring: ring ?? this.ring,
+  );
+
+  @override
+  RankMedalColors lerp(RankMedalColors? other, double t) {
+    if (other == null) return this;
+    List<Color> mix(List<Color> a, List<Color> b) => [
+      for (var index = 0; index < a.length; index++)
+        Color.lerp(a[index], b[index], t)!,
+    ];
+    return RankMedalColors(
+      filled: mix(filled, other.filled),
+      onFilled: mix(onFilled, other.onFilled),
+      ring: mix(ring, other.ring),
+    );
   }
 }

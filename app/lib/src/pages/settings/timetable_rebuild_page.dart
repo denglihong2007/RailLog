@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
@@ -236,37 +238,29 @@ class _TimetableRebuildPageState extends State<TimetableRebuildPage> {
       TimetableRebuildMode.mileage => '里程',
     };
     final issues = plan.issues;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(plan.cancelled ? '已停止' : '没有需要修改的$target'),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '本次查询 ${plan.processed} 张车票：无需修改 ${plan.unchanged} 张，'
-                '无法重建 ${issues.length} 张。',
-              ),
-              if (issues.isNotEmpty) ...[
-                const SizedBox(height: AppSpacing.md),
-                for (final issue in issues.take(8))
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-                    child: Text('· ${issue.label}：${issue.reason}'),
-                  ),
-                if (issues.length > 8) Text('…等 ${issues.length} 张'),
-              ],
+    await showAppMessageDialog(
+      context,
+      title: plan.cancelled ? '已停止' : '没有需要修改的$target',
+      content: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '本次查询 ${plan.processed} 张车票：无需修改 ${plan.unchanged} 张，'
+              '无法重建 ${issues.length} 张。',
+            ),
+            if (issues.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.md),
+              for (final issue in issues.take(8))
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                  child: Text('· ${issue.label}：${issue.reason}'),
+                ),
+              if (issues.length > 8) Text('…等 ${issues.length} 张'),
             ],
-          ),
+          ],
         ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
-          ),
-        ],
       ),
     );
   }
@@ -390,11 +384,7 @@ class _TimetableRebuildPageState extends State<TimetableRebuildPage> {
           onSelected: (_) => _selectFilter(_RebuildFilter.speedAnomaly),
         ),
         if (_filterLoading) ...[
-          const SizedBox(
-            width: 16,
-            height: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
+          const AppInlineSpinner(size: 16),
           Text(
             '正在核对线路数据库',
             style: Theme.of(
@@ -496,42 +486,28 @@ class _TimetableRebuildPageState extends State<TimetableRebuildPage> {
     final duplicateHint = duplicateCount == 0
         ? ''
         : '其中 $duplicateCount 条是重复副本。';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        icon: const Icon(Icons.delete_outline),
-        title: Text('删除 ${trips.length} 趟行程？'),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text('所选行程将被永久删除，此操作无法撤销。$duplicateHint'),
-              const SizedBox(height: AppSpacing.md),
-              for (final trip in trips.take(6))
-                Padding(
-                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
-                  child: Text('· ${_tripSummary(trip)}'),
-                ),
-              if (trips.length > 6) Text('…等 ${trips.length} 条'),
-            ],
-          ),
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '删除 ${trips.length} 趟行程？',
+      content: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('所选行程将被永久删除，此操作无法撤销。$duplicateHint'),
+            const SizedBox(height: AppSpacing.md),
+            for (final trip in trips.take(6))
+              Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: Text('· ${_tripSummary(trip)}'),
+              ),
+            if (trips.length > 6) Text('…等 ${trips.length} 条'),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            child: const Text('删除'),
-          ),
-        ],
       ),
+      confirmLabel: '删除',
+      destructive: true,
+      icon: Icons.delete_outline,
     );
     if (confirmed != true || !mounted) return;
 

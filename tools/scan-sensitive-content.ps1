@@ -250,9 +250,12 @@ try {
         }
     }
 
-    $reviews = Read-SqliteRows 'SELECT Id, UserId, Comment FROM EntityReviews;'
+    $reviews = Read-SqliteRows 'SELECT Id, UserId, Comment, Dish FROM EntityReviews;'
     foreach ($row in $reviews) {
         Add-Record 'EntityReviews.Comment' ([string]$row.Id) ([string]$row.UserId) $false ([string]$row.Comment)
+        if (-not [string]::IsNullOrWhiteSpace([string]$row.Dish)) {
+            Add-Record 'EntityReviews.Dish' ([string]$row.Id) ([string]$row.UserId) $false ([string]$row.Dish)
+        }
     }
 
     $tripWhere = if ($ActiveTripsOnly) {

@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/seat_selection.dart';
 import 'package:raillog/src/models/ticket_seat_option.dart';
-import 'package:raillog/src/theme/app_theme.dart';
 import 'package:raillog/src/widgets/trip_details/form_section.dart';
 import 'package:raillog/src/widgets/trip_details/seat_editor.dart';
 
@@ -133,34 +132,10 @@ class TripFormShell extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    return Theme(
-      data: theme.copyWith(
-        inputDecorationTheme: theme.inputDecorationTheme.copyWith(
-          filled: true,
-          fillColor: colors.surfaceContainerHighest,
-          border: const OutlineInputBorder(
-            borderSide: BorderSide.none,
-            borderRadius: BorderRadius.all(
-              Radius.circular(AppRadius.extraSmall),
-            ),
-          ),
-          enabledBorder: const OutlineInputBorder(
-            borderSide: BorderSide.none,
-            borderRadius: BorderRadius.all(
-              Radius.circular(AppRadius.extraSmall),
-            ),
-          ),
-        ),
-      ),
-      child: Form(
-        key: formKey,
-        child: FormPageScrollView(padding: padding, children: children),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Form(
+    key: formKey,
+    child: FormPageScrollView(padding: padding, children: children),
+  );
 }
 
 class TripPropertiesSection extends StatelessWidget {

@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'package:raillog/src/models/discover_search_models.dart';
 import 'package:raillog/src/models/railgo_models.dart';
 import 'package:raillog/src/models/route_resolution.dart';
-import 'package:raillog/src/models/station_line_direction.dart';
 import 'package:raillog/src/models/station_pair_distance.dart';
 import 'package:raillog/src/models/train_schedule_stop.dart';
 import 'package:raillog/src/models/trip_record.dart';
@@ -17,9 +16,6 @@ class DiscoverService {
   DiscoverService._();
 
   static const int _trainInfoConcurrency = 3;
-
-  /// 车站查询每次只补全这么多趟车的详情，其余等用户点「继续加载」。
-  static const int _stationPageSize = 15;
 
   /// 经由推断缓存：同一对起终点、同一总里程只算一次。
   static final Map<String, RouteResolution> _routeCache = {};
@@ -169,6 +165,10 @@ class DiscoverService {
       final routeKey = trainRouteKeys[index];
       final resolution = routeKey == null ? null : _routeCache[routeKey];
       final segments = resolution?.segments ?? const <ViaRouteSegment>[];
+      final routeSequence = [
+        for (final segment in segments)
+          if (segment.routeName.trim().isNotEmpty) segment.routeName.trim(),
+      ];
       final novelNames = {
         for (final segment in segments)
           if (!history.hasRoute(segment.routeName)) segment.routeName.trim(),
@@ -184,7 +184,7 @@ class DiscoverService {
         DiscoverTrainEntry(
           trainNumber: train.number,
           trainType: train.type,
-          car: cleanRailGoCarDisplay(train.car),
+          car: train.car,
           runner: train.runner,
           bureauName: train.bureauName,
           fromStation: fromDisplay,
@@ -197,6 +197,14 @@ class DiscoverService {
               : _formatDurationBetween(fromStop, toStop),
           pathSegments: segments,
           novelRouteNames: novelNames,
+          routeSequenceNovel:
+              routeSequence.isNotEmpty &&
+              !history.hasRouteSequence(routeSequence),
+          modelCount: history.modelCount(train.car),
+          companyCount: history.companyCount(train.runner),
+          routeCount: routeSequence.isEmpty
+              ? 0
+              : history.routeSequenceCount(routeSequence),
           routeUnavailable: segments.isEmpty,
           trainNovel: _isTrainNovel(history, train.number, date),
           modelNovel: _isModelNovel(history, train.car),
@@ -212,9 +220,10 @@ class DiscoverService {
     );
   }
 
-  static Future<DiscoverStationSearchSession> startStationSearch({
+  static Future<DiscoverSearchResult> searchStation({
     required String stationName,
     required DateTime date,
+    void Function(int completed, int total)? onTrainProgress,
   }) async {
     final name = stationName.trim();
     final codes = await TrainService.initializeStationCodes();
@@ -234,15 +243,46 @@ class DiscoverService {
         lineStationName,
       );
     }
+    final stationDisplayName = query.station.name.isNotEmpty
+        ? query.station.name
+        : name;
     final history = await _loadHistoryProfile(stationName: lineStationName);
+    final trains = query.trains;
+    final infos = await _loadTrainInfos(
+      [for (final train in trains) train.number],
+      onProgress: onTrainProgress,
+    );
+    if (trains.isNotEmpty && infos.isEmpty) {
+      throw const RailGoException('车次信息查询失败，请稍后重试');
+    }
 
-    return DiscoverStationSearchSession._(
-      query,
-      history,
-      date,
-      telecode,
-      query.station.name.isNotEmpty ? query.station.name : name,
-      directions,
+    final dateKey = RailGoService.formatDate(date);
+    final entries = <DiscoverTrainEntry>[];
+    for (final train in trains) {
+      final info = infos[train.number.trim().toUpperCase()];
+      if (info == null) continue;
+      if (info.rundays.isNotEmpty && !info.rundays.contains(dateKey)) {
+        continue;
+      }
+      entries.add(
+        _buildStationEntry(
+          train: train,
+          info: info,
+          history: history,
+          telecode: telecode,
+          stationDisplayName: stationDisplayName,
+          departureDate: date,
+        ),
+      );
+    }
+
+    return DiscoverSearchResult(
+      mode: DiscoverQueryMode.station,
+      station: query.station,
+      stationLineDirections: directions,
+      exploredLineDirections: history.exploredLineDirections,
+      lineDirectionTrips: history.lineDirectionTrips,
+      trains: entries,
     );
   }
 
@@ -293,7 +333,7 @@ class DiscoverService {
     return DiscoverTrainEntry(
       trainNumber: train.number.isNotEmpty ? train.number : info.number,
       trainType: train.type.isNotEmpty ? train.type : info.type,
-      car: cleanRailGoCarDisplay(info.car),
+      car: info.car,
       runner: info.runner,
       bureauName: info.bureauName,
       fromStation: originStation,
@@ -311,6 +351,8 @@ class DiscoverService {
       ),
       modelNovel: _isModelNovel(history, info.car),
       companyNovel: _isCompanyNovel(history, info.runner),
+      modelCount: history.modelCount(info.car),
+      companyCount: history.companyCount(info.runner),
       departureSortMinutes:
           _parseClock(stationDepart) ?? _parseClock(stationArrive) ?? 0,
       stationName: stationDisplayName,
@@ -524,84 +566,5 @@ class DiscoverService {
     final rest = minutes % 60;
     if (hours == 0) return '$rest分';
     return rest == 0 ? '$hours时' : '$hours时$rest分';
-  }
-}
-
-/// 车站查询的分页会话：每次 [loadMore] 只补全 15 趟车的详情，
-/// 已加载结果在会话内累积，用户点击继续才发下一批请求。
-class DiscoverStationSearchSession {
-  DiscoverStationSearchSession._(
-    this._query,
-    this._history,
-    this._date,
-    this._telecode,
-    this._stationDisplayName,
-    this._lineDirections,
-  );
-
-  final RailGoStationQuery _query;
-  final DiscoverHistoryProfile _history;
-  final DateTime _date;
-  final String _telecode;
-  final String _stationDisplayName;
-  final List<StationLineDirection> _lineDirections;
-  final List<DiscoverTrainEntry> _entries = [];
-  int _nextIndex = 0;
-
-  String get _dateKey => RailGoService.formatDate(_date);
-
-  bool get hasMore => _nextIndex < _query.trains.length;
-  int get totalTrainCount => _query.trains.length;
-
-  Future<DiscoverSearchResult> loadMore({
-    void Function(int completed, int total)? onTrainProgress,
-  }) async {
-    if (!hasMore) return _snapshot();
-    final end = math.min(
-      _nextIndex + DiscoverService._stationPageSize,
-      _query.trains.length,
-    );
-    final batch = _query.trains.sublist(_nextIndex, end);
-    final infos = await DiscoverService._loadTrainInfos([
-      for (final train in batch) train.number,
-    ], onProgress: onTrainProgress);
-    if (batch.isNotEmpty && infos.isEmpty) {
-      throw const RailGoException('车次信息查询失败，请稍后重试');
-    }
-
-    final newEntries = <DiscoverTrainEntry>[];
-    for (final train in batch) {
-      final info = infos[train.number.trim().toUpperCase()];
-      if (info == null) continue;
-      if (info.rundays.isNotEmpty && !info.rundays.contains(_dateKey)) {
-        continue;
-      }
-      newEntries.add(
-        DiscoverService._buildStationEntry(
-          train: train,
-          info: info,
-          history: _history,
-          telecode: _telecode,
-          stationDisplayName: _stationDisplayName,
-          departureDate: _date,
-        ),
-      );
-    }
-    _entries.addAll(newEntries);
-    _nextIndex = end;
-    return _snapshot();
-  }
-
-  DiscoverSearchResult _snapshot() {
-    return DiscoverSearchResult(
-      mode: DiscoverQueryMode.station,
-      station: _query.station,
-      stationLineDirections: _lineDirections,
-      exploredLineDirections: _history.exploredLineDirections,
-      lineDirectionTrips: _history.lineDirectionTrips,
-      trains: List.unmodifiable(_entries),
-      hasMore: hasMore,
-      remainingTrainCount: math.max(0, _query.trains.length - _nextIndex),
-    );
   }
 }

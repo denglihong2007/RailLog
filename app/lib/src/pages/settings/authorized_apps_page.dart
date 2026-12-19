@@ -1,5 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/oauth_consent.dart';
 import 'package:raillog/src/services/oauth_consent_service.dart';
 import 'package:raillog/src/theme/app_theme.dart';
@@ -48,22 +50,12 @@ class _AuthorizedAppsPageState extends State<AuthorizedAppsPage> {
   }
 
   Future<void> _revoke(OAuthConsent consent) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('解除授权？'),
-        content: Text('解除后「${consent.name}」将无法再确认你的账户身份，已签发的令牌会立即失效。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('解除授权'),
-          ),
-        ],
-      ),
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '解除授权？',
+      content: Text('解除后「${consent.name}」将无法再确认你的账户身份，已签发的令牌会立即失效。'),
+      confirmLabel: '解除授权',
+      destructive: true,
     );
     if (confirmed != true || !mounted) return;
 
@@ -162,11 +154,7 @@ class _AuthorizedAppsPageState extends State<AuthorizedAppsPage> {
       trailing: TextButton(
         onPressed: _revoking == null ? () => _revoke(consent) : null,
         child: revoking
-            ? const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
+            ? const AppButtonSpinner(size: 18)
             : const Text('解除授权'),
       ),
     );

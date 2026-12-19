@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:raillog/src/services/mail_account_settings.dart';
 import 'package:raillog/src/services/mail_import_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/widgets/settings/settings_section.dart';
 import 'package:raillog/src/widgets/settings/settings_sub_page.dart';
 
@@ -179,22 +181,12 @@ class _EmailConnectionSettingsPageState
   }
 
   Future<void> _clear() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('清除邮箱连接'),
-        content: const Text('清除后需要重新填写邮箱连接信息，才能继续从邮箱导入。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('清除'),
-          ),
-        ],
-      ),
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '清除邮箱连接',
+      content: const Text('清除后需要重新填写邮箱连接信息，才能继续从邮箱导入。'),
+      confirmLabel: '清除',
+      destructive: true,
     );
     if (confirmed != true || !mounted) return;
     await MailAccountSettings.clear();
@@ -238,7 +230,6 @@ class _EmailConnectionSettingsPageState
                           labelText: '邮箱地址',
                           helperText: '例如 name@qq.com',
                           prefixIcon: Icon(Icons.email_outlined),
-                          border: OutlineInputBorder(),
                         ),
                         validator: (value) {
                           final email = value?.trim() ?? '';
@@ -250,7 +241,7 @@ class _EmailConnectionSettingsPageState
                       ),
                       if (_providerHint != null) ...[
                         const SizedBox(height: AppSpacing.sm),
-                        _InlineHint(message: _providerHint!),
+                        AppBanner(message: _providerHint!),
                       ],
                       const SizedBox(height: AppSpacing.md),
                       Align(
@@ -269,10 +260,9 @@ class _EmailConnectionSettingsPageState
                         ),
                       ),
                       const SizedBox(height: AppSpacing.xs),
-                      Text(
+                      const SettingsHint(
                         '选择邮箱网页端已开启的接收协议。IMAP 支持在服务器端搜索，'
                         '邮件较多时更快；POP3 需要逐封读取邮件头。',
-                        style: TextStyle(color: colors.onSurfaceVariant),
                       ),
                       const SizedBox(height: AppSpacing.md),
                       TextFormField(
@@ -295,7 +285,6 @@ class _EmailConnectionSettingsPageState
                                   : Icons.visibility_off_outlined,
                             ),
                           ),
-                          border: const OutlineInputBorder(),
                         ),
                         validator: (value) =>
                             (value ?? '').isEmpty ? '请填写密码或授权码' : null,
@@ -308,7 +297,6 @@ class _EmailConnectionSettingsPageState
                           labelText: '${_protocol.label} 服务器',
                           helperText: '根据邮箱地址自动填写，可手动修改',
                           prefixIcon: const Icon(Icons.dns_outlined),
-                          border: const OutlineInputBorder(),
                         ),
                         validator: (value) => (value?.trim() ?? '').isEmpty
                             ? '请填写 ${_protocol.label} 服务器'
@@ -328,7 +316,6 @@ class _EmailConnectionSettingsPageState
                               decoration: const InputDecoration(
                                 labelText: '端口',
                                 prefixIcon: Icon(Icons.numbers_outlined),
-                                border: OutlineInputBorder(),
                               ),
                               validator: (value) {
                                 final port = int.tryParse(value?.trim() ?? '');
@@ -354,9 +341,11 @@ class _EmailConnectionSettingsPageState
                       ),
                       const SizedBox(height: AppSpacing.lg),
                       if (_status != null) ...[
-                        _StatusBanner(
+                        AppBanner(
                           message: _status!,
-                          isError: _statusIsError,
+                          variant: _statusIsError
+                              ? AppBannerVariant.error
+                              : AppBannerVariant.success,
                         ),
                         const SizedBox(height: AppSpacing.md),
                       ],
@@ -374,12 +363,7 @@ class _EmailConnectionSettingsPageState
                             child: OutlinedButton.icon(
                               onPressed: _testing ? null : _testConnection,
                               icon: _testing
-                                  ? const SizedBox.square(
-                                      dimension: 16,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    )
+                                  ? const AppInlineSpinner(size: 16)
                                   : const Icon(Icons.wifi_tethering),
                               label: const Text('测试连接'),
                             ),
@@ -466,18 +450,24 @@ class _EmailConnectionSettingsPageState
               Text(
                 '请先在邮箱网页端开启 IMAP 或 POP3 服务。RailLog 只读取邮件内容，'
                 '不会发送或删除邮件，连接信息只保存在本机。',
-                style: TextStyle(color: colors.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
               ),
               const SizedBox(height: AppSpacing.sm),
               Text(
                 'IMAP 可在服务器端按发件人、主题和时间搜索；POP3 只能按顺序'
                 '逐封读取邮件头，邮件较多时会慢一些。',
-                style: TextStyle(color: colors.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
               ),
               const SizedBox(height: AppSpacing.sm),
               Text(
                 '手动转发的车票如果没有解析出来，可以切换到 POP3 再读取。',
-                style: TextStyle(color: colors.onSurfaceVariant),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
               ),
               const SizedBox(height: AppSpacing.sm),
               Align(
@@ -491,41 +481,6 @@ class _EmailConnectionSettingsPageState
           ),
         ),
       ],
-    );
-  }
-}
-
-class _InlineHint extends StatelessWidget {
-  const _InlineHint({required this.message});
-
-  final String message;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: colors.tertiaryContainer,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(
-              Icons.info_outline,
-              size: 20,
-              color: colors.onTertiaryContainer,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                message,
-                style: TextStyle(color: colors.onTertiaryContainer),
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -555,47 +510,9 @@ class _MailProviderHint extends StatelessWidget {
             TextSpan(text: description),
           ],
         ),
-        style: TextStyle(color: colors.onSurfaceVariant),
-      ),
-    );
-  }
-}
-
-class _StatusBanner extends StatelessWidget {
-  const _StatusBanner({required this.message, required this.isError});
-
-  final String message;
-  final bool isError;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: isError ? colors.errorContainer : colors.secondaryContainer,
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          children: [
-            Icon(
-              isError ? Icons.error_outline : Icons.check_circle_outline,
-              color: isError
-                  ? colors.onErrorContainer
-                  : colors.onSecondaryContainer,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                message,
-                style: TextStyle(
-                  color: isError
-                      ? colors.onErrorContainer
-                      : colors.onSecondaryContainer,
-                ),
-              ),
-            ),
-          ],
-        ),
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
       ),
     );
   }

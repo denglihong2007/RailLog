@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/partner_application.dart';
 import 'package:raillog/src/services/partner_application_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class PartnerApplicationsPage extends StatefulWidget {
@@ -43,7 +44,7 @@ class _PartnerApplicationsPageState extends State<PartnerApplicationsPage> {
         future: _future,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
+            return const AppStatusView(message: '', isLoading: true, icon: null);
           }
           if (snapshot.hasError) {
             return _PartnerState(
@@ -185,26 +186,11 @@ class _PartnerState extends StatelessWidget {
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) => Center(
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          icon,
-          size: 42,
-          color: Theme.of(context).colorScheme.onSurfaceVariant,
-        ),
-        const SizedBox(height: 12),
-        Text(message),
-        if (onRetry != null) ...[
-          const SizedBox(height: 16),
-          OutlinedButton.icon(
-            onPressed: onRetry,
-            icon: const Icon(Icons.refresh),
-            label: const Text('重试'),
-          ),
-        ],
-      ],
-    ),
+  Widget build(BuildContext context) => AppStatusView(
+    icon: icon,
+    message: message,
+    isError: onRetry != null,
+    actionLabel: onRetry == null ? null : '重试',
+    onAction: onRetry,
   );
 }

@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/settings/settings_sub_page.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/home_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
@@ -149,26 +152,12 @@ class _MyReviewsPageState extends State<MyReviewsPage> {
   }
 
   Future<void> _delete(EntityReview review) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除这条评价？'),
-        content: const Text('删除后无法恢复，别人给它的表情回应也会一并消失。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
-      ),
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '删除这条评价？',
+      content: const Text('删除后无法恢复，别人给它的表情回应也会一并消失。'),
+      confirmLabel: '删除',
+      destructive: true,
     );
     if (confirmed != true || !mounted) return;
     try {
@@ -194,9 +183,7 @@ class _MyReviewsPageState extends State<MyReviewsPage> {
       m3PageRoute(
         builder: (_) => TripRecordDetailsPage.public(
           ticketId: trip.ticketId ?? trip.id,
-          onOwnerTap: () => Navigator.of(context).push(
-            m3PageRoute(builder: (_) => PublicUserPage(userId: review.userId)),
-          ),
+          onOwnerTap: () => openPublicUserPage(context, review.userId),
         ),
       ),
     );
@@ -204,8 +191,8 @@ class _MyReviewsPageState extends State<MyReviewsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('我的评价')),
+    return SettingsSubPage(
+      title: '我的评价',
       body: AnimatedBuilder(
         animation: SessionService.instance,
         builder: (context, _) => SessionService.instance.isSignedIn
@@ -319,21 +306,13 @@ class _StatusCard extends StatelessWidget {
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) {
-    final hintText = hint;
-    return Card.outlined(
-      child: ListTile(
-        leading: Icon(icon),
-        title: Text(message),
-        subtitle: hintText == null || hintText.isEmpty ? null : Text(hintText),
-        trailing: onRetry == null
-            ? null
-            : IconButton(
-                tooltip: '重试',
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-              ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppStatusView(
+    icon: icon,
+    message: message,
+    hint: hint,
+    isError: onRetry != null,
+    actionLabel: onRetry == null ? null : '重试',
+    onAction: onRetry,
+    boxed: true,
+  );
 }

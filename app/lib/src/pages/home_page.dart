@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
 import 'package:raillog/src/models/dashboard_achievement.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/dashboard_unlock_entry.dart';
@@ -37,6 +38,7 @@ import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/services/trip_map_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/dashboard_achievement_card.dart';
 import 'package:raillog/src/widgets/entity_review_card.dart';
 import 'package:raillog/src/widgets/floating_top_bar.dart';
@@ -49,7 +51,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 const _dashboardPreviewLimit = 6;
 
 /// 手机地图面板与宽屏分栏的切换宽度，与「地图详情」各页保持一致。
-const _homeCompactBreakpoint = 600.0;
+const _homeCompactBreakpoint = AppLayout.compactBreakpoint;
 
 /// 网格里一张卡的最小可读宽度。足迹卡取 150：360dp 的手机页宽 311，正好排
 /// 两列；再往上一点点，最常见的手机就会掉回单列。成就卡还要放徽章、标题、
@@ -69,7 +71,7 @@ const _overviewMetricDividerWidth = 16.0;
 const _overviewCardTightBreakpoint = 380.0;
 
 /// 区块标题行放不下全部「图标 + 文字」入口时，收成只有图标的按钮。
-const _sectionActionsCompactBreakpoint = 620.0;
+const _sectionActionsCompactBreakpoint = AppLayout.twoColumnBreakpoint;
 
 const _travelGuidePreviewLimit = 5;
 const _dismissedBannerKey = 'home.dismissedBanner';
@@ -95,6 +97,7 @@ class _HomePageState extends State<HomePage> {
   bool _isResetting = false;
   bool _wideMapCollapsed = false;
   int _unreadNotifications = 0;
+  bool _advertisementVisible = false;
 
   /// 主页只展示出行指南的少量预览，完整列表在 [TravelGuidePage]。
   final List<EntityReview> _travelGuidePreview = [];
@@ -113,6 +116,11 @@ class _HomePageState extends State<HomePage> {
       _loadTravelGuidePreview();
       _loadUnreadNotifications();
     }
+  }
+
+  void _setAdvertisementVisible(bool visible) {
+    if (_advertisementVisible == visible) return;
+    setState(() => _advertisementVisible = visible);
   }
 
   Future<void> _loadUnreadNotifications() async {
@@ -250,33 +258,19 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _confirmResetDatabase() async {
     final signedIn = SessionService.instance.isSignedIn;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('重置本地数据库？'),
-        content: Text(
-          signedIn
-              ? '将删除并重建本机数据库，本机缓存的行程与设置都会被清空。'
-                    '已同步到云端的行程会在重置后自动拉回；'
-                    '标记为仅本地、或从未同步的行程会永久丢失，无法恢复。'
-              : '将删除并重建本机数据库，本机上的全部行程与设置都会被清空，'
-                    '此操作无法撤销。未同步到云端的行程会永久丢失。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('重置'),
-          ),
-        ],
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '重置本地数据库？',
+      content: Text(
+        signedIn
+            ? '将删除并重建本机数据库，本机缓存的行程与设置都会被清空。'
+                  '已同步到云端的行程会在重置后自动拉回；'
+                  '标记为仅本地、或从未同步的行程会永久丢失，无法恢复。'
+            : '将删除并重建本机数据库，本机上的全部行程与设置都会被清空，'
+                  '此操作无法撤销。未同步到云端的行程会永久丢失。',
       ),
+      confirmLabel: '重置',
+      destructive: true,
     );
     if (confirmed != true || !mounted) return;
     await _resetLocalDatabase();
@@ -427,6 +421,7 @@ class _HomePageState extends State<HomePage> {
         travelGuideLoading: _travelGuideLoading,
         travelGuideError: _travelGuideError,
         advertisementFuture: _advertisementFuture,
+        showAdvertisement: true,
         onRefresh: _refresh,
         onAddTrip: widget.onAddTrip,
         onRetryTravelGuide: _loadTravelGuidePreview,
@@ -524,8 +519,11 @@ class _HomePageState extends State<HomePage> {
     final minSize = (collapsedExtent / constraints.maxHeight)
         .clamp(0.18, 0.5)
         .toDouble();
-    final maxSheetHeight = constraints.maxHeight > floatingTopBarClearance()
-        ? constraints.maxHeight - floatingTopBarClearance()
+    final topClearance = floatingTopBarClearance(
+      rows: _advertisementVisible ? 2 : 1,
+    );
+    final maxSheetHeight = constraints.maxHeight > topClearance
+        ? constraints.maxHeight - topClearance
         : 0.0;
     final maxSize = (maxSheetHeight / constraints.maxHeight)
         .clamp(minSize, kMapSheetMaxSize)
@@ -573,6 +571,21 @@ class _HomePageState extends State<HomePage> {
               onPressed: _openFullMap,
             ),
           ),
+        if (!isFirstRun)
+          Positioned(
+            top:
+                kFloatingTopBarTop +
+                kFloatingTopBarHeight +
+                kFloatingTopBarGap,
+            left: 12,
+            right: 12,
+            child: _PartnerAdvertisementLoader(
+              future: _advertisementFuture,
+              padding: EdgeInsets.zero,
+              floating: true,
+              onVisibilityChanged: _setAdvertisementVisible,
+            ),
+          ),
       ],
       initialSize: minSize,
       minSize: minSize,
@@ -587,6 +600,7 @@ class _HomePageState extends State<HomePage> {
         travelGuideLoading: _travelGuideLoading,
         travelGuideError: _travelGuideError,
         advertisementFuture: _advertisementFuture,
+        showAdvertisement: false,
         onRefresh: _refresh,
         onAddTrip: widget.onAddTrip,
         onRetryTravelGuide: _loadTravelGuidePreview,
@@ -1148,6 +1162,7 @@ class _HomeDashboard extends StatelessWidget {
     this.onOpenSearch,
     this.onOpenStatistics,
     this.showOverview = true,
+    this.showAdvertisement = true,
     this.scrollController,
     this.leadingSlivers = const [],
   });
@@ -1176,6 +1191,9 @@ class _HomeDashboard extends StatelessWidget {
 
   /// 手机端的折叠面板应在收起态直接露出数据，不再重复一张总览卡。
   final bool showOverview;
+
+  /// 手机端横幅浮在地图上方，不在看板里重复显示。
+  final bool showAdvertisement;
   final ScrollController? scrollController;
   final List<Widget> leadingSlivers;
 
@@ -1190,6 +1208,8 @@ class _HomeDashboard extends StatelessWidget {
         SliverToBoxAdapter(
           child: Column(
             children: [
+              if (showAdvertisement && !isFirstRun)
+                _PartnerAdvertisementLoader(future: advertisementFuture),
               M3AnimatedVisibility(
                 visible: !signedIn,
                 child: const Padding(
@@ -1235,7 +1255,6 @@ class _HomeDashboard extends StatelessWidget {
                   ),
                   const SizedBox(height: 24),
                 ],
-                _PartnerAdvertisementLoader(future: advertisementFuture),
               ],
             ],
           ),
@@ -1321,9 +1340,21 @@ class _HomeMapEmpty extends StatelessWidget {
 }
 
 class _PartnerAdvertisementLoader extends StatefulWidget {
-  const _PartnerAdvertisementLoader({required this.future});
+  const _PartnerAdvertisementLoader({
+    required this.future,
+    this.padding = const EdgeInsets.only(bottom: 16),
+    this.floating = false,
+    this.onVisibilityChanged,
+  });
 
   final Future<PartnerAdvertisement?> future;
+  final EdgeInsetsGeometry padding;
+
+  /// 浮在地图等背景上方时加投影，与底部面板区分开。
+  final bool floating;
+
+  /// 横幅实际可见性变化时回调，供布局预留顶部空间。
+  final ValueChanged<bool>? onVisibilityChanged;
 
   @override
   State<_PartnerAdvertisementLoader> createState() =>
@@ -1372,22 +1403,40 @@ class _PartnerAdvertisementLoaderState
     }
   }
 
+  bool? _lastReportedVisible;
+
+  void _reportVisibility(bool visible) {
+    if (widget.onVisibilityChanged == null) return;
+    if (_lastReportedVisible == visible) return;
+    _lastReportedVisible = visible;
+    // FutureBuilder 在 build 中得知结果，回调不能同步触发父组件 setState。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.onVisibilityChanged?.call(_lastReportedVisible ?? visible);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (!_preferencesLoaded) return const SizedBox.shrink();
+    if (!_preferencesLoaded) {
+      _reportVisibility(false);
+      return const SizedBox.shrink();
+    }
     return FutureBuilder<PartnerAdvertisement?>(
       future: widget.future,
       builder: (context, snapshot) {
         final advertisement = snapshot.data;
-        if (advertisement == null) return const SizedBox.shrink();
-        if (_signature(advertisement) == _dismissedSignature) {
-          return const SizedBox.shrink();
-        }
+        final visible =
+            advertisement != null &&
+            _signature(advertisement) != _dismissedSignature;
+        _reportVisibility(visible);
+        if (!visible) return const SizedBox.shrink();
         return Padding(
-          padding: const EdgeInsets.only(bottom: 16),
+          padding: widget.padding,
           child: M3Reveal(
             child: _PartnerAdvertisementBanner(
               advertisement: advertisement,
+              floating: widget.floating,
               onClose: () => _dismiss(advertisement),
             ),
           ),
@@ -1401,15 +1450,82 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
   const _PartnerAdvertisementBanner({
     required this.advertisement,
     required this.onClose,
+    this.floating = false,
   });
 
   final PartnerAdvertisement advertisement;
   final VoidCallback onClose;
+  final bool floating;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final isAnnouncement = advertisement.isAnnouncement;
+    if (floating) {
+      final row = Row(
+        children: [
+          const SizedBox(width: 12),
+          Icon(
+            isAnnouncement ? Icons.campaign_outlined : Icons.apps_outlined,
+            size: 18,
+            color: colors.onSurface,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              advertisement.text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurface,
+                letterSpacing: 0,
+              ),
+            ),
+          ),
+          if (!isAnnouncement)
+            Icon(Icons.chevron_right, size: 18, color: colors.onSurfaceVariant),
+          const SizedBox(width: 4),
+          IconButton(
+            onPressed: onClose,
+            tooltip: isAnnouncement ? '关闭公告' : '关闭广告',
+            icon: const Icon(Icons.close),
+            iconSize: 18,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(
+              width: kFloatingTopBarHeight,
+              height: kFloatingTopBarHeight,
+            ),
+            style: IconButton.styleFrom(
+              foregroundColor: colors.onSurfaceVariant,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ],
+      );
+      return Material(
+        color: theme.scaffoldBackgroundColor,
+        elevation: 6,
+        shadowColor: colors.shadow.withValues(alpha: 0.32),
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(12)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: SizedBox(
+          height: kFloatingTopBarHeight,
+          child: isAnnouncement
+              ? row
+              : InkWell(
+                  onTap: () => Navigator.of(context).push(
+                    m3PageRoute(
+                      builder: (_) => const PartnerApplicationsPage(),
+                    ),
+                  ),
+                  child: row,
+                ),
+        ),
+      );
+    }
     final content = Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
@@ -1499,6 +1615,12 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
     );
   }
 }
+
+/// 打开用户主页与评价/排行榜/行程详情里的作者入口共用，统一走 M3 页面过渡。
+Future<void> openPublicUserPage(BuildContext context, String userId) =>
+    Navigator.of(context).push<void>(
+      m3PageRoute(builder: (_) => PublicUserPage(userId: userId)),
+    );
 
 class PublicUserPage extends StatefulWidget {
   const PublicUserPage({super.key, required this.userId});
@@ -2250,9 +2372,7 @@ class _HomeTravelGuideSection extends StatelessWidget {
       m3PageRoute(
         builder: (_) => TripRecordDetailsPage.public(
           ticketId: trip.ticketId ?? trip.id,
-          onOwnerTap: () => Navigator.of(context).push(
-            m3PageRoute(builder: (_) => PublicUserPage(userId: review.userId)),
-          ),
+          onOwnerTap: () => openPublicUserPage(context, review.userId),
         ),
       ),
     );
@@ -3245,45 +3365,18 @@ class _HomeStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isLoading)
-              const CircularProgressIndicator()
-            else if (icon != null)
-              Icon(icon, size: 32, color: colors.error),
-            const SizedBox(height: 16),
-            Text(message, textAlign: TextAlign.center),
-            if (hint != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                hint!,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: colors.onSurfaceVariant),
-              ),
-            ],
-            if (actionLabel != null && onAction != null) ...[
-              const SizedBox(height: 16),
-              FilledButton.tonal(
-                onPressed: isBusy ? null : onAction,
-                child: Text(actionLabel!),
-              ),
-            ],
-            if (onAdvancedAction != null) ...[
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: isBusy ? null : onAdvancedAction,
-                child: const Text('高级选项'),
-              ),
-            ],
-          ],
-        ),
-      ),
+    final action = onAction;
+    return AppStatusView(
+      message: message,
+      icon: isLoading ? null : icon,
+      isLoading: isLoading,
+      isError: !isLoading && icon != null,
+      hint: hint,
+      actionLabel: actionLabel,
+      onAction: action == null ? null : () => action(),
+      actionBusy: isBusy,
+      secondaryActionLabel: onAdvancedAction == null ? null : '高级选项',
+      onSecondaryAction: onAdvancedAction,
     );
   }
 }

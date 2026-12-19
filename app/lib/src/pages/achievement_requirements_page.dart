@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/dashboard_achievement.dart';
 import 'package:raillog/src/pages/achievement_unlock_trips_page.dart';
 import 'package:raillog/src/pages/home_page.dart';
@@ -236,12 +237,9 @@ class _RequirementsHeader extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
-          LinearProgressIndicator(
+          AppProgressBar(
             value: progress,
-            minHeight: 8,
-            borderRadius: BorderRadius.circular(AppRadius.small),
             color: colors.primary,
-            backgroundColor: colors.primary.withValues(alpha: 0.14),
             semanticsLabel: '${achievement.title}进度',
           ),
         ],
@@ -328,11 +326,7 @@ class AchievementRequirementRow extends StatelessWidget {
           ticketId: trip.ticketId,
           onOwnerTap: ownerUserId == null
               ? null
-              : () => navigator.push(
-                  m3PageRoute(
-                    builder: (_) => PublicUserPage(userId: ownerUserId),
-                  ),
-                ),
+              : () => openPublicUserPage(context, ownerUserId),
         ),
       ),
     );

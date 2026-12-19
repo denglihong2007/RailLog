@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/motion/m3_motion.dart';
+import 'package:raillog/src/widgets/app_sheet.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/trip_chart_series.dart';
 import 'package:raillog/src/models/trip_metrics_statistics.dart';
@@ -259,10 +261,8 @@ class _TripChartPageState extends State<TripChartPage> {
   }
 
   Future<void> _openFilterSheet() async {
-    final result = await showModalBottomSheet<_ChartFilterResult>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
+    final result = await showAppBottomSheet<_ChartFilterResult>(
+      context,
       builder: (context) => _ChartFilterSheet(
         initialRange: _range,
         initialRailFilter: _railFilter,
@@ -310,7 +310,7 @@ class _TripChartPageState extends State<TripChartPage> {
   ) async {
     if (!mounted || trips.isEmpty) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      m3PageRoute(
         builder: (_) => AllTripsPage(
           trips: trips,
           title: title,
@@ -336,7 +336,7 @@ class _TripChartPageState extends State<TripChartPage> {
           ..sort((a, b) => b.departureTime.compareTo(a.departureTime));
     if (!mounted || trips.isEmpty) return;
     await Navigator.of(context).push<void>(
-      MaterialPageRoute(
+      m3PageRoute(
         builder: (_) => AllTripsPage(
           trips: trips,
           title:
@@ -439,7 +439,6 @@ class _MetricSelector extends StatelessWidget {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: SegmentedButton<TripChartMetric>(
-        showSelectedIcon: false,
         segments: const [
           ButtonSegment(value: TripChartMetric.count, label: Text('次数')),
           ButtonSegment(value: TripChartMetric.mileage, label: Text('里程')),
@@ -462,7 +461,6 @@ class _ChartStyleToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SegmentedButton<_TripChartStyle>(
-      showSelectedIcon: false,
       style: const ButtonStyle(
         visualDensity: VisualDensity(horizontal: -2, vertical: -1),
       ),
@@ -642,7 +640,6 @@ class _ChartFilterSheetState extends State<_ChartFilterSheet> {
                 Text('行程类型', style: labelStyle),
                 const SizedBox(height: AppSpacing.sm),
                 SegmentedButton<TripChartRailFilter>(
-                  showSelectedIcon: false,
                   segments: const [
                     ButtonSegment(
                       value: TripChartRailFilter.all,
@@ -665,7 +662,6 @@ class _ChartFilterSheetState extends State<_ChartFilterSheet> {
                 Text('汇总粒度', style: labelStyle),
                 const SizedBox(height: AppSpacing.sm),
                 SegmentedButton<TripChartInterval>(
-                  showSelectedIcon: false,
                   segments: const [
                     ButtonSegment(
                       value: TripChartInterval.year,

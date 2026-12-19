@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
-import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/theme/app_theme.dart';
+import 'package:raillog/src/widgets/app_picker.dart';
+import 'package:raillog/src/widgets/app_sheet.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 
 typedef RouteDistanceResolver =
@@ -160,9 +162,8 @@ class _RouteSegmentsEditorState extends State<RouteSegmentsEditor> {
   }
 
   void _showInferenceLog() {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
+    showAppBottomSheet<void>(
+      context,
       builder: (context) => _InferenceLogSheet(entries: inferenceLog),
     );
   }
@@ -369,10 +370,7 @@ class _EditorHeader extends StatelessWidget {
                   ? null
                   : onRecognize,
               icon: isRecognizing
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const AppButtonSpinner(size: 16)
                   : const Icon(Icons.route_outlined),
               label: const Text('识别最短路径'),
             ),
@@ -793,125 +791,33 @@ class _SearchPickerFormField extends StatelessWidget {
       initialValue: value,
       validator: validator,
       builder: (field) {
-        return InkWell(
-          borderRadius: BorderRadius.circular(AppRadius.extraSmall),
-          onTap: isLoading || options.isEmpty
-              ? null
-              : () async {
-                  final selected = await showModalBottomSheet<String>(
-                    context: context,
-                    isScrollControlled: true,
-                    useSafeArea: true,
-                    builder: (context) => _SearchPickerSheet(
-                      title: label,
-                      options: options,
-                      selectedValue: field.value,
-                      searchAutoFocus: searchAutoFocus,
-                      matchStationPinyin: matchStationPinyin,
-                    ),
-                  );
-                  if (selected == null) return;
-                  field.didChange(selected);
-                  onSelected(selected);
-                },
-          child: InputDecorator(
-            decoration: InputDecoration(
-              labelText: label,
-              errorText: field.errorText,
-              prefixIcon: icon == null ? null : Icon(icon),
-              suffixIcon: isLoading
-                  ? const Padding(
-                      padding: EdgeInsets.all(AppSpacing.lg),
-                      child: SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    )
-                  : showSearchIcon
-                  ? const Icon(Icons.search)
-                  : null,
-            ),
-            child: Text(
-              field.value?.isNotEmpty == true ? field.value! : '请选择',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
+        final current = field.value;
+        return AppPickerField<String>(
+          label: label,
+          value: current == null || current.isEmpty ? null : current,
+          icon: icon,
+          isLoading: isLoading,
+          enabled: options.isNotEmpty,
+          errorText: field.errorText,
+          trailingIcon: showSearchIcon ? Icons.search : Icons.expand_more,
+          onTap: () async {
+            final selected = await showAppPickerSheet<String>(
+              context,
+              title: label,
+              options: [
+                for (final option in options)
+                  AppPickerOption(value: option, label: option),
+              ],
+              selectedValue: current,
+              stationPinyin: matchStationPinyin,
+              searchAutoFocus: searchAutoFocus,
+            );
+            if (selected == null) return;
+            field.didChange(selected);
+            onSelected(selected);
+          },
         );
       },
-    );
-  }
-}
-
-class _SearchPickerSheet extends StatefulWidget {
-  const _SearchPickerSheet({
-    required this.title,
-    required this.options,
-    required this.selectedValue,
-    required this.searchAutoFocus,
-    required this.matchStationPinyin,
-  });
-
-  final String title;
-  final List<String> options;
-  final String? selectedValue;
-  final bool searchAutoFocus;
-  final bool matchStationPinyin;
-
-  @override
-  State<_SearchPickerSheet> createState() => _SearchPickerSheetState();
-}
-
-class _SearchPickerSheetState extends State<_SearchPickerSheet> {
-  String _query = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final normalizedQuery = _query.trim().toLowerCase();
-    final filtered = normalizedQuery.isEmpty
-        ? widget.options
-        : widget.options
-              .where(
-                (option) => widget.matchStationPinyin
-                    ? TrainService.stationMatchesQuery(option, _query)
-                    : option.toLowerCase().contains(normalizedQuery),
-              )
-              .toList();
-    return FractionallySizedBox(
-      heightFactor: 0.78,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            SearchBar(
-              autoFocus: widget.searchAutoFocus,
-              leading: const Icon(Icons.search),
-              hintText: '搜索${widget.title}',
-              onChanged: (value) => setState(() => _query = value),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: filtered.isEmpty
-                  ? const Center(child: Text('没有匹配项'))
-                  : ListView.builder(
-                      itemCount: filtered.length,
-                      itemBuilder: (context, index) {
-                        final option = filtered[index];
-                        final selected = option == widget.selectedValue;
-                        return ListTile(
-                          title: Text(option),
-                          trailing: selected ? const Icon(Icons.check) : null,
-                          onTap: () => Navigator.of(context).pop(option),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
@@ -967,10 +873,7 @@ class _MileageSummary extends StatelessWidget {
         Text('里程', style: Theme.of(context).textTheme.labelSmall),
         const SizedBox(height: 2),
         if (isLoading)
-          const SizedBox.square(
-            dimension: 16,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          )
+          const AppButtonSpinner(size: 16)
         else
           Text(
             '${_formatMileage(mileage)} km',

@@ -7,6 +7,7 @@ import 'package:raillog/src/services/cloud_sync_service.dart';
 import 'package:raillog/src/services/engagement_prompt_service.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/update_service.dart';
+import 'package:raillog/src/theme/app_theme.dart';
 import 'package:raillog/src/widgets/floating_capsule_navigation_bar.dart';
 import 'package:raillog/src/widgets/keep_alive_page_stack.dart';
 import 'package:raillog/src/widgets/engagement_prompt.dart';
@@ -173,9 +174,6 @@ class _AdaptiveNavigationScaffold extends StatelessWidget {
     required this.body,
   });
 
-  static const compactBreakpoint = 600.0;
-  static const expandedBreakpoint = 840.0;
-
   final int selectedIndex;
   final ValueChanged<int> onSelectedIndexChange;
   final List<NavigationDestination> destinations;
@@ -185,7 +183,7 @@ class _AdaptiveNavigationScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < compactBreakpoint) {
+        if (constraints.maxWidth < AppLayout.compactBreakpoint) {
           return Scaffold(
             // 键盘避让交给当前页面自己（KeepAlivePageStack 只收缩当前页），
             // 不让外壳整体重排，否则常驻的地图 WebView 会跟着逐帧 resize。
@@ -201,7 +199,7 @@ class _AdaptiveNavigationScaffold extends StatelessWidget {
           );
         }
 
-        final extended = constraints.maxWidth >= expandedBreakpoint;
+        final extended = constraints.maxWidth >= AppLayout.expandedBreakpoint;
         return Scaffold(
           resizeToAvoidBottomInset: false,
           body: Row(
