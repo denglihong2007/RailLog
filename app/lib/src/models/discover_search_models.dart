@@ -50,6 +50,7 @@ class DiscoverTrainEntry {
     required this.modelNovel,
     required this.companyNovel,
     required this.departureSortMinutes,
+    this.routeSequenceNovel = false,
     this.routeUnavailable = false,
     this.stationName,
     this.stationArrive,
@@ -76,6 +77,9 @@ class DiscoverTrainEntry {
   final List<ViaRouteSegment> pathSegments;
   final Set<String> novelRouteNames;
 
+  /// 完整线路段序列在历史行程中没有出现过。
+  final bool routeSequenceNovel;
+
   final bool trainNovel;
   final bool modelNovel;
   final bool companyNovel;
@@ -89,7 +93,7 @@ class DiscoverTrainEntry {
   final String? stationArrive;
   final String? stationDepart;
 
-  bool get routeNovel => novelRouteNames.isNotEmpty;
+  bool get routeNovel => routeSequenceNovel || novelRouteNames.isNotEmpty;
   bool get hasRouteInfo => pathSegments.isNotEmpty;
 
   Set<DiscoverNoveltyType> get noveltyTypes => {
@@ -107,6 +111,7 @@ class DiscoverTrainEntry {
       (trainNovel ? 1 : 0) +
       (modelNovel ? 1 : 0) +
       (companyNovel ? 1 : 0) +
+      (routeSequenceNovel ? 1 : 0) +
       novelRouteNames.length;
 
   bool get isNovel =>
@@ -125,6 +130,7 @@ class DiscoverHistoryProfile {
     required this.routeNames,
     required this.exploredLineDirections,
     required this.trainLetterCategories,
+    this.routeSequences = const {},
     this.lineDirectionTrips = const {},
   });
 
@@ -133,7 +139,15 @@ class DiscoverHistoryProfile {
   final Set<String> routeNames;
   final Set<String> exploredLineDirections;
   final Set<String> trainLetterCategories;
+
+  /// 历史行程中出现过的连续线路名称序列。
+  final Set<String> routeSequences;
   final Map<String, List<TripRecord>> lineDirectionTrips;
+
+  bool hasRouteSequence(Iterable<String> routeNames) {
+    final key = _routeSequenceKey(routeNames);
+    return key.isNotEmpty && routeSequences.contains(key);
+  }
 
   bool hasModel(String? value) {
     final key = normalizeDiscoverTrainModel(value);
@@ -169,6 +183,7 @@ class DiscoverHistoryProfile {
     final models = <String>{};
     final companies = <String>{};
     final routes = <String>{};
+    final routeSequences = <String>{};
     final categories = <String>{};
     for (final trip in trips) {
       if (!trip.isRailTrip) continue;
@@ -189,9 +204,19 @@ class DiscoverHistoryProfile {
         trip.departureTime,
       );
       if (category != null) categories.add(category);
+      final sequence = <String>[];
       for (final segment in trip.viaRouteSegments) {
         final name = segment.routeName.trim();
-        if (name.isNotEmpty) routes.add(name);
+        if (name.isEmpty) continue;
+        routes.add(name);
+        sequence.add(name);
+      }
+      for (var start = 0; start < sequence.length; start++) {
+        for (var end = start; end < sequence.length; end++) {
+          routeSequences.add(
+            _routeSequenceKey(sequence.sublist(start, end + 1)),
+          );
+        }
       }
     }
     return DiscoverHistoryProfile(
@@ -200,10 +225,16 @@ class DiscoverHistoryProfile {
       routeNames: routes,
       exploredLineDirections: {...exploredLineDirections},
       trainLetterCategories: categories,
+      routeSequences: routeSequences,
       lineDirectionTrips: lineDirectionTrips,
     );
   }
 }
+
+String _routeSequenceKey(Iterable<String> routeNames) => [
+  for (final name in routeNames)
+    if (name.trim().isNotEmpty) name.trim(),
+].join('\u0001');
 
 /// 车型比对口径：去掉括号里的供电/编组说明、汉字与空白，统一大写，
 /// CR200J1 / CR200J3 归一到 CR200J；没有 -B/-C/-D 后缀的 CR200J 归到 CR200J-A。

@@ -165,6 +165,10 @@ class DiscoverService {
       final routeKey = trainRouteKeys[index];
       final resolution = routeKey == null ? null : _routeCache[routeKey];
       final segments = resolution?.segments ?? const <ViaRouteSegment>[];
+      final routeSequence = [
+        for (final segment in segments)
+          if (segment.routeName.trim().isNotEmpty) segment.routeName.trim(),
+      ];
       final novelNames = {
         for (final segment in segments)
           if (!history.hasRoute(segment.routeName)) segment.routeName.trim(),
@@ -193,6 +197,9 @@ class DiscoverService {
               : _formatDurationBetween(fromStop, toStop),
           pathSegments: segments,
           novelRouteNames: novelNames,
+          routeSequenceNovel:
+              routeSequence.isNotEmpty &&
+              !history.hasRouteSequence(routeSequence),
           routeUnavailable: segments.isEmpty,
           trainNovel: _isTrainNovel(history, train.number, date),
           modelNovel: _isModelNovel(history, train.car),

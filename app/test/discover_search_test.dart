@@ -160,6 +160,54 @@ void main() {
       expect(history.hasRoute(' 京沪线 '), isTrue);
     });
 
+    test('完整线路序列按历史连续段匹配', () {
+      final routeHistory = DiscoverHistoryProfile.fromTrips([
+        TripRecord(
+          id: 10,
+          trainNumber: 'G2',
+          fromStation: '北京南',
+          toStation: '上海虹桥',
+          departureTime: DateTime(2026, 6, 4, 8),
+          viaRouteSegments: const [
+            ViaRouteSegment(
+              routeName: '京沪高速线',
+              fromStation: '北京南',
+              toStation: '济南西',
+            ),
+            ViaRouteSegment(
+              routeName: '胶济客专线',
+              fromStation: '济南西',
+              toStation: '青岛',
+            ),
+            ViaRouteSegment(
+              routeName: '青盐线',
+              fromStation: '青岛',
+              toStation: '盐城',
+            ),
+          ],
+        ),
+      ]);
+
+      expect(routeHistory.hasRouteSequence(['京沪高速线']), isTrue);
+      expect(
+        routeHistory.hasRouteSequence(['京沪高速线', '胶济客专线']),
+        isTrue,
+      );
+      expect(
+        routeHistory.hasRouteSequence(['胶济客专线', '青盐线']),
+        isTrue,
+      );
+      expect(
+        routeHistory.hasRouteSequence(['胶济客专线', '京沪高速线']),
+        isFalse,
+      );
+      expect(
+        routeHistory.hasRouteSequence(['京沪高速线', '青盐线']),
+        isFalse,
+      );
+      expect(routeHistory.hasRouteSequence([]), isFalse);
+    });
+
     test('历史行程按各自出发日期归入车次字头类别', () {
       expect(history.trainLetterCategories, {'V'});
       expect(
@@ -187,6 +235,7 @@ void main() {
       bool trainNovel = false,
       bool modelNovel = false,
       bool companyNovel = false,
+      bool routeSequenceNovel = false,
       Set<String> novelRouteNames = const {},
       List<ViaRouteSegment> pathSegments = const [],
     }) => DiscoverTrainEntry(
@@ -203,6 +252,7 @@ void main() {
       durationText: '4时30分',
       pathSegments: pathSegments,
       novelRouteNames: novelRouteNames,
+      routeSequenceNovel: routeSequenceNovel,
       trainNovel: trainNovel,
       modelNovel: modelNovel,
       companyNovel: companyNovel,
@@ -254,6 +304,20 @@ void main() {
       expect(value.noveltyScore, 0);
       expect(value.isNovel, isFalse);
       expect(value.matchesNoveltyTypes({DiscoverNoveltyType.train}), isFalse);
+    });
+
+    test('完整路径序列新颖时路径新颖，新线路另加一分', () {
+      final newPath = entry(routeSequenceNovel: true);
+      expect(newPath.routeNovel, isTrue);
+      expect(newPath.isNovel, isTrue);
+      expect(newPath.noveltyScore, 1);
+
+      final withNewLine = entry(
+        routeSequenceNovel: true,
+        novelRouteNames: {'京沪高速线'},
+      );
+      expect(withNewLine.noveltyScore, 2);
+      expect(withNewLine.routeNovel, isTrue);
     });
   });
 
