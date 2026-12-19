@@ -88,10 +88,21 @@ class _MapSheetLayoutState extends State<MapSheetLayout> {
   @override
   void didUpdateWidget(covariant MapSheetLayout oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.controller == oldWidget.controller) return;
+    // 换 sheetKey 会重建内部 DraggableScrollableSheet：旧表要到帧末才 dispose，
+    // 若沿用同一个控制器，新表 initState 时旧表还挂在上面（已挂载断言 / 释放错乱）。
+    final controllerChanged = widget.controller != oldWidget.controller;
+    final sheetReplaced =
+        widget.sheetKey != oldWidget.sheetKey && widget.controller == null;
+    if (!controllerChanged && !sheetReplaced) return;
     _controller.removeListener(_onSheetChanged);
-    if (_ownsController) _controller.dispose();
-    _attachController();
+    if (_ownsController) _disposeControllerAfterFrame(_controller);
+    _ownsController = widget.controller == null;
+    _controller = widget.controller ?? DraggableScrollableController();
+    _controller.addListener(_onSheetChanged);
+  }
+
+  void _disposeControllerAfterFrame(DraggableScrollableController controller) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
   }
 
   @override

@@ -58,6 +58,37 @@ void main() {
     expect(scrollController.offset, 200);
   });
 
+  testWidgets('sheetKey 变化后仍只有一个面板且可拖动', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final hostKey = GlobalKey<_SheetKeyHostState>();
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: _SheetKeyHost(key: hostKey))),
+    );
+    await tester.pump();
+
+    for (final bottom in const [10.0, 20.0, 30.0, 40.0]) {
+      hostKey.currentState!.bottom = bottom;
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: _SheetKeyHost(key: hostKey))),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(DraggableScrollableSheet), findsOneWidget);
+    }
+
+    final topBefore = tester.getTopLeft(find.byType(CustomScrollView)).dy;
+    await tester.dragFrom(
+      Offset(200, topBefore + kMapSheetHandleExtent / 2),
+      const Offset(0, -200),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(DraggableScrollableSheet), findsOneWidget);
+    expect(tester.getTopLeft(find.byType(CustomScrollView)).dy, lessThan(topBefore));
+  });
+
   testWidgets('鼠标拖动把柄也能拉起底部面板', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
@@ -114,4 +145,43 @@ void main() {
     expect(sheetController.size, greaterThan(0.5));
     expect(scrollController.offset, 200);
   });
+}
+
+class _SheetKeyHost extends StatefulWidget {
+  const _SheetKeyHost({super.key});
+
+  @override
+  State<_SheetKeyHost> createState() => _SheetKeyHostState();
+}
+
+class _SheetKeyHostState extends State<_SheetKeyHost> {
+  double bottom = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final minSize = (120 + bottom) / 800;
+    return MapSheetLayout(
+      sheetKey: ValueKey((120 + bottom).round()),
+      minSize: minSize,
+      maxSize: 0.9,
+      snapSizes: [minSize, 0.5, 0.9],
+      map: const ColoredBox(color: Color(0xFF000000)),
+      builder: (context, controller) => CustomScrollView(
+        controller: controller,
+        slivers: [
+          SliverPersistentHeader(
+            pinned: true,
+            delegate: MapSheetHandleDelegate(
+              background: Theme.of(context).colorScheme.surface,
+            ),
+          ),
+          SliverList(
+            delegate: SliverChildListDelegate(
+              List.generate(20, (index) => Text('行 $index')),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
