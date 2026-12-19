@@ -323,10 +323,11 @@ TripRecord? _reviewTrip(Object? value, String userId) {
   return publicTripFromJson(Map<String, dynamic>.from(value), userId);
 }
 
-/// 「出行指南」的排序方式。原来是「热门 + 相关」混排，现在拆成两种可选。
+/// 「出行指南」的排序方式。原来是「热门 + 相关」混排，现在拆成几种可选。
 enum TravelGuideMode {
   hot('hot', '全站热门'),
-  related('related', '与我相关');
+  related('related', '与我相关'),
+  latest('latest', '最新');
 
   const TravelGuideMode(this.wire, this.label);
 

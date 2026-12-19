@@ -5,8 +5,10 @@ void main() {
   test('出行指南排序方式的线上取值与后端约定一致', () {
     expect(TravelGuideMode.hot.wire, 'hot');
     expect(TravelGuideMode.related.wire, 'related');
+    expect(TravelGuideMode.latest.wire, 'latest');
     expect(TravelGuideMode.hot.label, '全站热门');
     expect(TravelGuideMode.related.label, '与我相关');
+    expect(TravelGuideMode.latest.label, '最新');
     // 分页游标按整页推进，页大小变更会影响「是否还有下一页」的判断。
     expect(EntityReviewService.pageSize, 20);
   });
