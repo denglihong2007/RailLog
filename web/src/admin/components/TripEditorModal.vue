@@ -110,12 +110,15 @@ function nullable(value: string): string | null {
   return trimmed.length > 0 ? trimmed : null
 }
 
-/** 乘车日期在服务端通常带有时分，编辑时保留原时分以免改变排序。 */
+/** 乘车日期在服务端通常带有时分；表单里的出发时间优先，表单没填才沿用原时分。 */
 function travelTimeSuffix(): string {
+  // 表单优先：管理员改了出发时刻，travelDate 必须跟着改，
+  // 否则 travelDate 与 departureTime 对不上，列表排序也会继续按旧时刻走。
+  const departure = form.departureTime.slice(11)
+  if (departure) return `${departure}:00`
   const original = /T(\d{2}:\d{2}:\d{2})/.exec(props.trip?.travelDate ?? '')
   if (original?.[1]) return original[1]
-  const departure = form.departureTime.slice(11)
-  return departure ? `${departure}:00` : '00:00:00'
+  return '00:00:00'
 }
 
 function addSegment(): void {
