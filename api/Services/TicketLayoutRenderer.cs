@@ -45,7 +45,7 @@ internal sealed class TicketLayoutRenderer : ITicketDrawingBackend, IDisposable
         try
         {
             var path = ticket.Style == TicketStyle.Cardboard
-                ? _assets.CardboardBackgroundPath(ticket.Cardboard?.Tint ?? CardboardTint.Yellow)
+                ? _assets.CardboardBackgroundPath(ticket.Cardboard?.Tint ?? CardboardTint.Green)
                 : _assets.BackgroundPath(ticket.Style);
             using var source = Image.FromFile(path);
             using var sourceBitmap = new Bitmap(source);

@@ -5,7 +5,7 @@ namespace RailLog.API.Services;
 internal static partial class TicketLayout
 {
     // 硬纸板票：57mm × 25mm，30px/mm。坐标一律按毫米写，
-    // 版面数据来自《仿硬纸板车票内容与版式说明 v1.1》与车票样例.ai。
+    // 版面数据来自《仿硬纸板车票内容与版式说明 v1.2.0》与车票样例.ai。
     // 站名/经由的补空格不交给字体，而是按「5 个全角字位」自己排，
     // 这样 PNG（GDI+）和 PDF（Skia）的字距才一致。
     private const float CardboardPixelsPerMillimeter = CardboardMillimetersToPixels;

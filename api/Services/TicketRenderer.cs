@@ -83,7 +83,9 @@ public enum CardboardTint
 {
     Red,
     Blue,
-    Yellow,
+    OrangeYellow,
+    Purple,
+    Green,
 }
 
 /// <summary>硬纸板票面需要的展示字段，全部由行程数据在服务端算好。</summary>

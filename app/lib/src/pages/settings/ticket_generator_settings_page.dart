@@ -300,7 +300,7 @@ const List<(TicketDisplayStyle, String, String, IconData)> _styleOptions = [
   (TicketDisplayStyle.blue, '蓝票', '蓝底 · 二维码', Icons.qr_code_2),
   (TicketDisplayStyle.red06, '红票（06版）', '红底 · CODE128', Icons.view_week_outlined),
   (TicketDisplayStyle.blue10, '蓝票（10动车组）', '蓝底 · 和谐号', Icons.qr_code_2),
-  (TicketDisplayStyle.cardboard, '硬纸板', '57×25mm · 无码 · 三色底纹', Icons.style_outlined),
+  (TicketDisplayStyle.cardboard, '硬纸板', '57×25mm · 无码 · 五色底纹', Icons.style_outlined),
   (TicketDisplayStyle.md3, 'MD3', '本地渲染 · 卡片式', Icons.widgets_outlined),
 ];
 

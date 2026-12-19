@@ -59,7 +59,7 @@ internal sealed class TicketVectorPdfRenderer : ITicketDrawingBackend, IDisposab
                 {
                     Canvas.Scale(pageWidth / _canvasWidth, pageHeight / _canvasHeight);
                     using var background = SKBitmap.Decode(_assets.CardboardBackgroundPath(
-                            ticket.Cardboard?.Tint ?? CardboardTint.Yellow))
+                            ticket.Cardboard?.Tint ?? CardboardTint.Green))
                         ?? throw new TicketAssetException("无法读取硬纸板底纹");
                     Canvas.DrawBitmap(background, new SKRect(
                         0, 0, _canvasWidth, _canvasHeight), SKSamplingOptions.Default, null);
