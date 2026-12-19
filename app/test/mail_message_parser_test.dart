@@ -33,7 +33,8 @@ void main() {
       final content = MailMimeParser.parse(raw);
       expect(content.subject, '网上购票系统-用户支付通知');
       expect(content.messageId, 'test-message-001@example.com');
-      expect(content.date, DateTime(2025, 5, 24, 23, 2, 28));
+      // 邮件头里的 +0800 要换算成真正的时刻，不能按设备时区当成本地时间。
+      expect(content.date?.toUtc(), DateTime.utc(2025, 5, 24, 15, 2, 28));
       expect(content.text, contains('票价70.0元'));
 
       final orders = TicketEmailParser.parse(

@@ -188,7 +188,8 @@ void main() {
     expect(summaries.single.remoteId, 'AAA');
     expect(summaries.single.uid, 1);
     expect(summaries.single.subject, subject);
-    expect(summaries.single.date, DateTime(2026, 5, 24, 10));
+    // 邮件头里的 +0800 要换算成真正的时刻，不能按设备时区当成本地时间。
+    expect(summaries.single.date?.toUtc(), DateTime.utc(2026, 5, 24, 2));
 
     final batches = await service.fetchTickets(config, summaries);
     expect(batches, hasLength(1));
