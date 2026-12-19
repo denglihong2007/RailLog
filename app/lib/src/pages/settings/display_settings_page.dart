@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_sheet.dart';
 import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/theme_settings.dart';
 import 'package:raillog/src/services/trip_list_settings.dart';
@@ -165,8 +166,8 @@ class _TripListCard extends StatelessWidget {
 }
 
 Future<void> _chooseThemeColor(BuildContext context) async {
-  await showModalBottomSheet<void>(
-    context: context,
+  await showAppBottomSheet<void>(
+    context,
     builder: (context) => SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(

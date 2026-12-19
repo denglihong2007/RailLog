@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
+import 'package:raillog/src/widgets/app_sheet.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/dashboard_unlock_entry.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
@@ -166,8 +168,8 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
   Future<void> _showSortPanel() async {
     var sortField = _sortField;
     var descending = _descending;
-    final settings = await showModalBottomSheet<_UnlockSortSettings>(
-      context: context,
+    final settings = await showAppBottomSheet<_UnlockSortSettings>(
+      context,
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
@@ -185,7 +187,6 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
                       decoration: const InputDecoration(
                         labelText: '排序依据',
                         prefixIcon: Icon(Icons.sort),
-                        border: OutlineInputBorder(),
                       ),
                       items: _UnlockSortField.values
                           .map(
@@ -423,7 +424,6 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Center(
         child: SegmentedButton<int>(
-          showSelectedIcon: false,
           style: const ButtonStyle(
             visualDensity: VisualDensity(horizontal: -3, vertical: -2),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -930,9 +930,7 @@ class _UnlockProgress extends StatelessWidget {
                 ?.copyWith(color: colors.onSurfaceVariant),
           );
         }
-        if (!snapshot.hasData) {
-          return const LinearProgressIndicator();
-        }
+        if (!snapshot.hasData) return const AppLoadingBar();
         final available = snapshot.data!
             .map((name) => name.trim())
             .where((name) => name.isNotEmpty)
@@ -943,53 +941,13 @@ class _UnlockProgress extends StatelessWidget {
             .toSet()
             .length;
         final total = available.length;
-        final value = total == 0 ? 0.0 : unlocked / total;
-        return Semantics(
+        return AppProgressSummaryTile(
+          icon: icon,
           label: '解锁进度',
-          value: '$unlocked/$total',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Icon(icon, size: 18, color: colors.primary),
-                  const SizedBox(width: AppSpacing.sm),
-                  const Expanded(child: Text('解锁进度')),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        '$unlocked / $total',
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${(value * 100).round()}%',
-                    style: Theme.of(context).textTheme.labelMedium
-                        ?.copyWith(color: colors.onSurfaceVariant),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              LinearProgressIndicator(
-                value: value.clamp(0, 1),
-                minHeight: 6,
-                borderRadius: BorderRadius.circular(AppRadius.small),
-                color: colors.primary,
-                backgroundColor: colors.primary.withValues(alpha: 0.14),
-              ),
-            ],
-          ),
+          unlocked: unlocked,
+          total: total,
+          color: colors.primary,
+          semanticsLabel: '解锁进度 $unlocked/$total',
         );
       },
     );

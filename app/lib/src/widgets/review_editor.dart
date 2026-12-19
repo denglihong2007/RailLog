@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_search_field.dart';
 import 'package:raillog/src/models/search_result.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/services/entity_review_service.dart';
@@ -369,24 +370,22 @@ class _ReviewEditorDialogState extends State<ReviewEditorDialog> {
                 _hasRouteRange));
     final dishField = TextField(
       controller: _dish,
-      decoration: _reviewInputDecoration(
-        context,
-        label: '菜品',
-        prefixIcon: const Icon(Icons.restaurant_outlined, size: 20),
+      decoration: const InputDecoration(
+        labelText: '菜品',
+        prefixIcon: Icon(Icons.restaurant_outlined, size: 20),
       ),
     );
     final priceField = TextField(
       controller: _price,
       keyboardType: const TextInputType.numberWithOptions(decimal: true),
-      decoration: _reviewInputDecoration(context, label: '价格', prefixText: '¥'),
+      decoration: const InputDecoration(labelText: '价格', prefixText: '¥'),
     );
     final commentField = TextField(
       controller: _comment,
       minLines: 3,
       maxLines: 6,
-      decoration: _reviewInputDecoration(
-        context,
-        label: '评价内容',
+      decoration: const InputDecoration(
+        labelText: '评价内容',
         alignLabelWithHint: true,
       ),
     );
@@ -498,7 +497,6 @@ class _ReviewEditorDialogState extends State<ReviewEditorDialog> {
                     size: 20,
                   ),
                   textStyle: textTheme.bodyMedium,
-                  inputDecorationTheme: _reviewFieldTheme(context),
                   dropdownMenuEntries: _primaryTripOptions
                       .map(
                         (trip) => DropdownMenuEntry<int>(
@@ -539,8 +537,7 @@ class _ReviewEditorDialogState extends State<ReviewEditorDialog> {
                       hintText: '选择起点站',
                       leadingIcon: const Icon(Icons.trip_origin, size: 20),
                       textStyle: textTheme.bodyMedium,
-                      inputDecorationTheme: _reviewFieldTheme(context),
-                      dropdownMenuEntries: _routeStationOptions
+                          dropdownMenuEntries: _routeStationOptions
                           .map(
                             (station) => DropdownMenuEntry<String>(
                               value: station,
@@ -570,8 +567,7 @@ class _ReviewEditorDialogState extends State<ReviewEditorDialog> {
                       hintText: _routeFromStation == null ? '请先选择起点站' : '选择终点站',
                       leadingIcon: const Icon(Icons.place_outlined, size: 20),
                       textStyle: textTheme.bodyMedium,
-                      inputDecorationTheme: _reviewFieldTheme(context),
-                      dropdownMenuEntries: _routeEndOptions
+                          dropdownMenuEntries: _routeEndOptions
                           .map(
                             (station) => DropdownMenuEntry<String>(
                               value: station,
@@ -598,8 +594,7 @@ class _ReviewEditorDialogState extends State<ReviewEditorDialog> {
                     hintText: '选择 24 小时内从本站出发的行程',
                     leadingIcon: const Icon(Icons.swap_horiz, size: 20),
                     textStyle: textTheme.bodyMedium,
-                    inputDecorationTheme: _reviewFieldTheme(context),
-                    dropdownMenuEntries: _secondTripOptions
+                      dropdownMenuEntries: _secondTripOptions
                         .map(
                           (trip) => DropdownMenuEntry<int>(
                             value: trip.ticketId!,
@@ -761,14 +756,11 @@ class _MentionPickerDialogState extends State<_MentionPickerDialog> {
         height: 380,
         child: Column(
           children: [
-            TextField(
+            AppSearchField(
               controller: _controller,
+              hintText: '输入用户名搜索',
               autofocus: true,
               onChanged: _onQueryChanged,
-              decoration: const InputDecoration(
-                hintText: '输入用户名搜索',
-                prefixIcon: Icon(Icons.search, size: 20),
-              ),
             ),
             const SizedBox(height: 12),
             Expanded(child: _buildResults(textTheme, colors)),
@@ -973,41 +965,6 @@ String _ratingLabel(int rating) => switch (rating) {
   5 => '非常满意',
   _ => '$rating 星',
 };
-
-InputDecorationThemeData _reviewFieldTheme(BuildContext context) {
-  final colors = Theme.of(context).colorScheme;
-  final radius = BorderRadius.circular(AppRadius.small);
-  return InputDecorationThemeData(
-    filled: true,
-    fillColor: colors.surfaceContainerHighest,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-    border: OutlineInputBorder(
-      borderRadius: radius,
-      borderSide: BorderSide.none,
-    ),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: radius,
-      borderSide: BorderSide.none,
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: radius,
-      borderSide: BorderSide(color: colors.primary, width: 2),
-    ),
-  );
-}
-
-InputDecoration _reviewInputDecoration(
-  BuildContext context, {
-  required String label,
-  bool alignLabelWithHint = false,
-  Widget? prefixIcon,
-  String? prefixText,
-}) => InputDecoration(
-  labelText: label,
-  alignLabelWithHint: alignLabelWithHint,
-  prefixIcon: prefixIcon,
-  prefixText: prefixText,
-).applyDefaults(_reviewFieldTheme(context));
 
 IconData _reviewTypeIcon(String type) => switch (type) {
   'station' => Icons.train_outlined,

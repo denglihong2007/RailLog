@@ -8,6 +8,7 @@ import 'package:raillog/src/services/api_client.dart';
 import 'package:raillog/src/services/notification_service.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/login_required_view.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 
@@ -187,28 +188,25 @@ class _NotificationsPageState extends State<NotificationsPage> {
 
   Widget _buildList() {
     final error = _error;
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loading) {
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          AppStatusView(message: '', isLoading: true, icon: null),
+        ],
+      );
+    }
     if (error != null) {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         children: [
-          const SizedBox(height: 80),
-          Center(
-            child: Column(
-              children: [
-                const Icon(Icons.cloud_off_outlined, size: 40),
-                const SizedBox(height: 12),
-                const Text('当前无法获取通知'),
-                const SizedBox(height: 4),
-                Text(
-                  apiErrorMessage(error),
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton(onPressed: _reload, child: const Text('重试')),
-              ],
-            ),
+          AppStatusView(
+            icon: Icons.cloud_off_outlined,
+            message: '当前无法获取通知',
+            hint: apiErrorMessage(error),
+            isError: true,
+            actionLabel: '重试',
+            onAction: _reload,
           ),
         ],
       );
@@ -217,10 +215,10 @@ class _NotificationsPageState extends State<NotificationsPage> {
       return ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         children: const [
-          SizedBox(height: 120),
-          Icon(Icons.notifications_none, size: 48),
-          SizedBox(height: 12),
-          Center(child: Text('暂无通知')),
+          AppStatusView(
+            icon: Icons.notifications_none,
+            message: '暂无通知',
+          ),
         ],
       );
     }

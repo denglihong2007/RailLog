@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/pages/password_reset_page.dart';
 import 'package:raillog/src/theme/app_theme.dart';
@@ -118,11 +119,11 @@ class _AuthPageState extends State<AuthPage> {
                   if (isRegister) ...[
                     TextFormField(
                       controller: _nameController,
+                      enabled: !_busy,
                       textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
                         labelText: '昵称',
                         prefixIcon: Icon(Icons.badge_outlined),
-                        border: OutlineInputBorder(),
                       ),
                       validator: (value) => (value?.trim().length ?? 0) < 2
                           ? '昵称至少需要 2 个字符'
@@ -132,12 +133,12 @@ class _AuthPageState extends State<AuthPage> {
                   ],
                   TextFormField(
                     controller: _emailController,
+                    enabled: !_busy,
                     keyboardType: TextInputType.emailAddress,
                     textInputAction: TextInputAction.next,
                     decoration: const InputDecoration(
                       labelText: '邮箱',
                       prefixIcon: Icon(Icons.mail_outline),
-                      border: OutlineInputBorder(),
                     ),
                     validator: (value) =>
                         !(value?.contains('@') ?? false) ? '请输入有效邮箱' : null,
@@ -153,6 +154,7 @@ class _AuthPageState extends State<AuthPage> {
                   ],
                   TextFormField(
                     controller: _passwordController,
+                    enabled: !_busy,
                     obscureText: _obscurePassword,
                     textInputAction: isRegister
                         ? TextInputAction.next
@@ -161,7 +163,6 @@ class _AuthPageState extends State<AuthPage> {
                     decoration: InputDecoration(
                       labelText: '密码',
                       prefixIcon: const Icon(Icons.lock_outline),
-                      border: const OutlineInputBorder(),
                       suffixIcon: IconButton(
                         tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
                         onPressed: () => setState(
@@ -183,13 +184,13 @@ class _AuthPageState extends State<AuthPage> {
                       padding: const EdgeInsets.only(top: 16),
                       child: TextFormField(
                         controller: _confirmController,
+                        enabled: !_busy,
                         obscureText: true,
                         textInputAction: TextInputAction.done,
                         onFieldSubmitted: (_) => _submit(),
                         decoration: const InputDecoration(
                           labelText: '确认密码',
                           prefixIcon: Icon(Icons.lock_reset_outlined),
-                          border: OutlineInputBorder(),
                         ),
                         validator: (value) => value != _passwordController.text
                             ? '两次输入的密码不一致'
@@ -214,10 +215,7 @@ class _AuthPageState extends State<AuthPage> {
                   FilledButton.icon(
                     onPressed: _busy ? null : _submit,
                     icon: _busy
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
+                        ? const AppButtonSpinner()
                         : Icon(
                             isRegister
                                 ? Icons.person_add_outlined

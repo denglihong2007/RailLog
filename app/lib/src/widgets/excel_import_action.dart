@@ -1,6 +1,7 @@
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
 import 'package:raillog/src/services/trip_excel_import_prompt_service.dart';
 import 'package:raillog/src/services/trip_excel_import_service.dart';
 import 'package:raillog/src/theme/app_theme.dart';
@@ -57,22 +58,12 @@ Future<TripExcelImportResult?> pickAndImportExcel(BuildContext context) async {
     return result;
   } on TripExcelImportException catch (error) {
     if (!context.mounted) return null;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        icon: Icon(
-          Icons.error_outline,
-          color: Theme.of(dialogContext).colorScheme.error,
-        ),
-        title: const Text('无法导入'),
-        content: SelectableText(error.message),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
+    await showAppMessageDialog(
+      context,
+      title: '无法导入',
+      icon: Icons.error_outline,
+      isError: true,
+      content: SelectableText(error.message),
     );
     return null;
   } catch (error) {

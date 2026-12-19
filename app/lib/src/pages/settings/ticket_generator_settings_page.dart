@@ -221,7 +221,6 @@ class _TicketGeneratorSettingsPageState
                         decoration: const InputDecoration(
                           labelText: '默认乘车人',
                           prefixIcon: Icon(Icons.person_outline),
-                          border: OutlineInputBorder(),
                         ),
                         maxLength: 30,
                         textInputAction: TextInputAction.next,
@@ -234,7 +233,6 @@ class _TicketGeneratorSettingsPageState
                         decoration: const InputDecoration(
                           labelText: '脱敏身份证号码',
                           prefixIcon: Icon(Icons.badge_outlined),
-                          border: OutlineInputBorder(),
                         ),
                         maxLength: 30,
                         textInputAction: TextInputAction.next,
@@ -253,7 +251,6 @@ class _TicketGeneratorSettingsPageState
                             onPressed: () => _showSerialNumberHelp(context),
                             icon: const Icon(Icons.help_outline),
                           ),
-                          border: const OutlineInputBorder(),
                         ),
                         maxLength: 10,
                         keyboardType: TextInputType.number,

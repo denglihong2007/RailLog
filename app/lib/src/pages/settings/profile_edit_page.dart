@@ -1,7 +1,10 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/models/user_profile.dart';
 import 'package:raillog/src/services/session_service.dart';
-import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
+import 'package:raillog/src/widgets/settings/settings_section.dart';
+import 'package:raillog/src/widgets/settings/settings_sub_page.dart';
 
 class ProfileEditPage extends StatefulWidget {
   const ProfileEditPage({super.key, required this.user});
@@ -46,7 +49,11 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
         bio: _bioController.text,
         showEmailOnProfile: _showEmail,
       );
-      if (mounted) Navigator.pop(context);
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('个人资料已保存')));
+      Navigator.pop(context);
     } on SessionException catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(
@@ -60,18 +67,17 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('个人资料')),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(AppSpacing.xxl),
-          children: [
-            Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: AppLayout.compactMaxWidth,
-                ),
+    return SettingsSubPage(
+      title: '个人资料',
+      children: [
+        Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SettingsCard(
+                title: '基本信息',
+                icon: Icons.person_outline,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -80,7 +86,6 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
                       decoration: const InputDecoration(
                         labelText: '昵称',
                         prefixIcon: Icon(Icons.badge_outlined),
-                        border: OutlineInputBorder(),
                       ),
                       validator: (value) => (value?.trim().length ?? 0) < 2
                           ? '昵称至少需要 2 个字符'
@@ -93,7 +98,6 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
                       decoration: const InputDecoration(
                         labelText: '头像图片地址',
                         prefixIcon: Icon(Icons.image_outlined),
-                        border: OutlineInputBorder(),
                       ),
                     ),
                     const SizedBox(height: AppSpacing.lg),
@@ -105,7 +109,6 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
                       decoration: const InputDecoration(
                         labelText: '个人简介',
                         prefixIcon: Icon(Icons.notes_outlined),
-                        border: OutlineInputBorder(),
                         alignLabelWithHint: true,
                       ),
                     ),
@@ -115,29 +118,22 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
                       value: _showEmail,
                       onChanged: (value) => setState(() => _showEmail = value),
                     ),
-                    const SizedBox(height: AppSpacing.xl),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: FilledButton.icon(
-                        onPressed: _busy ? null : _save,
-                        icon: _busy
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.save_outlined),
-                        label: const Text('保存'),
-                      ),
-                    ),
                   ],
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: AppSpacing.lg),
+              Align(
+                alignment: Alignment.centerRight,
+                child: AppSubmitButton(
+                  isBusy: _busy,
+                  onPressed: _save,
+                  label: '保存',
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
+      ],
     );
   }
 }

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/ticket_12306_order.dart';
 import 'package:raillog/src/pages/settings/email_connection_settings_page.dart';
 import 'package:raillog/src/services/mail_account_settings.dart';
@@ -261,9 +262,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final width = MediaQuery.sizeOf(context).width;
-    final horizontalPadding = width > 880
-        ? (width - AppLayout.detailMaxWidth) / 2
-        : AppSpacing.lg;
+    final horizontalPadding = AppLayout.horizontalFor(width);
     final selectable = _selectableOrders;
     final autoSelectable = _autoSelectableOrders;
     final allSelected =
@@ -273,9 +272,14 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('从邮箱导入'), scrolledUnderElevation: 0),
       body: _loadingConfig
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: AppInlineSpinner())
           : !_isConfigured
-          ? _NotConfigured(onOpenSettings: _openSettings)
+          ? TicketImportSetupPrompt(
+              icon: Icons.alternate_email,
+              title: '尚未配置邮箱连接',
+              message: '配置邮箱服务器与授权码 / 应用密码后，即可读取 12306 购票通知',
+              onOpenSettings: _openSettings,
+            )
           : RefreshIndicator(
               onRefresh: _loadTickets,
               child: ListView(
@@ -286,7 +290,13 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                   112,
                 ),
                 children: [
-                  _AccountCard(config: _config!, onOpenSettings: _openSettings),
+                  TicketImportAccountCard(
+                    icon: Icons.mark_email_read_outlined,
+                    title: _config!.emailAddress,
+                    subtitle:
+                        '${_config!.protocol.label} · ${_config!.host}:${_config!.port}',
+                    onOpenSettings: _openSettings,
+                  ),
                   const SizedBox(height: 20),
                   TicketImportStepHeader(
                     icon: Icons.train_outlined,
@@ -297,10 +307,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                           ? null
                           : _loadTickets,
                       icon: _loadingTickets
-                          ? const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
+                          ? const AppButtonSpinner(size: 16)
                           : const Icon(Icons.refresh),
                     ),
                   ),
@@ -309,7 +316,9 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                     '读取近两年的 12306 通知邮件并自动解析车票。'
                     '勾选后逐条确认导入，不会自动写入。'
                     '与已有行程重复的车票会被标记，全选时不会勾选。',
-                    style: TextStyle(color: colors.onSurfaceVariant),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                   ),
                   const SizedBox(height: 12),
                   if (_message != null) ...[
@@ -346,7 +355,7 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
                   if (_loadingTickets)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: CircularProgressIndicator()),
+                      child: Center(child: AppInlineSpinner()),
                     ),
                   if (_orders.isEmpty && !_loadingTickets)
                     TicketImportEmptyState(
@@ -367,74 +376,6 @@ class _ImportEmailPageState extends State<ImportEmailPage> {
               onStart: _importSelected,
               horizontalPadding: horizontalPadding,
             ),
-    );
-  }
-}
-
-class _AccountCard extends StatelessWidget {
-  const _AccountCard({required this.config, required this.onOpenSettings});
-
-  final MailAccountConfig config;
-  final VoidCallback onOpenSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return AppCard.filled(
-      color: colors.surfaceContainerLow,
-      padding: EdgeInsets.zero,
-      child: ListTile(
-        leading: Icon(Icons.mark_email_read_outlined, color: colors.primary),
-        title: Text(config.emailAddress),
-        subtitle: Text(
-          '${config.protocol.label} · ${config.host}:${config.port}',
-        ),
-        trailing: TextButton.icon(
-          onPressed: onOpenSettings,
-          icon: const Icon(Icons.settings_outlined),
-          label: const Text('设置'),
-        ),
-      ),
-    );
-  }
-}
-
-class _NotConfigured extends StatelessWidget {
-  const _NotConfigured({required this.onOpenSettings});
-
-  final VoidCallback onOpenSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.alternate_email, size: 48, color: colors.outline),
-            const SizedBox(height: 12),
-            Text(
-              '尚未配置邮箱连接',
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(color: colors.onSurfaceVariant),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '配置邮箱服务器与授权码 / 应用密码后，即可读取 12306 购票通知',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: colors.onSurfaceVariant),
-            ),
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: onOpenSettings,
-              icon: const Icon(Icons.settings_outlined),
-              label: const Text('去设置'),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

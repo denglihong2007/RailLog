@@ -2,8 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/models/train_schedule_stop.dart';
 import 'package:raillog/src/models/train_search_result.dart';
 import 'package:raillog/src/models/timetable_source.dart';
-import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
+import 'package:raillog/src/widgets/app_picker.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 
 class QuickAddCard extends StatelessWidget {
@@ -79,10 +80,10 @@ class QuickAddCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('出行日期', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppSpacing.sm),
           ListTile(
             contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
+              horizontal: AppSpacing.lg,
               vertical: 2,
             ),
             shape: RoundedRectangleBorder(
@@ -92,7 +93,9 @@ class QuickAddCard extends StatelessWidget {
             leading: const Icon(Icons.calendar_today_outlined),
             title: Text(
               travelDate.toIso8601String().substring(0, 10),
-              style: Theme.of(context).textTheme.titleMedium,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
             // 数据库由出行日期和查询方式自动推导，这里只做提示，不能反选。
             subtitle: Text(
@@ -104,10 +107,11 @@ class QuickAddCard extends StatelessWidget {
             ),
             onTap: onPickDate,
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: AppSpacing.xxl),
           Text('车次信息', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppSpacing.sm),
           SegmentedButton<bool>(
+            showSelectedIcon: false,
             segments: const [
               ButtonSegment(
                 value: false,
@@ -124,7 +128,7 @@ class QuickAddCard extends StatelessWidget {
             onSelectionChanged: (selection) =>
                 onLookupModeChanged(selection.single),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.lg),
           if (stationQueryMode)
             _buildStationLookup(context)
           else ...[
@@ -136,7 +140,6 @@ class QuickAddCard extends StatelessWidget {
                 labelText: '车次',
                 hintText: '例如 G1234',
                 prefixIcon: Icon(Icons.train_outlined),
-                border: OutlineInputBorder(),
               ),
             ),
             M3AnimatedSizeSwitcher(
@@ -164,37 +167,45 @@ class QuickAddCard extends StatelessWidget {
         Row(
           children: [
             Expanded(
-              child: _StationPickerTile(
+              child: AppPickerField<String>(
                 label: '始发站',
                 icon: Icons.trip_origin_outlined,
-                value: fromStation,
+                value: fromStation.isEmpty ? null : fromStation,
                 enabled: stationNames.isNotEmpty,
-                onTap: () =>
-                    _showStationPicker(context, '选择始发站', onFromStationChanged),
+                onTap: () => _showStationPicker(
+                  context,
+                  '选择始发站',
+                  fromStation,
+                  onFromStationChanged,
+                ),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: AppSpacing.sm),
             Expanded(
-              child: _StationPickerTile(
+              child: AppPickerField<String>(
                 label: '终到站',
                 icon: Icons.location_on_outlined,
-                value: toStation,
+                value: toStation.isEmpty ? null : toStation,
                 enabled: stationNames.isNotEmpty,
-                onTap: () =>
-                    _showStationPicker(context, '选择终到站', onToStationChanged),
+                onTap: () => _showStationPicker(
+                  context,
+                  '选择终到站',
+                  toStation,
+                  onToStationChanged,
+                ),
               ),
             ),
           ],
         ),
         if (isSearchingBetween)
           const Padding(
-            padding: EdgeInsets.only(top: 12),
-            child: LinearProgressIndicator(),
+            padding: EdgeInsets.only(top: AppSpacing.md),
+            child: AppLoadingBar(),
           ),
         if (stationSearchResults.isNotEmpty) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.md),
           Text('选择车次', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppSpacing.xs),
           _TrainSearchResults(
             results: stationSearchResults,
             onSelectTrain: onSelectTrain,
@@ -207,17 +218,18 @@ class QuickAddCard extends StatelessWidget {
   Future<void> _showStationPicker(
     BuildContext context,
     String title,
+    String selectedValue,
     ValueChanged<String> onSelected,
   ) async {
-    final result = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) => _StationPickerSheet(
-        title: title,
-        stations: stationNames,
-        selectedValue: title.contains('始发') ? fromStation : toStation,
-      ),
+    final result = await showAppPickerSheet<String>(
+      context,
+      title: title,
+      options: [
+        for (final station in stationNames)
+          AppPickerOption(value: station, label: station),
+      ],
+      selectedValue: selectedValue,
+      stationPinyin: true,
     );
     if (result != null) onSelected(result);
   }
@@ -226,8 +238,8 @@ class QuickAddCard extends StatelessWidget {
     if (isSearching) {
       return const Padding(
         key: ValueKey('search-loading'),
-        padding: EdgeInsets.only(top: 16),
-        child: Center(child: CircularProgressIndicator()),
+        padding: EdgeInsets.only(top: AppSpacing.md),
+        child: Center(child: AppInlineSpinner()),
       );
     }
     if (searchResults.isEmpty) {
@@ -235,12 +247,12 @@ class QuickAddCard extends StatelessWidget {
     }
     return Padding(
       key: ValueKey('search-results-${searchResults.length}'),
-      padding: const EdgeInsets.only(top: 16),
+      padding: const EdgeInsets.only(top: AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('选择车次', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 8),
+          const SizedBox(height: AppSpacing.xs),
           _TrainSearchResults(
             results: searchResults,
             onSelectTrain: onSelectTrain,
@@ -257,7 +269,7 @@ class QuickAddCard extends StatelessWidget {
     }
     return Padding(
       key: ValueKey('train-${train.trainNo}'),
-      padding: const EdgeInsets.only(top: 24),
+      padding: const EdgeInsets.only(top: AppSpacing.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -265,14 +277,13 @@ class QuickAddCard extends StatelessWidget {
             _buildStationTrainSelection(context, colors, train)
           else ...[
             Text('选择乘车区间', style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
+            const SizedBox(height: AppSpacing.xs),
             Text(
               '先点始发站，再点终到站',
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: colors.onSurfaceVariant),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: AppSpacing.sm),
             M3AnimatedSizeSwitcher(
               child: M3FadeThroughSwitcher(
                 alignment: Alignment.topCenter,
@@ -286,14 +297,10 @@ class QuickAddCard extends StatelessWidget {
                 child: departureStopIndex != null && arrivalStopIndex != null
                     ? Padding(
                         key: const ValueKey('continue-visible'),
-                        padding: const EdgeInsets.only(top: 16),
+                        padding: const EdgeInsets.only(top: AppSpacing.md),
                         child: Align(
                           alignment: Alignment.centerRight,
-                          child: FilledButton.icon(
-                            onPressed: onContinue,
-                            icon: const Icon(Icons.arrow_forward),
-                            label: const Text('下一步'),
-                          ),
+                          child: _buildContinueButton(),
                         ),
                       )
                     : const SizedBox.shrink(key: ValueKey('continue-hidden')),
@@ -315,40 +322,41 @@ class QuickAddCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('已选择车次', style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: 8),
+        const SizedBox(height: AppSpacing.xs),
         Text(
           '${train.departureStation} → ${train.arrivalStation}',
-          style: Theme.of(
-            context,
-          ).textTheme.bodyLarge?.copyWith(color: colors.onSurfaceVariant),
+          style: Theme.of(context).textTheme.bodyLarge
+              ?.copyWith(color: colors.onSurfaceVariant),
         ),
         if (isLoadingSchedule) ...[
-          const SizedBox(height: 16),
-          const Center(child: CircularProgressIndicator()),
+          const SizedBox(height: AppSpacing.md),
+          const Center(child: AppInlineSpinner()),
         ] else if (scheduleStops.isEmpty) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.md),
           const Text('暂未获取到该车次的时刻表'),
         ],
         if (canContinue) ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.md),
           Align(
             alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              onPressed: onContinue,
-              icon: const Icon(Icons.arrow_forward),
-              label: const Text('下一步'),
-            ),
+            child: _buildContinueButton(),
           ),
         ],
       ],
     );
   }
 
+  Widget _buildContinueButton() => FilledButton.icon(
+    onPressed: onContinue,
+    icon: const Icon(Icons.arrow_forward),
+    label: const Text('下一步'),
+  );
+
   Widget _buildScheduleState() {
     if (isLoadingSchedule) {
       return const Center(
         key: ValueKey('schedule-loading'),
-        child: CircularProgressIndicator(),
+        child: AppInlineSpinner(),
       );
     }
     if (scheduleStops.isEmpty) {
@@ -381,104 +389,6 @@ class _TrainSearchResults extends StatefulWidget {
 
   @override
   State<_TrainSearchResults> createState() => _TrainSearchResultsState();
-}
-
-class _StationPickerTile extends StatelessWidget {
-  const _StationPickerTile({
-    required this.label,
-    required this.icon,
-    required this.value,
-    required this.enabled,
-    required this.onTap,
-  });
-  final String label, value;
-  final IconData icon;
-  final bool enabled;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: enabled ? onTap : null,
-      borderRadius: BorderRadius.circular(AppRadius.extraSmall),
-      child: InputDecorator(
-        isEmpty: value.isEmpty,
-        decoration: InputDecoration(
-          labelText: label,
-          prefixIcon: Icon(icon),
-          suffixIcon: const Icon(Icons.arrow_drop_down),
-          enabled: enabled,
-          border: const OutlineInputBorder(),
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: 8,
-          ),
-        ),
-        child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
-    );
-  }
-}
-
-class _StationPickerSheet extends StatefulWidget {
-  const _StationPickerSheet({
-    required this.title,
-    required this.stations,
-    required this.selectedValue,
-  });
-  final String title;
-  final List<String> stations;
-  final String selectedValue;
-  @override
-  State<_StationPickerSheet> createState() => _StationPickerSheetState();
-}
-
-class _StationPickerSheetState extends State<_StationPickerSheet> {
-  String query = '';
-  @override
-  Widget build(BuildContext context) {
-    final filtered = query.trim().isEmpty
-        ? widget.stations
-        : widget.stations
-              .where((station) => TrainService.stationMatchesQuery(station, query))
-              .toList();
-    return FractionallySizedBox(
-      heightFactor: 0.78,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: 12),
-            SearchBar(
-              autoFocus: true,
-              leading: const Icon(Icons.search),
-              hintText: '搜索${widget.title}',
-              onChanged: (value) => setState(() => query = value),
-            ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: filtered.isEmpty
-                  ? const Center(child: Text('没有匹配项'))
-                  : ListView.builder(
-                      itemCount: filtered.length,
-                      itemBuilder: (context, index) {
-                        final station = filtered[index];
-                        return ListTile(
-                          title: Text(station),
-                          trailing: station == widget.selectedValue
-                              ? const Icon(Icons.check)
-                              : null,
-                          onTap: () => Navigator.pop(context, station),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _TrainSearchResultsState extends State<_TrainSearchResults> {

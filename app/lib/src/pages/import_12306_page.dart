@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/utils/date_time_format.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/ticket_12306_order.dart';
 import 'package:raillog/src/pages/settings/ticket_12306_settings_page.dart';
 import 'package:raillog/src/services/ticket_12306_auth_settings.dart';
@@ -333,9 +335,7 @@ class _Import12306PageState extends State<Import12306Page> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final width = MediaQuery.sizeOf(context).width;
-    final horizontalPadding = width > 880
-        ? (width - AppLayout.detailMaxWidth) / 2
-        : AppSpacing.lg;
+    final horizontalPadding = AppLayout.horizontalFor(width);
     final credentials = _credentials;
     final selectable = _selectableOrders;
     final autoSelectable = _autoSelectableOrders;
@@ -349,10 +349,16 @@ class _Import12306PageState extends State<Import12306Page> {
         scrolledUnderElevation: 0,
       ),
       body: _loadingCredentials
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: AppInlineSpinner())
           : credentials == null || _credentialsExpired
-          ? _CredentialsProblem(
-              expired: _credentialsExpired,
+          ? TicketImportSetupPrompt(
+              icon: _credentialsExpired
+                  ? Icons.lock_clock_outlined
+                  : Icons.lock_outline,
+              title: _credentialsExpired ? '登录凭证已失效' : '尚未配置 12306 登录凭证',
+              message: _credentialsExpired
+                  ? '请前往设置重新登录 12306'
+                  : '在设置中登录 12306 后，即可查询并导入车票',
               onOpenSettings: _openSettings,
             )
           : RefreshIndicator(
@@ -365,9 +371,14 @@ class _Import12306PageState extends State<Import12306Page> {
                   112,
                 ),
                 children: [
-                  _AccountCard(
-                    credentials: credentials,
-                    extendedLoaded: _extendedLoaded,
+                  TicketImportAccountCard(
+                    icon: Icons.verified_user_outlined,
+                    title: credentials.username.trim().isEmpty
+                        ? '12306 账号'
+                        : credentials.username.trim(),
+                    subtitle:
+                        '登录于 ${_formatDateTime(credentials.loginAt)} · '
+                        '${credentials.invoiceVerified ? (_extendedLoaded ? '已加载扩展行程' : '人证核验已通过') : '人证核验未核验'}',
                     onOpenSettings: _openSettings,
                   ),
                   const SizedBox(height: 20),
@@ -378,10 +389,7 @@ class _Import12306PageState extends State<Import12306Page> {
                       tooltip: '重新查询',
                       onPressed: _querying || _importing ? null : _loadTrips,
                       icon: _querying
-                          ? const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
+                          ? const AppButtonSpinner(size: 16)
                           : const Icon(Icons.refresh),
                     ),
                   ),
@@ -390,7 +398,9 @@ class _Import12306PageState extends State<Import12306Page> {
                     '读取近 1 个月的 12306 订单；完成人证核验后可加载电子发票和本人车票。'
                     '勾选后逐条确认导入，不会自动写入。'
                     '与已有行程重复的车票会被标记，全选时不会勾选。',
-                    style: TextStyle(color: colors.onSurfaceVariant),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                   ),
                   const SizedBox(height: 12),
                   if (!credentials.invoiceVerified) ...[
@@ -407,7 +417,7 @@ class _Import12306PageState extends State<Import12306Page> {
                   if (_querying)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: CircularProgressIndicator()),
+                      child: Center(child: AppInlineSpinner()),
                     ),
                   if (selectable.isNotEmpty) ...[
                     TicketOrderSelectionToolbar(
@@ -457,43 +467,6 @@ class _Import12306PageState extends State<Import12306Page> {
   }
 }
 
-class _AccountCard extends StatelessWidget {
-  const _AccountCard({
-    required this.credentials,
-    required this.extendedLoaded,
-    required this.onOpenSettings,
-  });
-
-  final Ticket12306Credentials credentials;
-  final bool extendedLoaded;
-  final VoidCallback onOpenSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final username = credentials.username.trim();
-    final verificationStatus = credentials.invoiceVerified
-        ? (extendedLoaded ? '已加载扩展行程' : '人证核验已通过')
-        : '人证核验未核验';
-    return AppCard.filled(
-      color: colors.surfaceContainerLow,
-      padding: EdgeInsets.zero,
-      child: ListTile(
-        leading: Icon(Icons.verified_user_outlined, color: colors.primary),
-        title: Text(username.isEmpty ? '12306 账号' : username),
-        subtitle: Text(
-          '登录于 ${_formatDateTime(credentials.loginAt)} · $verificationStatus',
-        ),
-        trailing: TextButton.icon(
-          onPressed: onOpenSettings,
-          icon: const Icon(Icons.settings_outlined),
-          label: const Text('设置'),
-        ),
-      ),
-    );
-  }
-}
-
 class _InvoiceVerificationHint extends StatelessWidget {
   const _InvoiceVerificationHint({required this.onOpenSettings});
 
@@ -520,7 +493,9 @@ class _InvoiceVerificationHint extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     '完成人证核验后，可加载近 180 天电子发票行程和近 1 年本人车票。',
-                    style: TextStyle(color: colors.onSurfaceVariant),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                   ),
                   const SizedBox(height: 12),
                   FilledButton.tonalIcon(
@@ -538,59 +513,4 @@ class _InvoiceVerificationHint extends StatelessWidget {
   }
 }
 
-class _CredentialsProblem extends StatelessWidget {
-  const _CredentialsProblem({
-    required this.expired,
-    required this.onOpenSettings,
-  });
-
-  final bool expired;
-  final VoidCallback onOpenSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              expired ? Icons.lock_clock_outlined : Icons.lock_outline,
-              size: 48,
-              color: colors.outline,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              expired ? '登录凭证已失效' : '尚未配置 12306 登录凭证',
-              style: Theme.of(context).textTheme.titleMedium
-                  ?.copyWith(color: colors.onSurfaceVariant),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              expired ? '请前往设置重新登录 12306' : '在设置中登录 12306 后，即可查询并导入车票',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: colors.onSurfaceVariant),
-            ),
-            const SizedBox(height: 20),
-            FilledButton.icon(
-              onPressed: onOpenSettings,
-              icon: const Icon(Icons.settings_outlined),
-              label: const Text('去设置'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-String _formatDateTime(DateTime value) {
-  final local = value.toLocal();
-  return '${local.year.toString().padLeft(4, '0')}-'
-      '${local.month.toString().padLeft(2, '0')}-'
-      '${local.day.toString().padLeft(2, '0')} '
-      '${local.hour.toString().padLeft(2, '0')}:'
-      '${local.minute.toString().padLeft(2, '0')}';
-}
+String _formatDateTime(DateTime value) => formatLocalDateTimeMinutes(value);

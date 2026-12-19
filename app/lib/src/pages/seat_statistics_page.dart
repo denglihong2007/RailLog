@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/seat_statistics.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
@@ -451,14 +452,10 @@ class _StatRow extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: AppSpacing.xs),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(AppRadius.extraSmall),
-                child: LinearProgressIndicator(
-                  value: ratio.clamp(0.0, 1.0),
-                  minHeight: 4,
-                  color: colors.primary,
-                  backgroundColor: colors.surfaceContainerHighest,
-                ),
+              AppProgressBar(
+                value: ratio.clamp(0.0, 1.0),
+                minHeight: 4,
+                color: colors.primary,
               ),
             ],
           ),

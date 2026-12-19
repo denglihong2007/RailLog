@@ -20,6 +20,7 @@ import 'package:raillog/src/pages/achievement_unlock_trips_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
 import 'package:raillog/src/pages/home_page.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/review_editor.dart';
 
 enum EntityType { station, route, company, rollingStock, train }
@@ -442,20 +443,10 @@ class _EmptyState extends StatelessWidget {
   final String message;
   final IconData icon;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 24),
-    child: Column(
-      children: [
-        Icon(icon, size: 32, color: Theme.of(context).colorScheme.outline),
-        const SizedBox(height: 8),
-        Text(
-          message,
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
-    ),
+  Widget build(BuildContext context) => AppStatusView(
+    icon: icon,
+    message: message,
+    padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxl),
   );
 }
 
@@ -1086,20 +1077,15 @@ class _ReviewTile extends StatelessWidget {
     onChanged();
   }
 
-  void _openUser(BuildContext context) => Navigator.of(
-    context,
-  ).push(m3PageRoute(builder: (_) => PublicUserPage(userId: review.userId)));
+  void _openUser(BuildContext context) =>
+      openPublicUserPage(context, review.userId);
 
   void _openTrip(BuildContext context, TripRecord trip) =>
       Navigator.of(context).push(
         m3PageRoute(
           builder: (_) => TripRecordDetailsPage.public(
             ticketId: trip.ticketId ?? trip.id,
-            onOwnerTap: () => Navigator.of(context).push(
-              m3PageRoute(
-                builder: (_) => PublicUserPage(userId: review.userId),
-              ),
-            ),
+            onOwnerTap: () => openPublicUserPage(context, review.userId),
           ),
         ),
       );

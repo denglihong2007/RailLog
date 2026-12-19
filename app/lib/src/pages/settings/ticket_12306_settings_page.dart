@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/utils/date_time_format.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/services/ticket_12306_auth_settings.dart';
 import 'package:raillog/src/services/ticket_12306_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
@@ -582,22 +585,12 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
   }
 
   Future<void> _clear() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('清除 12306 登录数据'),
-        content: const Text('将清除登录凭证、人证核验凭证和已保存的账号密码，之后需要重新登录。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('清除'),
-          ),
-        ],
-      ),
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '清除 12306 登录数据',
+      content: const Text('将清除登录凭证、人证核验凭证和已保存的账号密码，之后需要重新登录。'),
+      confirmLabel: '清除',
+      destructive: true,
     );
     if (confirmed != true || !mounted) return;
     _loginGeneration++;
@@ -711,7 +704,6 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
           Align(
             alignment: Alignment.centerLeft,
             child: SegmentedButton<_LoginMethod>(
-              showSelectedIcon: false,
               segments: const [
                 ButtonSegment(value: _LoginMethod.account, label: Text('账号密码')),
                 ButtonSegment(value: _LoginMethod.qr, label: Text('扫码登录')),
@@ -757,19 +749,25 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
         children: [
           Text(
             '账号密码只保存在本机，登录时用 SM4 加密提交给 12306。',
-            style: TextStyle(color: colors.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
             '人证核验可选：核验后可加载近 180 天电子发票和近 1 年本人车票；'
             '不核验也能导入近 1 个月订单。',
-            style: TextStyle(color: colors.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
             '打开此页会检查登录与人证核验凭证是否过期；'
             '需要短信验证时请输入账号绑定证件号的后 4 位。',
-            style: TextStyle(color: colors.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
           ),
           const SizedBox(height: AppSpacing.md),
           Align(
@@ -796,7 +794,6 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
             labelText: '12306 账号',
             helperText: '手机号、邮箱或用户名',
             prefixIcon: Icon(Icons.person_outline),
-            border: OutlineInputBorder(),
           ),
           onChanged: (_) => setState(() {}),
         ),
@@ -821,7 +818,6 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
                     : Icons.visibility_off_outlined,
               ),
             ),
-            border: const OutlineInputBorder(),
           ),
           onChanged: (_) => setState(() {}),
           onFieldSubmitted: (_) => _startAccountLogin(),
@@ -867,7 +863,6 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
               labelText: '证件号后 4 位',
               helperText: '账号绑定的身份证最后 4 位，最后一位可以是 X',
               prefixIcon: Icon(Icons.badge_outlined),
-              border: OutlineInputBorder(),
             ),
             onChanged: (_) => setState(() {}),
           ),
@@ -884,7 +879,6 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
                     labelText: '短信验证码',
                     helperText: '12306 发送的 6 位验证码',
                     prefixIcon: Icon(Icons.sms_outlined),
-                    border: OutlineInputBorder(),
                     counterText: '',
                   ),
                   onChanged: (_) => setState(() {}),
@@ -904,7 +898,12 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
         ],
         if (_accountStatus != null) ...[
           const SizedBox(height: AppSpacing.sm),
-          _FormStatus(message: _accountStatus!, isError: _accountStatusIsError),
+          AppBanner(
+            message: _accountStatus!,
+            variant: _accountStatusIsError
+                ? AppBannerVariant.error
+                : AppBannerVariant.info,
+          ),
         ],
         const SizedBox(height: AppSpacing.lg),
         Row(
@@ -915,10 +914,7 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
                     ? (_smsRequired ? _submitSmsLogin : _startAccountLogin)
                     : null,
                 icon: _accountBusy
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
+                    ? const AppButtonSpinner(size: 16)
                     : const Icon(Icons.login),
                 label: Text(_isLoggedIn ? '重新登录' : '登录'),
               ),
@@ -980,7 +976,9 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
     if (!_isLoggedIn || credentials == null) {
       return Text(
         '先完成登录凭证配置，再进行人证核验。',
-        style: TextStyle(color: colors.onSurfaceVariant),
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
       );
     }
     final scanRequested = _verifyBusy || _verifyQrImage != null;
@@ -1003,7 +1001,9 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
           Text(
             '人证核验为可选步骤。完成后可加载近 180 天电子发票行程和近 1 年本人车票；'
             '不核验也可以导入近 1 个月订单。',
-            style: TextStyle(color: colors.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
           ),
         if (credentials.invoiceVerified && showQrPanel)
           const SizedBox(height: AppSpacing.md),
@@ -1113,46 +1113,6 @@ class _CredentialStatus extends StatelessWidget {
   }
 }
 
-class _FormStatus extends StatelessWidget {
-  const _FormStatus({required this.message, required this.isError});
-
-  final String message;
-  final bool isError;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: isError ? colors.errorContainer : colors.secondaryContainer,
-      borderRadius: BorderRadius.circular(AppRadius.small),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          children: [
-            Icon(
-              isError ? Icons.error_outline : Icons.info_outline,
-              color: isError
-                  ? colors.onErrorContainer
-                  : colors.onSecondaryContainer,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                message,
-                style: TextStyle(
-                  color: isError
-                      ? colors.onErrorContainer
-                      : colors.onSecondaryContainer,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _QrPanel extends StatelessWidget {
   const _QrPanel({
     required this.icon,
@@ -1196,10 +1156,7 @@ class _QrPanel extends StatelessWidget {
         FilledButton.tonalIcon(
           onPressed: isBusy ? null : onAction,
           icon: isBusy
-              ? const SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
+              ? const AppButtonSpinner(size: 16)
               : const Icon(Icons.qr_code_2),
           label: Text(actionLabel),
         ),
@@ -1240,14 +1197,7 @@ class _QrPanel extends StatelessWidget {
   }
 }
 
-String _formatDateTime(DateTime value) {
-  final local = value.toLocal();
-  return '${local.year.toString().padLeft(4, '0')}-'
-      '${local.month.toString().padLeft(2, '0')}-'
-      '${local.day.toString().padLeft(2, '0')} '
-      '${local.hour.toString().padLeft(2, '0')}:'
-      '${local.minute.toString().padLeft(2, '0')}';
-}
+String _formatDateTime(DateTime value) => formatLocalDateTimeMinutes(value);
 
 Uint8List _decodeQrImage(String source) {
   final comma = source.indexOf(',');

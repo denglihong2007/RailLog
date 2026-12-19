@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_sheet.dart';
 import 'package:raillog/src/models/train_schedule_stop.dart';
 import 'package:raillog/src/models/trip_schedule_times.dart';
 
@@ -14,11 +15,8 @@ Future<TripScheduleOverlay?> showTimetableCorrectionDialog(
   required List<StationScheduleTime?> scheduleTimes,
   required DateTime baseDate,
 }) {
-  return showModalBottomSheet<TripScheduleOverlay>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
+  return showAppBottomSheet<TripScheduleOverlay>(
+    context,
     constraints: const BoxConstraints(maxWidth: 640),
     builder: (_) => _TimetableCorrectionSheet(
       overlay: overlay,

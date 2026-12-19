@@ -1,8 +1,11 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/utils/date_time_format.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/ticket_12306_order.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 
-/// 三个导入页共用的区块标题：圆形图标 + 标题 + 右侧操作。
+/// 各导入页共用的区块标题：圆形图标 + 标题 + 右侧操作。
 class TicketImportStepHeader extends StatelessWidget {
   const TicketImportStepHeader({
     super.key,
@@ -40,7 +43,7 @@ class TicketImportStepHeader extends StatelessWidget {
   }
 }
 
-/// 三个导入页共用的空状态：图标 + 标题 + 说明 + 可选操作。
+/// 各导入页共用的空状态：图标 + 标题 + 说明 + 可选操作。
 class TicketImportEmptyState extends StatelessWidget {
   const TicketImportEmptyState({
     super.key,
@@ -48,7 +51,6 @@ class TicketImportEmptyState extends StatelessWidget {
     required this.hint,
     this.icon = Icons.confirmation_number_outlined,
     this.actionLabel,
-    this.actionIcon = Icons.refresh,
     this.onAction,
   });
 
@@ -56,45 +58,83 @@ class TicketImportEmptyState extends StatelessWidget {
   final String hint;
   final IconData icon;
   final String? actionLabel;
-  final IconData actionIcon;
   final VoidCallback? onAction;
+
+  @override
+  Widget build(BuildContext context) => AppStatusView(
+    title: title,
+    message: hint,
+    icon: icon,
+    iconSize: 48,
+    padding: const EdgeInsets.symmetric(vertical: 32.0),
+    actionLabel: actionLabel,
+    onAction: onAction,
+  );
+}
+
+/// 导入页顶部的账号 / 来源信息卡：图标 + 标题 + 副标题 + 设置入口。
+class TicketImportAccountCard extends StatelessWidget {
+  const TicketImportAccountCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onOpenSettings,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 32),
-      child: Column(
-        children: [
-          Icon(icon, size: 48, color: colors.outline),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium
-                ?.copyWith(color: colors.onSurfaceVariant),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            hint,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: colors.onSurfaceVariant),
-          ),
-          if (actionLabel != null && onAction != null) ...[
-            const SizedBox(height: 16),
-            OutlinedButton.icon(
-              onPressed: onAction,
-              icon: Icon(actionIcon),
-              label: Text(actionLabel!),
-            ),
-          ],
-        ],
+    return AppCard.filled(
+      color: colors.surfaceContainerLow,
+      padding: EdgeInsets.zero,
+      child: ListTile(
+        leading: Icon(icon, color: colors.primary),
+        title: Text(title),
+        subtitle: Text(subtitle),
+        trailing: TextButton.icon(
+          onPressed: onOpenSettings,
+          icon: const Icon(Icons.settings_outlined),
+          label: const Text('设置'),
+        ),
       ),
     );
   }
 }
 
-/// 12306 / 邮箱 / 电子发票三个导入页共用的车票勾选卡片。
+/// 导入前置条件未满足（未配置 / 凭证失效）时的统一引导。
+class TicketImportSetupPrompt extends StatelessWidget {
+  const TicketImportSetupPrompt({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.message,
+    required this.onOpenSettings,
+  });
+
+  final IconData icon;
+  final String title;
+  final String message;
+  final VoidCallback onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) => AppStatusView(
+    icon: icon,
+    iconSize: 48,
+    title: title,
+    message: message,
+    padding: const EdgeInsets.all(32.0),
+    actionLabel: '去设置',
+    onAction: onOpenSettings,
+  );
+}
+
+/// 各导入页共用的车票勾选卡片。
 class TicketOrderSelectionTile extends StatelessWidget {
   const TicketOrderSelectionTile({
     super.key,
@@ -326,10 +366,7 @@ class TicketImportActionBar extends StatelessWidget {
             FilledButton.icon(
               onPressed: isImporting ? null : onStart,
               icon: isImporting
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const AppButtonSpinner()
                   : const Icon(Icons.arrow_forward),
               label: const Text('开始确认'),
             ),
@@ -352,37 +389,10 @@ class TicketImportMessageBanner extends StatelessWidget {
   final bool isError;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Material(
-      color: isError ? colors.errorContainer : colors.secondaryContainer,
-      borderRadius: BorderRadius.circular(AppRadius.small),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        child: Row(
-          children: [
-            Icon(
-              isError ? Icons.error_outline : Icons.info_outline,
-              color: isError
-                  ? colors.onErrorContainer
-                  : colors.onSecondaryContainer,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                message,
-                style: TextStyle(
-                  color: isError
-                      ? colors.onErrorContainer
-                      : colors.onSecondaryContainer,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppBanner(
+    message: message,
+    variant: isError ? AppBannerVariant.error : AppBannerVariant.info,
+  );
 }
 
 class _TicketOrderFact extends StatelessWidget {
@@ -412,11 +422,7 @@ class _TicketOrderFact extends StatelessWidget {
   }
 }
 
-String _formatDateTime(DateTime value) =>
-    '${value.month.toString().padLeft(2, '0')}-'
-    '${value.day.toString().padLeft(2, '0')} '
-    '${value.hour.toString().padLeft(2, '0')}:'
-    '${value.minute.toString().padLeft(2, '0')}';
+String _formatDateTime(DateTime value) => formatMonthDayTime(value);
 
 String _formatNumber(double value) => value == value.roundToDouble()
     ? value.toInt().toString()

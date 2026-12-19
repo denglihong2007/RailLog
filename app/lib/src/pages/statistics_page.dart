@@ -10,6 +10,7 @@ import 'package:raillog/src/services/db_helper.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/statistics_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/cached_avatar.dart';
 import 'package:raillog/src/widgets/leaderboard_row.dart';
 import 'package:raillog/src/widgets/login_required_view.dart';
@@ -587,7 +588,6 @@ class _ModeSelector<T> extends StatelessWidget {
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: SegmentedButton<T>(
-        showSelectedIcon: false,
         segments: options
             .map(
               (option) =>
@@ -657,9 +657,7 @@ class _UserRankingRow extends StatelessWidget {
       avatar: _StatisticsAvatar(user: entry.user, size: 40),
       title: entry.user.displayName,
       value: value,
-      onTap: () => Navigator.of(context).push(
-        m3PageRoute(builder: (_) => PublicUserPage(userId: entry.user.id)),
-      ),
+      onTap: () => openPublicUserPage(context, entry.user.id),
     );
   }
 }
@@ -683,11 +681,7 @@ class _TripRankingRow extends StatelessWidget {
         m3PageRoute(
           builder: (_) => TripRecordDetailsPage.public(
             ticketId: trip.ticketId!,
-            onOwnerTap: () => Navigator.of(context).push(
-              m3PageRoute(
-                builder: (_) => PublicUserPage(userId: entry.user.id),
-              ),
-            ),
+            onOwnerTap: () => openPublicUserPage(context, entry.user.id),
           ),
         ),
       ),
@@ -762,40 +756,15 @@ class _StatisticsStatus extends StatelessWidget {
   final RefreshCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isLoading)
-              const CircularProgressIndicator()
-            else if (icon != null)
-              Icon(icon, size: 36),
-            const SizedBox(height: 16),
-            Text(message),
-            if (detail != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                detail!,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-            if (onRetry != null) ...[
-              const SizedBox(height: 16),
-              FilledButton.tonalIcon(
-                onPressed: onRetry,
-                icon: const Icon(Icons.refresh),
-                label: const Text('重试'),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppStatusView(
+    icon: icon,
+    message: message,
+    hint: detail,
+    isLoading: isLoading,
+    isError: onRetry != null,
+    actionLabel: onRetry == null ? null : '重试',
+    onAction: onRetry,
+  );
 }
 
 List<Widget> _withSpacing(List<Widget> children) {

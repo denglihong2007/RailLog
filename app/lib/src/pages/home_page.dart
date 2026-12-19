@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
 import 'package:raillog/src/models/dashboard_achievement.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/dashboard_unlock_entry.dart';
@@ -37,6 +38,7 @@ import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/services/trip_map_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/dashboard_achievement_card.dart';
 import 'package:raillog/src/widgets/entity_review_card.dart';
 import 'package:raillog/src/widgets/floating_top_bar.dart';
@@ -49,7 +51,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 const _dashboardPreviewLimit = 6;
 
 /// 手机地图面板与宽屏分栏的切换宽度，与「地图详情」各页保持一致。
-const _homeCompactBreakpoint = 600.0;
+const _homeCompactBreakpoint = AppLayout.compactBreakpoint;
 
 /// 网格里一张卡的最小可读宽度。足迹卡取 150：360dp 的手机页宽 311，正好排
 /// 两列；再往上一点点，最常见的手机就会掉回单列。成就卡还要放徽章、标题、
@@ -69,7 +71,7 @@ const _overviewMetricDividerWidth = 16.0;
 const _overviewCardTightBreakpoint = 380.0;
 
 /// 区块标题行放不下全部「图标 + 文字」入口时，收成只有图标的按钮。
-const _sectionActionsCompactBreakpoint = 620.0;
+const _sectionActionsCompactBreakpoint = AppLayout.twoColumnBreakpoint;
 
 const _travelGuidePreviewLimit = 5;
 const _dismissedBannerKey = 'home.dismissedBanner';
@@ -250,33 +252,19 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _confirmResetDatabase() async {
     final signedIn = SessionService.instance.isSignedIn;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('重置本地数据库？'),
-        content: Text(
-          signedIn
-              ? '将删除并重建本机数据库，本机缓存的行程与设置都会被清空。'
-                    '已同步到云端的行程会在重置后自动拉回；'
-                    '标记为仅本地、或从未同步的行程会永久丢失，无法恢复。'
-              : '将删除并重建本机数据库，本机上的全部行程与设置都会被清空，'
-                    '此操作无法撤销。未同步到云端的行程会永久丢失。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('重置'),
-          ),
-        ],
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '重置本地数据库？',
+      content: Text(
+        signedIn
+            ? '将删除并重建本机数据库，本机缓存的行程与设置都会被清空。'
+                  '已同步到云端的行程会在重置后自动拉回；'
+                  '标记为仅本地、或从未同步的行程会永久丢失，无法恢复。'
+            : '将删除并重建本机数据库，本机上的全部行程与设置都会被清空，'
+                  '此操作无法撤销。未同步到云端的行程会永久丢失。',
       ),
+      confirmLabel: '重置',
+      destructive: true,
     );
     if (confirmed != true || !mounted) return;
     await _resetLocalDatabase();
@@ -1500,6 +1488,12 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
   }
 }
 
+/// 打开用户主页与评价/排行榜/行程详情里的作者入口共用，统一走 M3 页面过渡。
+Future<void> openPublicUserPage(BuildContext context, String userId) =>
+    Navigator.of(context).push<void>(
+      m3PageRoute(builder: (_) => PublicUserPage(userId: userId)),
+    );
+
 class PublicUserPage extends StatefulWidget {
   const PublicUserPage({super.key, required this.userId});
 
@@ -2250,9 +2244,7 @@ class _HomeTravelGuideSection extends StatelessWidget {
       m3PageRoute(
         builder: (_) => TripRecordDetailsPage.public(
           ticketId: trip.ticketId ?? trip.id,
-          onOwnerTap: () => Navigator.of(context).push(
-            m3PageRoute(builder: (_) => PublicUserPage(userId: review.userId)),
-          ),
+          onOwnerTap: () => openPublicUserPage(context, review.userId),
         ),
       ),
     );
@@ -3245,45 +3237,18 @@ class _HomeStatus extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isLoading)
-              const CircularProgressIndicator()
-            else if (icon != null)
-              Icon(icon, size: 32, color: colors.error),
-            const SizedBox(height: 16),
-            Text(message, textAlign: TextAlign.center),
-            if (hint != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                hint!,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: colors.onSurfaceVariant),
-              ),
-            ],
-            if (actionLabel != null && onAction != null) ...[
-              const SizedBox(height: 16),
-              FilledButton.tonal(
-                onPressed: isBusy ? null : onAction,
-                child: Text(actionLabel!),
-              ),
-            ],
-            if (onAdvancedAction != null) ...[
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: isBusy ? null : onAdvancedAction,
-                child: const Text('高级选项'),
-              ),
-            ],
-          ],
-        ),
-      ),
+    final action = onAction;
+    return AppStatusView(
+      message: message,
+      icon: isLoading ? null : icon,
+      isLoading: isLoading,
+      isError: !isLoading && icon != null,
+      hint: hint,
+      actionLabel: actionLabel,
+      onAction: action == null ? null : () => action(),
+      actionBusy: isBusy,
+      secondaryActionLabel: onAdvancedAction == null ? null : '高级选项',
+      onSecondaryAction: onAdvancedAction,
     );
   }
 }

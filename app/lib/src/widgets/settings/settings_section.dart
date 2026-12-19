@@ -117,6 +117,51 @@ class SettingsNavTile extends StatelessWidget {
   }
 }
 
+/// 主题、动画、资料等设置页说明文字的统一写法。
+class SettingsHint extends StatelessWidget {
+  const SettingsHint(this.text, {super.key, this.height});
+  final String text;
+  final double? height;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Text(
+      text,
+      style: theme.textTheme.bodySmall?.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+        height: height,
+      ),
+    );
+  }
+}
+
+/// 账户设置页未登录时的提示内容，根页与「账户与安全」共用。
+class SettingsLoginPrompt extends StatelessWidget {
+  const SettingsLoginPrompt({super.key, required this.onLogin});
+
+  final VoidCallback onLogin;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('登录 RailLog', style: theme.textTheme.titleLarge),
+        const SizedBox(height: AppSpacing.xs),
+        SettingsHint('登录后可同步行程和个人资料'),
+        const SizedBox(height: AppSpacing.lg),
+        FilledButton.icon(
+          onPressed: onLogin,
+          icon: const Icon(Icons.login),
+          label: const Text('登录或注册'),
+        ),
+      ],
+    );
+  }
+}
+
 /// 账户头像，统一走 [CachedAvatar] 的取图与首字母兜底。
 class UserAvatar extends StatelessWidget {
   const UserAvatar({

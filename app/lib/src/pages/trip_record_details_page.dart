@@ -4,6 +4,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/utils/date_time_format.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/public_user_dashboard.dart';
 import 'package:raillog/src/models/route_station.dart';
 import 'package:raillog/src/models/train_model_parser.dart';
@@ -28,6 +30,9 @@ import 'package:raillog/src/services/ticket_display_policy.dart';
 import 'package:raillog/src/services/trip_pass_time_store.dart';
 import 'package:raillog/src/services/trip_schedule_time_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/utils/external_links.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/header_actions_layout.dart';
 import 'package:raillog/src/widgets/engagement_prompt.dart';
 import 'package:raillog/src/widgets/entity_review_card.dart';
@@ -129,29 +134,15 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
   }
 
   Future<void> _deleteTrip(TripRecord trip) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除行程？'),
-        content: Text(
-          '将永久删除 ${trip.ticketLabel} '
-          '${trip.trainNumber.trim().isEmpty ? '这趟行程' : trip.trainNumber}，此操作无法撤销。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(dialogContext).colorScheme.error,
-              foregroundColor: Theme.of(dialogContext).colorScheme.onError,
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('删除'),
-          ),
-        ],
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: '删除行程？',
+      content: Text(
+        '将永久删除 ${trip.ticketLabel} '
+        '${trip.trainNumber.trim().isEmpty ? '这趟行程' : trip.trainNumber}，此操作无法撤销。',
       ),
+      confirmLabel: '删除',
+      destructive: true,
     );
     if (confirmed != true || !mounted) return;
 
@@ -200,10 +191,7 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
                   color: Theme.of(context).colorScheme.error,
                   onPressed: _isDeleting ? null : () => _deleteTrip(trip),
                   icon: _isDeleting
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
+                      ? const AppButtonSpinner()
                       : const Icon(Icons.delete_outline),
                 ),
               ],
@@ -502,10 +490,7 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
                       color: colors.error,
                       onPressed: widget.isDeleting ? null : widget.onDelete,
                       icon: widget.isDeleting
-                          ? const SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
+                          ? const AppButtonSpinner()
                           : const Icon(Icons.delete_outline),
                     ),
                   const SizedBox(width: 4),
@@ -1196,94 +1181,15 @@ class _GeneratedTicketPanelState extends State<_GeneratedTicketPanel>
         tripIds: [ticketId],
       );
       if (!mounted) return;
-      final openTaobao = await showDialog<bool>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) => AlertDialog(
-          icon: const Icon(Icons.key_outlined),
-          title: const Text('向商家发送下载 Key'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('请将以下 Key 发送给淘宝商家客服，用于获取本次车票排版文件。'),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                decoration: BoxDecoration(
-                  color: Theme.of(dialogContext).colorScheme.surfaceContainer,
-                  borderRadius: BorderRadius.circular(AppRadius.small),
-                ),
-                child: SelectableText(
-                  download.key,
-                  textAlign: TextAlign.center,
-                  style: Theme.of(dialogContext).textTheme.titleLarge?.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Key 有效期至 ${_formatDateTime(download.expiresAt.toLocal())}。',
-                style: Theme.of(dialogContext).textTheme.bodySmall,
-              ),
-            ],
-          ),
-          actions: [
-            TextButton.icon(
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: download.key));
-                if (!mounted) return;
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(const SnackBar(content: Text('Key 已复制')));
-              },
-              icon: const Icon(Icons.copy_outlined),
-              label: const Text('复制 Key'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('前往淘宝'),
-            ),
-          ],
-        ),
+      final openTaobao = await showOrderDownloadKeyDialog(
+        context,
+        key: download.key,
+        expiresAt: download.expiresAt,
+        message: '请将以下 Key 发送给淘宝商家客服，用于获取本次车票排版文件。',
+        cancelLabel: '取消',
       );
       if (!mounted || openTaobao != true) return;
-      final webUri = Uri.parse('https://m.tb.cn/h.8XSxU6t54xTo7tM');
-      final appUri = Uri.parse(
-        'taobao://shop.m.taobao.com/shop/shop_index.htm?shop_id=587947567',
-      );
-      var opened = false;
-      if (Platform.isAndroid || Platform.isIOS) {
-        try {
-          opened = await launchUrl(
-            appUri,
-            mode: LaunchMode.externalApplication,
-          );
-        } catch (_) {
-          opened = false;
-        }
-      }
-      if (!opened) {
-        try {
-          opened = await launchUrl(
-            webUri,
-            mode: LaunchMode.externalApplication,
-          );
-        } catch (_) {
-          opened = false;
-        }
-      }
-      if (!opened && mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('无法打开购买链接')));
-      }
+      await openTaobaoShop(context);
     } on TicketGeneratorException catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -1482,10 +1388,7 @@ class _TicketAction extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               busy
-                  ? const SizedBox.square(
-                      dimension: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const AppButtonSpinner(size: 20)
                   : Icon(icon, size: 20),
               const SizedBox(height: AppSpacing.xxs),
               Text(label, maxLines: 1, style: labelStyle),
@@ -3562,25 +3465,8 @@ class _MessageState extends StatelessWidget {
   final String message;
 
   @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 40,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(height: 12),
-            Text(message, textAlign: TextAlign.center),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      AppStatusView(icon: icon, message: message);
 }
 
 String _optionalText(String? value) {
@@ -3665,22 +3551,11 @@ String _tripDuration(TripRecord trip) {
   return duration == null ? '未记录' : _formatDuration(duration);
 }
 
-String _formatDate(DateTime value) =>
-    '${value.year.toString().padLeft(4, '0')}-'
-    '${value.month.toString().padLeft(2, '0')}-'
-    '${value.day.toString().padLeft(2, '0')}';
+String _formatDate(DateTime value) => formatDate(value);
 
-String _formatDateTime(DateTime value) =>
-    '${_formatDate(value)} '
-    '${value.hour.toString().padLeft(2, '0')}:'
-    '${value.minute.toString().padLeft(2, '0')}:'
-    '${value.second.toString().padLeft(2, '0')}';
+String _formatDateTime(DateTime value) => formatDateTimeSeconds(value);
 
-String _formatMonthDayTime(DateTime value) =>
-    '${value.month.toString().padLeft(2, '0')}-'
-    '${value.day.toString().padLeft(2, '0')} '
-    '${value.hour.toString().padLeft(2, '0')}:'
-    '${value.minute.toString().padLeft(2, '0')}';
+String _formatMonthDayTime(DateTime value) => formatMonthDayTime(value);
 
 String _formatDuration(Duration value) {
   final hours = value.inHours;

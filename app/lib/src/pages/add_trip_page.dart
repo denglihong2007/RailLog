@@ -16,6 +16,7 @@ import 'package:raillog/src/pages/train_trip_form_page.dart';
 import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/services/train_ticket_ocr_models.dart';
 import 'package:raillog/src/services/train_ticket_ocr_service.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/add_trip/entry_method_card.dart';
 import 'package:raillog/src/widgets/add_trip/quick_add_card.dart';
@@ -704,18 +705,6 @@ class _PublicTripNotice extends StatelessWidget {
   const _PublicTripNotice();
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return AppCard.filled(
-      color: colors.secondaryContainer,
-      padding: EdgeInsets.zero,
-      child: ListTile(
-        leading: Icon(Icons.public, color: colors.onSecondaryContainer),
-        title: Text(
-          '本地行程不会上传到云端并参加统计',
-          style: TextStyle(color: colors.onSecondaryContainer),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      const AppBanner(message: '本地行程不会上传到云端并参加统计', icon: Icons.public);
 }

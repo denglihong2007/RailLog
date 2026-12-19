@@ -4,6 +4,7 @@ import 'package:raillog/src/models/timetable_version.dart';
 import 'package:raillog/src/models/train_schedule_stop.dart';
 import 'package:raillog/src/pages/train_trip_form_page.dart';
 import 'package:raillog/src/services/train_service.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 
 class PreparedTicketOrder {
@@ -30,23 +31,12 @@ Future<bool> showTicketImportConfirmationDialog(
   BuildContext context,
   int count,
 ) async {
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      icon: const Icon(Icons.fact_check_outlined),
-      title: const Text('逐条确认行程'),
-      content: Text('接下来将依次确认 $count 条行程，并自动补全担当公司、车型和经由线路。每次确认后保存当前一条。'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('开始确认'),
-        ),
-      ],
-    ),
+  final confirmed = await showAppConfirmDialog(
+    context,
+    title: '逐条确认行程',
+    content: Text('接下来将依次确认 $count 条行程，并自动补全担当公司、车型和经由线路。每次确认后保存当前一条。'),
+    confirmLabel: '开始确认',
+    icon: Icons.fact_check_outlined,
   );
   return confirmed == true;
 }
@@ -168,7 +158,7 @@ class TicketImportRun {
   bool get completed => total > 0 && importedCount == total;
 }
 
-/// 三个导入入口共用的执行流程：多条时先确认整批操作，再逐条打开行程表单；
+/// 各导入入口共用的执行流程：多条时先确认整批操作，再逐条打开行程表单；
 /// 单条直接进入确认，不再弹整批确认框。
 Future<TicketImportRun> runTicketImport({
   required BuildContext context,
@@ -215,7 +205,7 @@ Future<TicketImportRun> runTicketImport({
   return TicketImportRun(importedCount: importedCount, total: orders.length);
 }
 
-/// 三个导入入口共用的结果提示文案。
+/// 各导入入口共用的结果提示文案。
 String ticketImportOutcomeMessage(TicketImportRun run) {
   if (run.cancelled || run.importedCount == 0) {
     return '已取消导入，行程仍保留在待确认列表中';

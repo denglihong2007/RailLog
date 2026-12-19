@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/services/entity_review_service.dart';
 import 'package:raillog/src/theme/app_theme.dart';
 
@@ -128,10 +129,7 @@ class _EntityReviewReactionBarState extends State<EntityReviewReactionBar> {
                         : controller.open()
                   : null,
               icon: _saving
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const AppButtonSpinner()
                   : const Icon(Icons.add_reaction_outlined, size: 20),
             ),
           ),

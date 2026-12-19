@@ -73,7 +73,6 @@ class _EmailVerificationFieldState extends State<EmailVerificationField> {
       decoration: InputDecoration(
         labelText: '邮箱验证码',
         prefixIcon: const Icon(Icons.verified_user_outlined),
-        border: const OutlineInputBorder(),
         counterText: '',
         suffixIcon: Padding(
           padding: const EdgeInsets.only(right: 4),

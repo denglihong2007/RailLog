@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/theme/app_theme.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 
 /// 排行榜通用行：名次、头像、标题/副标题与右侧数值。
@@ -160,42 +161,15 @@ class _LeaderboardValue extends StatelessWidget {
 }
 
 (Color, Color, Color) _rankColors(BuildContext context, int rank) {
-  final dark = Theme.of(context).brightness == Brightness.dark;
-  return switch ((dark, rank)) {
-    (true, 1) => (
-      const Color(0xFF5B4712),
-      const Color(0xFFFFE08A),
-      const Color(0xFFB89232),
-    ),
-    (true, 2) => (
-      const Color(0xFF45484C),
-      const Color(0xFFE3E5E8),
-      const Color(0xFF8D939A),
-    ),
-    (true, 3) => (
-      const Color(0xFF563727),
-      const Color(0xFFF6C0A0),
-      const Color(0xFFB77A56),
-    ),
-    (false, 1) => (
-      const Color(0xFFFFE8A3),
-      const Color(0xFF4C3900),
-      const Color(0xFFC49A24),
-    ),
-    (false, 2) => (
-      const Color(0xFFE4E7EB),
-      const Color(0xFF30343A),
-      const Color(0xFF9298A0),
-    ),
-    (false, 3) => (
-      const Color(0xFFF4D0BB),
-      const Color(0xFF4E2C1B),
-      const Color(0xFFB97954),
-    ),
-    _ => (
-      Theme.of(context).colorScheme.surfaceContainerHighest,
-      Theme.of(context).colorScheme.onSurfaceVariant,
-      Colors.transparent,
-    ),
-  };
+  if (rank >= 1 && rank <= 3) {
+    final palette = RankMedalColors.of(Theme.of(context).brightness);
+    final index = rank - 1;
+    return (
+      palette.filled[index],
+      palette.onFilled[index],
+      palette.ring[index],
+    );
+  }
+  final colors = Theme.of(context).colorScheme;
+  return (colors.surfaceContainerHighest, colors.onSurfaceVariant, Colors.transparent);
 }

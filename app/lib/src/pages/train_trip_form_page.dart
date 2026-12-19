@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/utils/date_time_format.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/rolling_stock_lookup_result.dart';
 import 'package:raillog/src/models/route_resolution.dart';
 import 'package:raillog/src/models/seat_selection.dart';
@@ -61,7 +63,7 @@ class TrainTripFormPage extends StatefulWidget {
 
   /// 席别/票价的在线补全是否照常执行。`null` 时跟随 [keepOnlineLookups]。
   ///
-  /// 拍照识别传 `false`：票面已经给出席别与票价，不必再向 12306 查一遍。
+  /// 票面已经给出席别与票价时可传 `false`，不必再向 12306 查一遍。
   final bool? keepTicketSeatLookup;
 
   final int departureStopIndex;
@@ -487,22 +489,17 @@ class _TrainTripFormPageState extends State<TrainTripFormPage> {
             ? null
             : PreferredSize(
                 preferredSize: const Size.fromHeight(4),
-                child: LinearProgressIndicator(
+                child: AppLoadingBar(
                   value: widget.reviewPosition! / widget.reviewTotal!,
-                  minHeight: 4,
                 ),
               ),
       ),
       body: TripFormShell(
         formKey: _formKey,
         padding: EdgeInsets.fromLTRB(
-          MediaQuery.sizeOf(context).width >= 720
-              ? AppSpacing.xxl
-              : AppSpacing.lg,
+          AppLayout.horizontalFor(MediaQuery.sizeOf(context).width),
           AppSpacing.xl,
-          MediaQuery.sizeOf(context).width >= 720
-              ? AppSpacing.xxl
-              : AppSpacing.lg,
+          AppLayout.horizontalFor(MediaQuery.sizeOf(context).width),
           AppSpacing.section,
         ),
         children: [
@@ -545,10 +542,7 @@ class _TrainTripFormPageState extends State<TrainTripFormPage> {
             icon: Icons.route_outlined,
             title: '运行信息',
             trailing: _isLoadingRuntimeInfo
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
+                ? const AppInlineSpinner(size: 18)
                 : null,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -628,15 +622,10 @@ class _TrainTripFormPageState extends State<TrainTripFormPage> {
           const SizedBox(height: 20),
           Align(
             alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              onPressed: _isSaving ? null : _save,
-              icon: _isSaving
-                  ? const SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.save_outlined),
-              label: const Text('保存行程'),
+            child: AppSubmitButton(
+              isBusy: _isSaving,
+              onPressed: _save,
+              label: '保存行程',
             ),
           ),
         ],
@@ -756,5 +745,4 @@ class _TrainTripFormPageState extends State<TrainTripFormPage> {
   }
 }
 
-String _formatDate(DateTime value) =>
-    '${value.year}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}';
+String _formatDate(DateTime value) => formatDate(value);

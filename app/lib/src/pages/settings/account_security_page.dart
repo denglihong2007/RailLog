@@ -7,6 +7,7 @@ import 'package:raillog/src/pages/settings/authorized_apps_page.dart';
 import 'package:raillog/src/pages/settings/profile_edit_page.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_dialog.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/settings/settings_section.dart';
 import 'package:raillog/src/widgets/settings/settings_sub_page.dart';
@@ -27,27 +28,8 @@ class AccountSecurityPage extends StatelessWidget {
               return SettingsCard(
                 title: '账户',
                 icon: Icons.account_circle_outlined,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      '登录 RailLog',
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      '登录后可同步行程和个人资料',
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    FilledButton.icon(
-                      onPressed: () => _openLogin(context),
-                      icon: const Icon(Icons.login),
-                      label: const Text('登录或注册'),
-                    ),
-                  ],
+                child: SettingsLoginPrompt(
+                  onLogin: () => _openLogin(context),
                 ),
               );
             }
@@ -222,25 +204,12 @@ Future<void> _resetPassword(BuildContext context, UserProfile user) async {
 }
 
 Future<void> _deleteAccount(BuildContext context) async {
-  final confirmed = await showDialog<bool>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('注销账号？'),
-      content: const Text('此操作无法撤销。账号资料和所有云端行程都会永久删除，本机行程仍会保留。'),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('取消'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, true),
-          style: FilledButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.error,
-          ),
-          child: const Text('永久注销'),
-        ),
-      ],
-    ),
+  final confirmed = await showAppConfirmDialog(
+    context,
+    title: '注销账号？',
+    content: const Text('此操作无法撤销。账号资料和所有云端行程都会永久删除，本机行程仍会保留。'),
+    confirmLabel: '永久注销',
+    destructive: true,
   );
   if (confirmed != true || !context.mounted) return;
   try {

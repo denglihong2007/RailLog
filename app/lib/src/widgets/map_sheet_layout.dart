@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/theme/app_theme.dart';
 
 /// 窄屏判定：与主页、铁路足迹详情页共用同一套「手机地图 + 底部面板」布局。
-const double kMapDetailCompactBreakpoint = 600.0;
+const double kMapDetailCompactBreakpoint = AppLayout.compactBreakpoint;
 
 /// 底部面板顶端拖动条的高度。
 const double kMapSheetHandleExtent = 22.0;

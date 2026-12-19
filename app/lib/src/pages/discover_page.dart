@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/utils/date_time_format.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/discover_search_models.dart';
 import 'package:raillog/src/models/station_line_direction.dart';
@@ -10,6 +12,8 @@ import 'package:raillog/src/services/railgo_links.dart';
 import 'package:raillog/src/services/railgo_service.dart';
 import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/app_picker.dart';
+import 'package:raillog/src/widgets/app_status_view.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 
 enum _DiscoverSortMode { departure, novelty }
@@ -117,15 +121,15 @@ class _DiscoverPageState extends State<DiscoverPage> {
           .showSnackBar(const SnackBar(content: Text('车站列表尚未加载完成')));
       return;
     }
-    final result = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (_) => _DiscoverStationPickerSheet(
-        title: title,
-        stations: _stationNames,
-        selectedValue: selectedValue,
-      ),
+    final result = await showAppPickerSheet<String>(
+      context,
+      title: title,
+      options: [
+        for (final station in _stationNames)
+          AppPickerOption(value: station, label: station),
+      ],
+      selectedValue: selectedValue,
+      stationPinyin: true,
     );
     if (result == null || !mounted) return;
     _setStationValue(() => onPicked(result));
@@ -257,24 +261,19 @@ class _DiscoverPageState extends State<DiscoverPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('查询日期', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: AppSpacing.sm),
-          ListTile(
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.lg,
-              vertical: 2,
-            ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppRadius.small),
-            ),
-            tileColor: colors.surfaceContainerHighest,
-            leading: const Icon(Icons.calendar_today_outlined),
-            title: Text(
-              _formatDate(_date),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            subtitle: const Text('查询车次运行日期'),
+          AppPickerField<DateTime>(
+            label: '查询日期',
+            value: _date,
+            icon: Icons.calendar_today_outlined,
+            valueBuilder: _formatDate,
             onTap: _pickDate,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            '查询车次运行日期',
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
           ),
           const SizedBox(height: AppSpacing.xl),
           SegmentedButton<DiscoverQueryMode>(
@@ -298,11 +297,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
             Row(
               children: [
                 Expanded(
-                  child: _StationFieldTile(
+                  child: AppPickerField<String>(
                     key: const ValueKey('discover-from-station'),
                     label: '始发站',
                     icon: Icons.trip_origin_outlined,
-                    value: _fromStation,
+                    value: _fromStation.isEmpty ? null : _fromStation,
                     enabled: _stationNames.isNotEmpty && !searching,
                     onTap: () => _pickStation(
                       '选择始发站',
@@ -313,11 +312,11 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: _StationFieldTile(
+                  child: AppPickerField<String>(
                     key: const ValueKey('discover-to-station'),
                     label: '终到站',
                     icon: Icons.location_on_outlined,
-                    value: _toStation,
+                    value: _toStation.isEmpty ? null : _toStation,
                     enabled: _stationNames.isNotEmpty && !searching,
                     onTap: () => _pickStation(
                       '选择终到站',
@@ -329,18 +328,18 @@ class _DiscoverPageState extends State<DiscoverPage> {
               ],
             ),
           ] else
-            _StationFieldTile(
+            AppPickerField<String>(
               key: const ValueKey('discover-station'),
               label: '查询车站',
               icon: Icons.location_on_outlined,
-              value: _station,
+              value: _station.isEmpty ? null : _station,
               enabled: _stationNames.isNotEmpty && !searching,
               onTap: () =>
                   _pickStation('选择查询车站', _station, (value) => _station = value),
             ),
           if (_loadingStations) ...[
             const SizedBox(height: AppSpacing.sm),
-            const LinearProgressIndicator(minHeight: 2),
+            const AppLoadingBar(minHeight: 2),
           ] else if (_stationNames.isEmpty) ...[
             const SizedBox(height: AppSpacing.sm),
             Text(
@@ -356,11 +355,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
               key: const ValueKey('discover-search-button'),
               onPressed: searching ? null : _search,
               icon: searching
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
+                  ? const AppButtonSpinner(size: 16)
                   : const Icon(Icons.search),
               label: Text(searching ? '查询中' : '查询'),
             ),
@@ -372,7 +367,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   List<Widget> _buildResultItems(BuildContext context) {
     if (_searching) {
-      final colors = Theme.of(context).colorScheme;
       final progressText =
           _mode == DiscoverQueryMode.station && _trainProgressTotal > 0
           ? '正在查询车次信息 $_trainProgressDone / $_trainProgressTotal'
@@ -380,42 +374,25 @@ class _DiscoverPageState extends State<DiscoverPage> {
           ? '正在查询车站与车次信息...'
           : '正在查询车次并匹配历史行程...';
       return [
-        Padding(
+        AppStatusView(
+          message: progressText,
+          isLoading: true,
+          icon: null,
           padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxl),
-          child: Column(
-            children: [
-              const CircularProgressIndicator(),
-              const SizedBox(height: AppSpacing.md),
-              Text(
-                progressText,
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
         ),
       ];
     }
     if (_error case final error?) {
-      final colors = Theme.of(context).colorScheme;
       return [
         Padding(
           padding: const EdgeInsets.only(bottom: AppSpacing.md),
-          child: AppCard.filled(
-            color: colors.errorContainer,
-            child: Row(
-              children: [
-                Icon(Icons.error_outline, color: colors.onErrorContainer),
-                const SizedBox(width: AppSpacing.md),
-                Expanded(
-                  child: Text(
-                    error,
-                    style: TextStyle(color: colors.onErrorContainer),
-                  ),
-                ),
-              ],
-            ),
+          child: AppStatusView(
+            icon: Icons.error_outline,
+            message: error,
+            isError: true,
+            actionLabel: '重试',
+            onAction: _search,
+            boxed: true,
           ),
         ),
       ];
@@ -478,26 +455,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
     }
     if (result.trains.isEmpty) {
       items.add(
-        Padding(
+        AppStatusView(
+          icon: Icons.search_off_outlined,
+          message: result.mode == DiscoverQueryMode.station
+              ? '所选日期没有经过该站的车次'
+              : '未找到符合条件的车次',
           padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxl),
-          child: Column(
-            children: [
-              Icon(
-                Icons.search_off_outlined,
-                size: 36,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                result.mode == DiscoverQueryMode.station
-                    ? '所选日期没有经过该站的车次'
-                    : '未找到符合条件的车次',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
         ),
       );
     } else if (filtering && novel.isEmpty) {
@@ -680,7 +643,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
           ),
           const SizedBox(height: AppSpacing.sm),
           SegmentedButton<_DiscoverSortMode>(
-            showSelectedIcon: false,
             segments: const [
               ButtonSegment(
                 value: _DiscoverSortMode.departure,
@@ -748,149 +710,6 @@ String _noveltyTypeLabel(DiscoverNoveltyType type) => switch (type) {
   DiscoverNoveltyType.company => '承运单位',
   DiscoverNoveltyType.route => '运行路径',
 };
-
-class _StationFieldTile extends StatelessWidget {
-  const _StationFieldTile({
-    super.key,
-    required this.label,
-    required this.icon,
-    required this.value,
-    required this.enabled,
-    required this.onTap,
-  });
-
-  final String label;
-  final IconData icon;
-  final String value;
-  final bool enabled;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final hasValue = value.isNotEmpty;
-    return Material(
-      color: colors.surfaceContainerHighest,
-      borderRadius: BorderRadius.circular(AppRadius.small),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.small),
-        onTap: enabled ? onTap : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
-          ),
-          child: Row(
-            children: [
-              Icon(icon, size: 20, color: colors.onSurfaceVariant),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      label,
-                      style: Theme.of(context).textTheme.labelSmall
-                          ?.copyWith(color: colors.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      hasValue ? value : '请选择',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        color: hasValue
-                            ? colors.onSurface
-                            : colors.onSurfaceVariant,
-                        fontWeight: hasValue ? FontWeight.w600 : null,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.expand_more, size: 20, color: colors.onSurfaceVariant),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DiscoverStationPickerSheet extends StatefulWidget {
-  const _DiscoverStationPickerSheet({
-    required this.title,
-    required this.stations,
-    required this.selectedValue,
-  });
-
-  final String title;
-  final List<String> stations;
-  final String selectedValue;
-
-  @override
-  State<_DiscoverStationPickerSheet> createState() =>
-      _DiscoverStationPickerSheetState();
-}
-
-class _DiscoverStationPickerSheetState
-    extends State<_DiscoverStationPickerSheet> {
-  String _query = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final filtered = _query.trim().isEmpty
-        ? widget.stations
-        : widget.stations
-              .where(
-                (station) => TrainService.stationMatchesQuery(station, _query),
-              )
-              .toList(growable: false);
-    return FractionallySizedBox(
-      heightFactor: 0.78,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.lg,
-          AppSpacing.md,
-          AppSpacing.lg,
-          AppSpacing.lg,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: AppSpacing.md),
-            SearchBar(
-              autoFocus: true,
-              leading: const Icon(Icons.search),
-              hintText: '搜索${widget.title}',
-              onChanged: (value) => setState(() => _query = value),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Expanded(
-              child: filtered.isEmpty
-                  ? const Center(child: Text('没有匹配项'))
-                  : ListView.builder(
-                      itemCount: filtered.length,
-                      itemBuilder: (context, index) {
-                        final station = filtered[index];
-                        return ListTile(
-                          title: Text(station),
-                          trailing: station == widget.selectedValue
-                              ? const Icon(Icons.check)
-                              : null,
-                          onTap: () => Navigator.pop(context, station),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
 
 class _StationLineExplorationCard extends StatefulWidget {
   const _StationLineExplorationCard({
@@ -981,12 +800,8 @@ class _StationLineExplorationCardState
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
-          LinearProgressIndicator(
+          AppProgressBar(
             value: ratio.clamp(0, 1),
-            minHeight: 8,
-            borderRadius: BorderRadius.circular(AppRadius.small),
-            color: colors.primary,
-            backgroundColor: colors.primary.withValues(alpha: 0.14),
             semanticsLabel: '${widget.stationName} 线路探索进度',
           ),
           const SizedBox(height: AppSpacing.md),
@@ -1618,12 +1433,7 @@ class _DiscoverFieldIcon extends StatelessWidget {
   }
 }
 
-String _formatDate(DateTime date) {
-  final year = date.year.toString().padLeft(4, '0');
-  final month = date.month.toString().padLeft(2, '0');
-  final day = date.day.toString().padLeft(2, '0');
-  return '$year-$month-$day';
-}
+String _formatDate(DateTime date) => formatDate(date);
 
 String _clockWithDay(String clock, int dayDiff) {
   if (clock.isEmpty) return '--:--';

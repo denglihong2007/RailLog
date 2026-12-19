@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/services/session_service.dart';
 import 'package:raillog/src/theme/app_theme.dart';
 import 'package:raillog/src/widgets/email_verification_field.dart';
@@ -92,7 +93,6 @@ class _PasswordResetPageState extends State<PasswordResetPage> {
                     decoration: const InputDecoration(
                       labelText: '邮箱',
                       prefixIcon: Icon(Icons.mail_outline),
-                      border: OutlineInputBorder(),
                     ),
                     validator: (value) =>
                         _validEmail(value?.trim() ?? '') ? null : '请输入有效邮箱',
@@ -112,7 +112,6 @@ class _PasswordResetPageState extends State<PasswordResetPage> {
                     decoration: InputDecoration(
                       labelText: '新密码',
                       prefixIcon: const Icon(Icons.lock_reset_outlined),
-                      border: const OutlineInputBorder(),
                       suffixIcon: IconButton(
                         tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
                         onPressed: () => setState(
@@ -138,7 +137,6 @@ class _PasswordResetPageState extends State<PasswordResetPage> {
                     decoration: const InputDecoration(
                       labelText: '确认新密码',
                       prefixIcon: Icon(Icons.lock_outline),
-                      border: OutlineInputBorder(),
                     ),
                     validator: (value) =>
                         value == _passwordController.text ? null : '两次输入的密码不一致',
@@ -147,10 +145,7 @@ class _PasswordResetPageState extends State<PasswordResetPage> {
                   FilledButton.icon(
                     onPressed: _busy ? null : _submit,
                     icon: _busy
-                        ? const SizedBox.square(
-                            dimension: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
+                        ? const AppButtonSpinner()
                         : const Icon(Icons.check),
                     label: const Text('重置密码'),
                   ),

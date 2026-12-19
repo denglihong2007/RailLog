@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/journal/journal_layout.dart';
 import 'package:raillog/src/journal/journal_style.dart';
 import 'package:raillog/src/services/journal_export_service.dart';
@@ -392,10 +393,7 @@ class _BlankTemplateCard extends StatelessWidget {
       title: const Text('导出空白手账模板'),
       subtitle: const Text('同样的版面，只印字段名提示，打印出来手写'),
       trailing: busy
-          ? const SizedBox.square(
-              dimension: 20,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
+          ? const AppInlineSpinner()
           : const Icon(Icons.download_outlined),
       onTap: busy ? null : onExport,
     ),

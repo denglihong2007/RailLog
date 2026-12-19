@@ -150,27 +150,8 @@ class _AccountHeaderCard extends StatelessWidget {
                 AppSpacing.lg,
                 AppSpacing.lg,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '登录 RailLog',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    '登录后可同步行程和个人资料',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  FilledButton.icon(
-                    onPressed: () => _push(context, const AuthPage()),
-                    icon: const Icon(Icons.login),
-                    label: const Text('登录或注册'),
-                  ),
-                ],
+              child: SettingsLoginPrompt(
+                onLogin: () => _push(context, const AuthPage()),
               ),
             ),
             const Divider(height: 1, indent: _accountRowDividerIndent),
@@ -214,7 +195,9 @@ class _AccountHeaderCard extends StatelessWidget {
                           user.email,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: colors.onSurfaceVariant),
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                         ),
                       ],
                     ),
