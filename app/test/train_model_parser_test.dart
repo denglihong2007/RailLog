@@ -91,6 +91,49 @@ void main() {
       expect(results[1].numbers, ['5678']);
     });
 
+    test('splits SRZ1/SRZ2 prefixes before plain SRZ', () {
+      final results = TrainModelParser.parse(
+        'SRZ125K 1001 + srz225K 1002 + SRZ25K 1003 + SRZ 1004',
+      );
+
+      expect(results.map((result) => result.category), [
+        TrainCategory.coach,
+        TrainCategory.coach,
+        TrainCategory.coach,
+        TrainCategory.coach,
+      ]);
+      expect(results.map((result) => result.prefix), [
+        'SRZ1',
+        'SRZ2',
+        'SRZ',
+        'SRZ',
+      ]);
+      expect(results.map((result) => result.model), [
+        '25K',
+        '25K',
+        '25K',
+        '',
+      ]);
+      expect(results.map((result) => result.modelCode), [
+        'SRZ125K',
+        'SRZ225K',
+        'SRZ25K',
+        'SRZ',
+      ]);
+      expect(results.map((result) => result.statisticsCode), [
+        '25K',
+        '25K',
+        '25K',
+        '',
+      ]);
+      expect(results.map((result) => result.numbers), [
+        ['1001'],
+        ['1002'],
+        ['1003'],
+        ['1004'],
+      ]);
+    });
+
     test('uses the reference fallback for unlisted prefixes', () {
       final results = TrainModelParser.parse(
         '25G 1234+SS8 0001+DF4B 0002+M1A 0003',

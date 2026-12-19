@@ -26,16 +26,20 @@ public static class TrainModelParser
 {
     private static readonly string[] SortedPrefixes =
     [
-        "SYZ", "SYW", "SRZ", "SRW", "GRW", "RZT", "RZ1", "RZ2",
+        "SYZ", "SYW", "SRZ1", "SRZ2", "SRZ", "SRW", "GRW", "RZT", "RZ1", "RZ2",
         "YZ", "YW", "RZ", "RW", "KD", "WX", "CA"
     ];
 
-    // "RZ2" is also the beginning of the standard 25-type coach models (RZ25G,
-    // RZ25K, RZ25T, ...). Such a segment must be split as "RZ" + "25x" instead,
-    // so a prefix listed here only applies when the segment does not start with
-    // its longer counterpart.
+    // "RZ2"/"SRZ2" are also the beginning of standard 25-type coach models
+    // (RZ25G, SRZ25K, ...). Such a segment must be split as "RZ"/"SRZ" + "25x"
+    // instead, so a prefix listed here only applies when the segment does not
+    // start with its longer counterpart.
     private static readonly Dictionary<string, string> LongerPrefixes =
-        new(StringComparer.OrdinalIgnoreCase) { ["RZ2"] = "RZ25" };
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["RZ2"] = "RZ25",
+            ["SRZ2"] = "SRZ25"
+        };
 
     /// <summary>解析整条车型录入串。同一编组内的车型以“+”分隔，同一车型的多个
     /// 车号以“&amp;”分隔，不同完整编组之间以“/”分隔。跨编组按车型合并，因此
