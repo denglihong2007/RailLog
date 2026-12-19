@@ -128,6 +128,16 @@ class LoadVersionTest(unittest.TestCase):
         self.assertEqual(stats["extra_rows"], 1)
         self.assertEqual(stats["trains"], 1)
 
+    def test_keeps_rows_after_sequence_gap(self) -> None:
+        rows = [
+            ["6062", "1", "甲", "-", "07:42", "0"],
+            ["6062", "2", "乙", "08:00", "08:02", "7"],
+            ["6062", "4", "丙", "08:30", "08:32", "15"],
+        ]
+        loaded, stats = self.load(rows)
+        self.assertEqual([row[3] for row in loaded], ["甲", "乙", "丙"])
+        self.assertEqual(stats["trains"], 1)
+
     def test_suffixed_duplicate_collapses_to_first_block(self) -> None:
         # K7931 与 K7931/K7931(空) 归一化后是同一个键，保留第一块。
         rows = block("K7931", [("甲", "-", "07:30", "0")]) + block(
