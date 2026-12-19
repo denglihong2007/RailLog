@@ -679,6 +679,14 @@ IconData dashboardAchievementIconKey(String key) => switch (key) {
   'attractions' => Icons.attractions,
   'flight_land' => Icons.flight_land,
   'content_copy' => Icons.content_copy,
+  'flare_outlined' => Icons.flare_outlined,
+  'paid_outlined' => Icons.paid_outlined,
+  'gradient' => Icons.gradient,
+  'directions_run_outlined' => Icons.directions_run_outlined,
+  'tag' => Icons.tag,
+  'code' => Icons.code,
+  'remove_road_outlined' => Icons.remove_road_outlined,
+  'filter_8_outlined' => Icons.filter_8_outlined,
   _ => Icons.emoji_events_outlined,
 };
 
