@@ -149,6 +149,7 @@ public sealed partial class RailLogDatabase
 
         var affectedUserIds = new List<string>();
         var notifiedUsers = 0L;
+        long changedTripRows = 0;
         AdminRollingStockReplaceResult result;
         await _writeLock.WaitAsync();
         try
@@ -269,10 +270,12 @@ public sealed partial class RailLogDatabase
                         FROM TripRecords
                         WHERE RollingStock IS NOT NULL
                           AND rolling_stock_contains(RollingStock, $find, $case) = 1
+                          AND rolling_stock_replace(RollingStock, $find, $replace, $case) <> RollingStock
                         GROUP BY UserId
                         ORDER BY UserId ASC;
                         """;
                     userQuery.Parameters.AddWithValue("$find", find);
+                    userQuery.Parameters.AddWithValue("$replace", replacement);
                     userQuery.Parameters.AddWithValue("$case", caseSensitive);
                     await using var reader = await userQuery.ExecuteReaderAsync();
                     while (await reader.ReadAsync())
@@ -302,7 +305,8 @@ public sealed partial class RailLogDatabase
                             SyncVersion = $syncVersion
                         WHERE UserId = $userId
                           AND RollingStock IS NOT NULL
-                          AND rolling_stock_contains(RollingStock, $find, $case) = 1;
+                          AND rolling_stock_contains(RollingStock, $find, $case) = 1
+                          AND rolling_stock_replace(RollingStock, $find, $replace, $case) <> RollingStock;
                         """;
                     update.Parameters.AddWithValue("$find", find);
                     update.Parameters.AddWithValue("$replace", replacement);
@@ -311,7 +315,9 @@ public sealed partial class RailLogDatabase
                     update.Parameters.AddWithValue("$serverUpdatedAt", serverUpdatedAt);
                     update.Parameters.AddWithValue("$syncVersion", version);
                     update.Parameters.AddWithValue("$userId", userId);
-                    if (await update.ExecuteNonQueryAsync() > 0)
+                    var changedRows = await update.ExecuteNonQueryAsync();
+                    changedTripRows += changedRows;
+                    if (changedRows > 0)
                         affectedUserIds.Add(userId);
 
                     // 只改到已删除行程的用户不通知：他们在 App 里看不到这些记录。
@@ -337,7 +343,9 @@ public sealed partial class RailLogDatabase
             }
 
             result = new AdminRollingStockReplaceResult(
-                Applied: !request.DryRun && totalTrips > 0,
+                // 只有真的改动了行程才算「已应用」：替换串与原串相同时不应报成功、
+                // 也不该给用户推送「已修正」的通知。
+                Applied: !request.DryRun && changedTripRows > 0,
                 TotalValues: totalValues,
                 TotalTrips: totalTrips,
                 TotalUsers: totalUsers,
