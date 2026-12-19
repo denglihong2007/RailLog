@@ -55,7 +55,8 @@ public sealed class EntityReviewsController(
         if (request.Rating is < 1 or > 5 || string.IsNullOrWhiteSpace(request.Comment)) return BadRequest(new { message = "评分和评论不能为空，评分范围为 1-5" });
         if (request.MentionUserIds is { Count: > MaxMentionedUsers })
             return BadRequest(new { message = $"最多提及 {MaxMentionedUsers} 位用户" });
-        if (sensitiveWords.ContainsSensitiveWord(request.Comment))
+        if (sensitiveWords.ContainsSensitiveWord(request.Comment) ||
+            sensitiveWords.ContainsSensitiveWord(request.Dish))
             return BadRequest(new { message = "内容不合法" });
         if (!string.Equals(type, request.EntityType, StringComparison.OrdinalIgnoreCase) || !string.Equals(key, request.EntityKey, StringComparison.OrdinalIgnoreCase)) return BadRequest(new { message = "实体参数不匹配" });
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
@@ -80,7 +81,8 @@ public sealed class EntityReviewsController(
         if (request.Rating is < 1 or > 5 || string.IsNullOrWhiteSpace(request.Comment)) return BadRequest(new { message = "评分和评论不能为空，评分范围为 1-5" });
         if (request.MentionUserIds is { Count: > MaxMentionedUsers })
             return BadRequest(new { message = $"最多提及 {MaxMentionedUsers} 位用户" });
-        if (sensitiveWords.ContainsSensitiveWord(request.Comment))
+        if (sensitiveWords.ContainsSensitiveWord(request.Comment) ||
+            sensitiveWords.ContainsSensitiveWord(request.Dish))
             return BadRequest(new { message = "内容不合法" });
         var userId = User.FindFirstValue(ClaimTypes.NameIdentifier)!;
         if (!await database.AreReviewTripsValidAsync(userId, request.TripId, request.SecondTripId))
