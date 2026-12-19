@@ -59,10 +59,16 @@ public sealed class TripsController(
     {
         if (request.Trips.Count > 10_000)
             return BadRequest(new MessageResponse("单次同步的行程数量过多"));
-        if (request.Trips.Any(trip =>
-                sensitiveWords.ContainsSensitiveWord(trip.Notes) ||
-                sensitiveWords.ContainsSensitiveWord(trip.GroupName)))
-            return BadRequest(new MessageResponse("内容不合法"));
+        foreach (var trip in request.Trips)
+        {
+            var invalidField = sensitiveWords.ContainsSensitiveWord(trip.Notes)
+                ? "备注"
+                : sensitiveWords.ContainsSensitiveWord(trip.GroupName) ? "分组名" : null;
+            if (invalidField is null) continue;
+            var date = (trip.DepartureTime ?? trip.TravelDate).ToString("yyyy-MM-dd");
+            return BadRequest(new MessageResponse(
+                $"行程「{trip.TrainNumber} {trip.FromStation}→{trip.ToStation} {date}」的{invalidField}不合法"));
+        }
         var serverTime = DateTime.UtcNow;
         try
         {
