@@ -117,7 +117,7 @@ class _TicketGeneratorSettingsPageState
                 SettingsCard(
                   title: '展示样式',
                   icon: Icons.confirmation_number_outlined,
-                  child: _StyleGallery(
+                  child: _StyleSelector(
                     selected: settings.displayStyle,
                     onSelected: settings.setDisplayStyle,
                   ),
@@ -292,159 +292,109 @@ final TripRecord _sampleTrip = TripRecord(
   price: 553,
 );
 
-const List<(TicketDisplayStyle, String, String, IconData)> _styleOptions = [
-  (TicketDisplayStyle.red, '红票', '红底 · 二维码', Icons.qr_code_2),
-  (TicketDisplayStyle.blue, '蓝票', '蓝底 · 二维码', Icons.qr_code_2),
-  (TicketDisplayStyle.red06, '红票（06版）', '红底 · CODE128', Icons.view_week_outlined),
-  (TicketDisplayStyle.blue10, '蓝票（10动车组）', '蓝底 · 和谐号', Icons.qr_code_2),
-  (TicketDisplayStyle.cardboard, '硬纸板', '57×25mm · 无码 · 五色底纹', Icons.style_outlined),
-  (TicketDisplayStyle.md3, 'MD3', '本地渲染 · 卡片式', Icons.widgets_outlined),
+class _StyleOption {
+  const _StyleOption(this.style, this.label, this.description, this.icon);
+
+  final TicketDisplayStyle style;
+  final String label;
+  final String description;
+  final IconData icon;
+}
+
+const List<_StyleOption> _styleOptions = [
+  _StyleOption(TicketDisplayStyle.red, '红票', '红底 · 二维码', Icons.qr_code_2),
+  _StyleOption(TicketDisplayStyle.blue, '蓝票', '蓝底 · 二维码', Icons.qr_code_2),
+  _StyleOption(
+    TicketDisplayStyle.red06,
+    '红票（06版）',
+    '红底 · CODE128',
+    Icons.view_week_outlined,
+  ),
+  _StyleOption(
+    TicketDisplayStyle.blue10,
+    '蓝票（10动车组）',
+    '蓝底 · 和谐号',
+    Icons.qr_code_2,
+  ),
+  _StyleOption(
+    TicketDisplayStyle.cardboard,
+    '硬纸板',
+    '57×25mm · 无码 · 五色底纹',
+    Icons.style_outlined,
+  ),
+  _StyleOption(
+    TicketDisplayStyle.md3,
+    'MD3',
+    '本地渲染 · 卡片式',
+    Icons.widgets_outlined,
+  ),
 ];
 
-/// 展示样式：照 CT Photos 的缩略图墙来做，一张票一张卡片，点卡片选中。
-class _StyleGallery extends StatelessWidget {
-  const _StyleGallery({required this.selected, required this.onSelected});
+/// 展示样式：先按名称选择，再展示选中样式的票面预览。
+class _StyleSelector extends StatelessWidget {
+  const _StyleSelector({required this.selected, required this.onSelected});
 
   final TicketDisplayStyle selected;
   final ValueChanged<TicketDisplayStyle> onSelected;
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const spacing = 12.0;
-        final columns = ((constraints.maxWidth + spacing) / (220 + spacing))
-            .floor()
-            .clamp(1, 3);
-        final tileWidth =
-            (constraints.maxWidth - spacing * (columns - 1)) / columns;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              spacing: spacing,
-              runSpacing: spacing,
-              children: [
-                for (final (style, label, description, icon) in _styleOptions)
-                  SizedBox(
-                    width: tileWidth,
-                    child: _StyleOptionCard(
-                      style: style,
-                      label: label,
-                      description: description,
-                      icon: icon,
-                      selected: style == selected,
-                      onTap: () => onSelected(style),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              '示例票面，内容均为演示数据',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _StyleOptionCard extends StatelessWidget {
-  const _StyleOptionCard({
-    required this.style,
-    required this.label,
-    required this.description,
-    required this.icon,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final TicketDisplayStyle style;
-  final String label;
-  final String description;
-  final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: label,
-      child: AppCard.outlined(
-        margin: EdgeInsets.zero,
-        padding: EdgeInsets.zero,
-        onTap: onTap,
-        borderColor: selected ? colors.primary : null,
-        borderWidth: selected ? 2 : 1,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    final option = _styleOptions.firstWhere((item) => item.style == selected);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<TicketDisplayStyle>(
+          initialValue: selected,
+          decoration: const InputDecoration(
+            labelText: '票面样式',
+            prefixIcon: Icon(Icons.style_outlined),
+          ),
+          items: [
+            for (final item in _styleOptions)
+              DropdownMenuItem(value: item.style, child: Text(item.label)),
+          ],
+          onChanged: (value) {
+            if (value != null) onSelected(value);
+          },
+        ),
+        const SizedBox(height: AppSpacing.md),
+        AnimatedSize(
+          key: const ValueKey('ticket-style-preview'),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: _StylePreview(style: selected),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Row(
           children: [
-            AspectRatio(
-              aspectRatio: 1800 / 1120,
-              child: _StylePreview(style: style),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.md,
-                AppSpacing.sm,
-                AppSpacing.md,
-                AppSpacing.md,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelLarge,
-                        ),
-                      ),
-                      if (selected) ...[
-                        const SizedBox(width: AppSpacing.xs),
-                        Icon(
-                          Icons.check_circle,
-                          size: 16,
-                          color: colors.primary,
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      Icon(icon, size: 14, color: colors.onSurfaceVariant),
-                      const SizedBox(width: AppSpacing.xs),
-                      Expanded(
-                        child: Text(
-                          description,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+            Icon(option.icon, size: 16, color: colors.onSurfaceVariant),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Text(
+                option.description,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
               ),
             ),
           ],
         ),
-      ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          '示例票面，内容均为演示数据',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
+        ),
+      ],
     );
   }
 }
 
-/// 票纸样式读内置图片；MD3 直接把票面组件缩小塞进同一个框里。
+/// 票纸样式读内置图片，按原图比例撑满宽度；MD3 直接按卡片自身高度渲染。
 class _StylePreview extends StatelessWidget {
   const _StylePreview({required this.style});
 
@@ -453,20 +403,17 @@ class _StylePreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (style == TicketDisplayStyle.md3) {
-      return FittedBox(
-        fit: BoxFit.contain,
-        child: SizedBox(
-          width: 420,
-          child: DetailsTicketCard(trip: _sampleTrip),
-        ),
-      );
+      return DetailsTicketCard(trip: _sampleTrip);
     }
 
     return Image.asset(
       'assets/images/ticket_samples/${style.name}.webp',
-      fit: BoxFit.contain,
-      errorBuilder: (context, error, stackTrace) =>
-          const _StyleSampleFallback(),
+      width: double.infinity,
+      fit: BoxFit.fitWidth,
+      errorBuilder: (context, error, stackTrace) => const AspectRatio(
+        aspectRatio: 16 / 9,
+        child: _StyleSampleFallback(),
+      ),
     );
   }
 }

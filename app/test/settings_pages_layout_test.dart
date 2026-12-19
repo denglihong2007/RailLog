@@ -80,7 +80,44 @@ void main() {
   testWidgets('火车票生成器页渲染无异常', (tester) async {
     await pumpNarrow(tester, const TicketGeneratorSettingsPage());
     expect(find.text('默认票面信息'), findsOneWidget);
+    expect(find.text('票面样式'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets('火车票生成器先选样式名称再展示对应预览', (tester) async {
+    await pumpNarrow(tester, const TicketGeneratorSettingsPage());
+    // 默认红票：下拉框显示名称，且只展示红票的说明与预览。
+    expect(find.text('红票'), findsOneWidget);
+    expect(find.text('红底 · 二维码'), findsOneWidget);
+    expect(find.text('蓝底 · CODE128'), findsNothing);
+
+    await tester.tap(find.text('红票'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('硬纸板').last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('硬纸板'), findsOneWidget);
+    expect(find.text('57×25mm · 无码 · 五色底纹'), findsOneWidget);
+    expect(find.text('红底 · 二维码'), findsNothing);
+    final preview = find.byKey(const ValueKey('ticket-style-preview'));
+    final cardboardSize = tester.getSize(preview);
+    expect(cardboardSize.width, greaterThan(200));
+
+    // 切换到 MD3 后预览区高度随内容变化，宽度仍跟随可用宽度。
+    await tester.tap(find.text('硬纸板'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('MD3').last);
+    await tester.pumpAndSettle();
+    final md3Size = tester.getSize(preview);
+    expect(md3Size.width, cardboardSize.width);
+    expect(md3Size.height, isNot(cardboardSize.height));
+    expect(tester.takeException(), isNull);
+
+    // 还原默认样式，避免影响后续测试里的单例设置。
+    await tester.tap(find.text('MD3'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('红票').last);
+    await tester.pumpAndSettle();
   }, timeout: const Timeout(Duration(seconds: 30)));
 
   testWidgets('邮箱导入设置页展示各邮箱的限制与转发提示', (tester) async {
