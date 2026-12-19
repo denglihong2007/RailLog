@@ -988,7 +988,7 @@ void main() {
     );
   });
 
-  test('map HTML uses API proxies and script-safe route data', () {
+  test('map HTML loads the AMap SDK directly with script-safe route data', () {
     final route = TripMapRoute(
       name: '</script>',
       entries: [
@@ -1015,11 +1015,10 @@ void main() {
       showStationMarkers: true,
     );
 
-    expect(html, contains('/api/amap/sdk/maps.js'));
-    expect(html, contains('/api/amap/sdk/loca.js'));
+    expect(html, contains('https://webapi.amap.com/maps?v=2.0&key='));
+    expect(html, contains('https://webapi.amap.com/loca?v=2.0.0&key='));
     expect(html, isNot(contains('_AMapSecurityConfig')));
-    expect(html, isNot(contains('/api/amap/service')));
-    expect(html, isNot(contains('key=')));
+    expect(html, isNot(contains('/api/amap/')));
     expect(html, contains("mapStyle: 'amap://styles/dark'"));
     // 频率样式：线宽与颜色都按每段轨迹的经过次数取值（Loca 的属性级样式）。
     expect(html, contains("'rgba(236,255,177,'"));
@@ -1169,7 +1168,7 @@ void main() {
     expect(html, contains("strokeColor: '#FFFFFF'"));
     expect(html, contains('strokeWeight: 7'));
     // 按线路着色不用 Loca 脉冲图层，也不必下载 loca.js。
-    expect(html, isNot(contains('/api/amap/sdk/loca.js')));
+    expect(html, isNot(contains('webapi.amap.com/loca')));
   });
 
   test('车次按紧凑数组下发，坐标只保留 6 位小数', () {
