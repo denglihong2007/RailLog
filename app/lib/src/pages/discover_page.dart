@@ -34,10 +34,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
   bool _hasSearched = false;
   String? _error;
   DiscoverSearchResult? _result;
-  DiscoverStationSearchSession? _stationSession;
-  bool _loadingMore = false;
-  int _loadMoreProgressDone = 0;
-  int _loadMoreProgressTotal = 0;
   int _requestId = 0;
   int _trainProgressDone = 0;
   int _trainProgressTotal = 0;
@@ -73,17 +69,13 @@ class _DiscoverPageState extends State<DiscoverPage> {
   void _clearResults() {
     _requestId++;
     _result = null;
-    _stationSession = null;
     _hasSearched = false;
     _error = null;
     _searching = false;
-    _loadingMore = false;
     _showExperienced = false;
     _noveltyFilters = {};
     _trainProgressDone = 0;
     _trainProgressTotal = 0;
-    _loadMoreProgressDone = 0;
-    _loadMoreProgressTotal = 0;
   }
 
   void _setMode(DiscoverQueryMode mode) {
@@ -161,19 +153,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
       _hasSearched = true;
       _error = null;
       _result = null;
-      _stationSession = null;
-      _loadingMore = false;
       _showExperienced = false;
       _noveltyFilters = {};
       _trainProgressDone = 0;
       _trainProgressTotal = 0;
-      _loadMoreProgressDone = 0;
-      _loadMoreProgressTotal = 0;
     });
 
     try {
       final DiscoverSearchResult result;
-      DiscoverStationSearchSession? stationSession;
       if (_mode == DiscoverQueryMode.stationToStation) {
         result = await DiscoverService.searchStationToStation(
           fromStation: _fromStation,
@@ -181,13 +168,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
           date: _date,
         );
       } else {
-        final session = await DiscoverService.startStationSearch(
+        result = await DiscoverService.searchStation(
           stationName: _station,
           date: _date,
-        );
-        if (!mounted || requestId != _requestId) return;
-        stationSession = session;
-        result = await session.loadMore(
           onTrainProgress: (completed, total) {
             if (!mounted || requestId != _requestId) return;
             setState(() {
@@ -201,7 +184,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
       setState(() {
         _searching = false;
         _result = result;
-        _stationSession = stationSession;
       });
     } catch (error) {
       if (!mounted || requestId != _requestId) return;
@@ -209,37 +191,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
         _searching = false;
         _error = error is RailGoException ? error.message : '查询失败，请稍后重试';
       });
-    }
-  }
-
-  Future<void> _loadMoreStation() async {
-    final session = _stationSession;
-    if (session == null || _loadingMore || !session.hasMore) return;
-    final requestId = _requestId;
-    setState(() {
-      _loadingMore = true;
-      _loadMoreProgressDone = 0;
-      _loadMoreProgressTotal = 0;
-    });
-    try {
-      final result = await session.loadMore(
-        onTrainProgress: (completed, total) {
-          if (!mounted || requestId != _requestId) return;
-          setState(() {
-            _loadMoreProgressDone = completed;
-            _loadMoreProgressTotal = total;
-          });
-        },
-      );
-      if (!mounted || requestId != _requestId) return;
-      setState(() {
-        _loadingMore = false;
-        _result = result;
-      });
-    } catch (error) {
-      if (!mounted || requestId != _requestId) return;
-      setState(() => _loadingMore = false);
-      _showMessage(error is RailGoException ? error.message : '加载失败，请稍后重试');
     }
   }
 
@@ -525,7 +476,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
         ),
       );
     }
-    if (result.trains.isEmpty && !result.hasMore) {
+    if (result.trains.isEmpty) {
       items.add(
         Padding(
           padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxl),
@@ -546,19 +497,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 ),
               ),
             ],
-          ),
-        ),
-      );
-    } else if (result.trains.isEmpty && result.hasMore) {
-      items.add(
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
-          child: Text(
-            '当前已加载的车次均未在所选日期运行，可继续加载更多车次',
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
           ),
         ),
       );
@@ -619,17 +557,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
           }
         }
       }
-    }
-    if (result.hasMore) {
-      items.add(
-        Padding(
-          padding: const EdgeInsets.only(
-            top: AppSpacing.sm,
-            bottom: AppSpacing.md,
-          ),
-          child: _buildLoadMoreButton(context, result),
-        ),
-      );
     }
     return items;
   }
@@ -719,32 +646,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
     );
   }
 
-  Widget _buildLoadMoreButton(
-    BuildContext context,
-    DiscoverSearchResult result,
-  ) {
-    final loading = _loadingMore;
-    final progressText = _loadMoreProgressTotal > 0
-        ? '加载中 $_loadMoreProgressDone / $_loadMoreProgressTotal'
-        : '加载中';
-    return Center(
-      child: FilledButton.tonalIcon(
-        key: const ValueKey('discover-load-more-button'),
-        onPressed: loading ? null : _loadMoreStation,
-        icon: loading
-            ? const SizedBox(
-                width: 16,
-                height: 16,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
-            : const Icon(Icons.expand_more),
-        label: Text(
-          loading ? progressText : '继续加载（还有 ${result.remainingTrainCount} 趟）',
-        ),
-      ),
-    );
-  }
-
   String _resultStationName(DiscoverSearchResult result) {
     final name = result.station?.name ?? '';
     return name.isNotEmpty ? name : _station;
@@ -762,10 +663,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
           '$_fromStation → $_toStation · ${_formatDate(_date)} · '
           '共 ${result.trains.length} 趟，新颖 $novelCount 趟';
     } else {
-      final prefix = result.hasMore ? '已加载' : '共';
       summary =
           '$_station站 · ${_formatDate(_date)} · '
-          '$prefix ${result.trains.length} 趟，新颖 $novelCount 趟';
+          '共 ${result.trains.length} 趟，新颖 $novelCount 趟';
     }
     return SizedBox(
       width: double.infinity,
@@ -798,7 +698,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
               setState(() => _sortMode = selection.single);
             },
           ),
-          if (experiencedCount > 0 && novelCount == 0 && !result.hasMore) ...[
+          if (experiencedCount > 0 && novelCount == 0) ...[
             const SizedBox(height: AppSpacing.xs),
             Text(
               '全部车次均已体验，可在下方展开查看',

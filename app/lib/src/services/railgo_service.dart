@@ -19,6 +19,21 @@ class RailGoService {
 
   static final Map<String, RailGoTrainInfo> _trainCache = {};
   static final Map<String, Future<RailGoTrainInfo>> _trainRequests = {};
+  static const Duration _minRequestInterval = Duration(milliseconds: 100);
+  static final Stopwatch _requestClock = Stopwatch()..start();
+  static Duration? _nextRequestSlot;
+
+  /// RailGo 接口限速 10 QPS：所有请求按 100ms 间隔排队发出。
+  static Future<void> _waitForRequestSlot() async {
+    final now = _requestClock.elapsed;
+    final slot = _nextRequestSlot;
+    if (slot == null || slot <= now) {
+      _nextRequestSlot = now + _minRequestInterval;
+      return;
+    }
+    _nextRequestSlot = slot + _minRequestInterval;
+    await Future<void>.delayed(slot - now);
+  }
 
   static String formatDate(DateTime date) {
     final year = date.year.toString().padLeft(4, '0');
@@ -32,6 +47,7 @@ class RailGoService {
     required String toTelecode,
     required DateTime date,
   }) async {
+    await _waitForRequestSlot();
     try {
       final response = await _dio.get<List<dynamic>>(
         '/api/train/sts_query',
@@ -51,6 +67,7 @@ class RailGoService {
   }
 
   static Future<RailGoStationQuery> queryStation(String telecode) async {
+    await _waitForRequestSlot();
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '/api/station/query',
@@ -94,6 +111,7 @@ class RailGoService {
   }
 
   static Future<RailGoTrainInfo> _fetchTrain(String number) async {
+    await _waitForRequestSlot();
     try {
       final response = await _dio.get<Map<String, dynamic>>(
         '/api/train/query',

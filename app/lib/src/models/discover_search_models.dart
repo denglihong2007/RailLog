@@ -18,8 +18,6 @@ class DiscoverSearchResult {
     this.stationLineDirections = const [],
     this.exploredLineDirections = const {},
     this.lineDirectionTrips = const {},
-    this.hasMore = false,
-    this.remainingTrainCount = 0,
   });
 
   final DiscoverQueryMode mode;
@@ -30,10 +28,6 @@ class DiscoverSearchResult {
 
   /// 每条「线路 + 方向」对应的解锁行程（按出发时间升序）。
   final Map<String, List<TripRecord>> lineDirectionTrips;
-
-  /// 车站查询还有未加载的车次，需要用户点击继续。
-  final bool hasMore;
-  final int remainingTrainCount;
 }
 
 /// 一趟车与用户历史行程比对后的展示模型。
