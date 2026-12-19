@@ -1016,8 +1016,17 @@ class Ticket12306Service {
 
   static DateTime _dateOnly(DateTime value) =>
       DateTime(value.year, value.month, value.day);
-  static DateTime _minusOneMonth(DateTime value) =>
-      DateTime(value.year, value.month - 1, value.day);
+  /// 上个月同一天。
+  ///
+  /// 不能直接写 `DateTime(value.year, value.month - 1, value.day)`：Dart 会把越界日
+  /// 按月进位（5/31 → 4/31 → 实际变成 5/1），查询窗口会整整偏一个月。
+  static DateTime _minusOneMonth(DateTime value) {
+    final firstOfPrevious = DateTime(value.year, value.month - 1, 1);
+    // DateTime(y, m, 0) 表示上个月的最后一天。
+    final lastOfPrevious = DateTime(value.year, value.month, 0);
+    final day = value.day <= lastOfPrevious.day ? value.day : lastOfPrevious.day;
+    return DateTime(firstOfPrevious.year, firstOfPrevious.month, day);
+  }
   static String _formatDate(DateTime value) =>
       '${value.year.toString().padLeft(4, '0')}-'
       '${value.month.toString().padLeft(2, '0')}-'
