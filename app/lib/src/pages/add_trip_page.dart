@@ -12,7 +12,6 @@ import 'package:raillog/src/pages/import_ticket_ocr_page.dart';
 import 'package:raillog/src/pages/manual_trip_page.dart';
 import 'package:raillog/src/pages/train_trip_form_page.dart';
 import 'package:raillog/src/services/train_service.dart';
-import 'package:raillog/src/services/train_ticket_ocr_service.dart';
 import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/widgets/app_card.dart';
 import 'package:raillog/src/widgets/add_trip/entry_method_card.dart';
@@ -273,14 +272,6 @@ class _AddTripPageState extends State<AddTripPage> {
   }
 
   Future<void> _openTicketOcrImport() async {
-    final config = await TicketOcrSettings.loadConfig();
-    if (!mounted) return;
-    if (!config.isComplete) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(config.missingCredentialsMessage)));
-      return;
-    }
     final saved = await Navigator.of(
       context,
     ).push<bool>(m3PageRoute(builder: (context) => const ImportTicketOcrPage()));
