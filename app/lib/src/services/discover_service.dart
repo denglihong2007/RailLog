@@ -180,7 +180,7 @@ class DiscoverService {
         DiscoverTrainEntry(
           trainNumber: train.number,
           trainType: train.type,
-          car: cleanRailGoCarDisplay(train.car),
+          car: train.car,
           runner: train.runner,
           bureauName: train.bureauName,
           fromStation: fromDisplay,
@@ -321,7 +321,7 @@ class DiscoverService {
     return DiscoverTrainEntry(
       trainNumber: train.number.isNotEmpty ? train.number : info.number,
       trainType: train.type.isNotEmpty ? train.type : info.type,
-      car: cleanRailGoCarDisplay(info.car),
+      car: info.car,
       runner: info.runner,
       bureauName: info.bureauName,
       fromStation: originStation,

@@ -206,7 +206,7 @@ class DiscoverHistoryProfile {
 }
 
 /// 车型比对口径：去掉括号里的供电/编组说明、汉字与空白，统一大写，
-/// CR200J1 / CR200J3 归一到 CR200J。
+/// CR200J1 / CR200J3 归一到 CR200J；没有 -B/-C/-D 后缀的 CR200J 归到 CR200J-A。
 String normalizeDiscoverTrainModel(String? value) {
   var normalized = value?.trim() ?? '';
   if (normalized.isEmpty) return '';
@@ -214,20 +214,8 @@ String normalizeDiscoverTrainModel(String? value) {
   normalized = normalized.replaceAll(RegExp(r'[一-鿿]'), '');
   normalized = normalized.replaceAll(RegExp(r'\s+'), '');
   normalized = normalized.toUpperCase();
-  return _normalizeCR200JSeries(normalized);
-}
-
-/// RailGo 返回车型的展示口径：洗掉汉字与中英文括号，保留剩余型号信息，
-/// 同时把 CR200J1 / CR200J3 洗成 CR200J。
-String cleanRailGoCarDisplay(String? value) {
-  final source = value?.trim() ?? '';
-  if (source.isEmpty) return '';
-  final cleaned = source
-      .replaceAll(RegExp(r'[一-鿿]'), '')
-      .replaceAll(RegExp(r'[()（）]'), ' ')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
-  return _normalizeCR200JSeries(cleaned);
+  final series = _normalizeCR200JSeries(normalized);
+  return series == 'CR200J' ? 'CR200J-A' : series;
 }
 
 String _normalizeCR200JSeries(String value) => value.replaceAll(

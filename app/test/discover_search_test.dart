@@ -12,23 +12,17 @@ void main() {
     test('去掉括号说明、汉字与空白并统一大写', () {
       expect(normalizeDiscoverTrainModel('CR400BF-B'), 'CR400BF-B');
       expect(normalizeDiscoverTrainModel('25G (DC600V 供电)'), '25G');
-      expect(normalizeDiscoverTrainModel('CR200J（长编）'), 'CR200J');
+      expect(normalizeDiscoverTrainModel('CR200J（长编）'), 'CR200J-A');
       expect(normalizeDiscoverTrainModel('25T 型'), '25T');
       expect(normalizeDiscoverTrainModel(' cr400af-z '), 'CR400AF-Z');
-      expect(normalizeDiscoverTrainModel('CR200J3'), 'CR200J');
-      expect(normalizeDiscoverTrainModel('cr200j1（长编）'), 'CR200J');
+      expect(normalizeDiscoverTrainModel('CR200J3'), 'CR200J-A');
+      expect(normalizeDiscoverTrainModel('cr200j1（长编）'), 'CR200J-A');
       expect(normalizeDiscoverTrainModel('CR200J1-C'), 'CR200J-C');
-      expect(normalizeDiscoverTrainModel('CR200J'), 'CR200J');
-    });
-
-    test('展示口径洗掉汉字与中英文括号', () {
-      expect(cleanRailGoCarDisplay('25G (DC600V 供电)'), '25G DC600V');
-      expect(cleanRailGoCarDisplay('CR400BF-B（无）'), 'CR400BF-B');
-      expect(cleanRailGoCarDisplay('CR200J（长编组）'), 'CR200J');
-      expect(cleanRailGoCarDisplay('25T 型'), '25T');
-      expect(cleanRailGoCarDisplay('CR200J3 (DC600V 供电)'), 'CR200J DC600V');
-      expect(cleanRailGoCarDisplay('CR200J1'), 'CR200J');
-      expect(cleanRailGoCarDisplay('  '), '');
+      expect(normalizeDiscoverTrainModel('CR200J-B'), 'CR200J-B');
+      expect(normalizeDiscoverTrainModel('CR200J-C'), 'CR200J-C');
+      expect(normalizeDiscoverTrainModel('CR200J-D'), 'CR200J-D');
+      expect(normalizeDiscoverTrainModel('CR200J'), 'CR200J-A');
+      expect(normalizeDiscoverTrainModel('CR200J-A'), 'CR200J-A');
     });
   });
 
