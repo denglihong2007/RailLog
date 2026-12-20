@@ -5516,10 +5516,13 @@ public static partial class AchievementEngine
     private static PublicTrip? First(IEnumerable<PublicTrip> trips, Func<PublicTrip, bool> predicate) =>
         trips.FirstOrDefault(predicate);
 
-    /// <summary>「薪火相传」：车次数字部分落在附表1的品牌车次段内时返回所属客运段。
+    /// <summary>「薪火相传」：车次数字部分落在附表1的品牌车次段内，且与行程填写的
+    /// 担当客运段（软件内置简称）一致时返回所属客运段。
     /// 2026-11-25 前同时认「以前的其他车次」；国际列车与品牌车次撞号的要单独排除。</summary>
     private static IReadOnlyList<string> PassengerDepotsForTrip(PublicTrip trip)
     {
+        var company = trip.CompanyName?.Trim() ?? string.Empty;
+        if (company.Length == 0) return [];
         var train = TrainNumberClassifier.Normalize(trip.TrainNumber);
         if (InternationalTrainNumbers.Contains(train)) return [];
         var digits = new string(train.SkipWhile(character => !char.IsAsciiDigit(character))
@@ -5527,14 +5530,17 @@ public static partial class AchievementEngine
             .ToArray());
         if (!int.TryParse(digits, out var number)) return [];
         var depots = new List<string>(2);
-        if (PassengerDepotByBrandNumber.TryGetValue(number, out var current))
+        if (PassengerDepotByBrandNumber.TryGetValue(number, out var current) &&
+            string.Equals(current, company, StringComparison.Ordinal))
             depots.Add(current);
         if (Departure(trip) < TrainNumberClassifier.ConventionalCutover &&
             LegacyPassengerDepotsByBrandNumber.TryGetValue(number, out var legacy))
         {
             foreach (var depot in legacy)
             {
-                if (!depots.Contains(depot, StringComparer.Ordinal)) depots.Add(depot);
+                if (string.Equals(depot, company, StringComparison.Ordinal) &&
+                    !depots.Contains(depot, StringComparer.Ordinal))
+                    depots.Add(depot);
             }
         }
         return depots;
