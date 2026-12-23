@@ -598,21 +598,31 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
         : _unlockSheetHeaderExtent(context, hasProgress);
     final headerExtent = _showPieView ? 0.0 : headerContentExtent + bottomInset;
     final collapsedExtent = kMapSheetHandleExtent + headerExtent;
-    final minSize = (collapsedExtent / constraints.maxHeight)
+    final collapsedSize = (collapsedExtent / constraints.maxHeight)
         .clamp(0.03, 0.5)
         .toDouble();
-    final maxSheetHeight = math.max(0.0, constraints.maxHeight - topClearance);
+    final maxSheetHeight = math.max(
+      0.0,
+      constraints.maxHeight - topClearance,
+    );
     final maxSize = (maxSheetHeight / constraints.maxHeight)
-        .clamp(minSize, kMapSheetMaxSize)
+        .clamp(collapsedSize, kMapSheetMaxSize)
         .toDouble();
-    final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
-    _sheetMinSize = minSize;
+    final lowerSize = mapSheetMidSize(collapsedSize, maxSize: maxSize);
+    _sheetMinSize = lowerSize;
     _sheetMaxSize = maxSize;
     // 切换圆环视图只改变面板内容，地图的镜头留白保持不变，避免 WebView 重载。
-    final mapBottomExtent =
-        kMapSheetHandleExtent +
+    // 留白按列表视图的较低档面板高度计算，初始取景不会被面板盖住。
+    final listHeaderExtent =
         _unlockSheetHeaderExtent(context, progressCatalog != null) +
         bottomInset;
+    final listCollapsedSize =
+        ((kMapSheetHandleExtent + listHeaderExtent) / constraints.maxHeight)
+            .clamp(0.03, 0.5)
+            .toDouble();
+    final mapBottomExtent =
+        mapSheetMidSize(listCollapsedSize, maxSize: maxSize) *
+        constraints.maxHeight;
 
     return MapSheetLayout(
       map: _buildMapBackground(
@@ -632,10 +642,10 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
         ),
       ],
       controller: _sheetController,
-      initialSize: midSize,
-      minSize: minSize,
+      initialSize: lowerSize,
+      minSize: lowerSize,
       maxSize: maxSize,
-      snapSizes: [minSize, midSize, maxSize],
+      snapSizes: [lowerSize, maxSize],
       builder: (context, controller) => CustomScrollView(
         controller: controller,
         physics: const ClampingScrollPhysics(),

@@ -528,7 +528,6 @@ class _HomePageState extends State<HomePage> {
     final maxSize = (maxSheetHeight / constraints.maxHeight)
         .clamp(minSize, kMapSheetMaxSize)
         .toDouble();
-    final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
 
     return MapSheetLayout(
       map: isFirstRun
@@ -590,7 +589,7 @@ class _HomePageState extends State<HomePage> {
       initialSize: minSize,
       minSize: minSize,
       maxSize: maxSize,
-      snapSizes: [minSize, midSize, maxSize],
+      snapSizes: [minSize, maxSize],
       builder: (context, controller) => _HomeDashboard(
         stats: stats,
         signedIn: signedIn,
@@ -1761,7 +1760,6 @@ class _PublicUserPageState extends State<PublicUserPage> {
     final maxSize = (maxSheetHeight / constraints.maxHeight)
         .clamp(minSize, kMapSheetMaxSize)
         .toDouble();
-    final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
     return MapSheetLayout(
       map: isEmpty
           ? _HomeMapEmpty(
@@ -1795,7 +1793,7 @@ class _PublicUserPageState extends State<PublicUserPage> {
       initialSize: minSize,
       minSize: minSize,
       maxSize: maxSize,
-      snapSizes: [minSize, midSize, maxSize],
+      snapSizes: [minSize, maxSize],
       builder: (context, controller) => _PublicDashboardBody(
         dashboard: dashboard,
         openTrip: openTrip,

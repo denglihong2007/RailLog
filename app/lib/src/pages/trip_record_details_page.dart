@@ -595,7 +595,6 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
         final maxSize = (maxSheetHeight / constraints.maxHeight)
             .clamp(minSize, kMapSheetMaxSize)
             .toDouble();
-        final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
         // 地图铺满整屏，播放条和控件抬到收起面板上方才不会被挡住。
         final collapsedHeight = (minSize * constraints.maxHeight).round();
         final animated =
@@ -610,7 +609,8 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
           sheetKey: ValueKey(collapsedExtent.round()),
           minSize: minSize,
           maxSize: maxSize,
-          snapSizes: [minSize, midSize, maxSize],
+          initialSize: minSize,
+          snapSizes: [minSize, maxSize],
           map: _buildMap(
             mapBuild,
             lineStyles,

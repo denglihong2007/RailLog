@@ -12,7 +12,7 @@ const double kMapSheetHandleExtent = 22.0;
 /// 面板最高不超过屏幕的 94%，顶上留一点地图。
 const double kMapSheetMaxSize = 0.94;
 
-/// 面板默认的中间吸附档位：收起后多拉一点，夹在收起与最高之间。
+/// 面板两档布局里的较低档：在原来的收起高度上多拉一点，夹在收起与最高之间。
 double mapSheetMidSize(double minSize, {double? maxSize}) {
   final mid = (minSize + 0.28).clamp(minSize + 0.08, 0.62).toDouble();
   return maxSize == null ? mid : mid.clamp(minSize, maxSize).toDouble();

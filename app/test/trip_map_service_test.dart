@@ -1666,7 +1666,7 @@ void main() {
       expect(
         html,
         contains(
-          'map.setFitView(camFitTargets, true, [48, camPadBottom, 48, 48])',
+          'map.setFitView(camFitTargets, true, [camFitPadding[0], camPadBottom, camFitPadding[2], camFitPadding[3]])',
         ),
       );
       // 播放前是整条线路铺满可见区域，初始倍率不在这里生效；点播放后

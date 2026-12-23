@@ -853,7 +853,12 @@ String buildAmapHtml(
       : "new AMap.ToolBar({ position: 'RB' })";
   final playbackScript = animation == null
       ? ''
-      : _buildAnimationScript(animationJson, playback);
+      : _buildAnimationScript(
+          animationJson,
+          playback,
+          playbackBottomInset: playbackBottomInset,
+          fitPaddingExpression: resolvedFitPadding,
+        );
   // 脉冲图层只在非按线路着色且确有线路时才用，按线路着色（例如单趟行程详情）
   // 不必下载 loca.js；脚本并行下载、按顺序执行可以少等一个来回。
   final usesLoca = !colorByRoute && routes.isNotEmpty;
@@ -1362,12 +1367,17 @@ $playbackScript    }).catch((error) => {
 /// 单独放在函数里，是为了在 [buildAmapHtml] 的 HTML 模板里只插一个变量；不传
 /// 动画时整段不生成，全量地图的脚本保持原样。脚本里不使用模板字符串、正则
 /// 字面量和 `$`，方便 Dart 插值，也兼容测试里的括号配平器。
-String _buildAnimationScript(String animationJson, bool playback) =>
-    '''
+String _buildAnimationScript(
+  String animationJson,
+  bool playback, {
+  int playbackBottomInset = 0,
+  String fitPaddingExpression = '[48, 48, 48, 48]',
+}) => '''
 
     const animation = $animationJson;
     // 静态地图沿用同一份站点数据，但不要播放器：不建列车图标、不起帧循环。
     const playbackEnabled = $playback;
+    const camFitPadding = $fitPaddingExpression;
     const view = animation.view || {};
     const stops = animation.stops;
     const moves = animation.moves;
@@ -1801,7 +1811,9 @@ String _buildAnimationScript(String animationJson, bool playback) =>
       // （字号、平台换行都会影响），量完要按实测值重新套一次 fitView。
       let camPadBottom = 0;
       const camMeasurePad = () => {
-        camPadBottom = pb.offsetHeight ? pb.offsetHeight + 16 : 0;
+        // 底部面板会盖住地图下沿，播放条本身也抬到了面板上方，两段都要扣掉。
+        camPadBottom = $playbackBottomInset +
+          (pb.offsetHeight ? pb.offsetHeight + 16 : 0);
       };
       camMeasurePad();
       window.setTimeout(camMeasurePad, 400);
@@ -1912,7 +1924,7 @@ String _buildAnimationScript(String animationJson, bool playback) =>
           camMeasurePad();
           if (camFitTargets) {
             // 立即套用，这样紧接着读到的就是铺满可见区域的级别。
-            map.setFitView(camFitTargets, true, [48, camPadBottom, 48, 48]);
+            map.setFitView(camFitTargets, true, [camFitPadding[0], camPadBottom, camFitPadding[2], camFitPadding[3]]);
           }
           camFitZoom = map.getZoom();
           // 短途行程本来就贴得很近，别把基准顶到街道级别；也不让基准低于整条
