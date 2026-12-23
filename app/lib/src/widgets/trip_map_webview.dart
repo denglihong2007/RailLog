@@ -14,6 +14,7 @@ class TripMapWebView extends StatelessWidget {
   const TripMapWebView({
     super.key,
     required this.html,
+    this.updateScript,
     required this.backgroundColor,
     this.onOpenTrip,
     this.onOpenEntity,
@@ -21,6 +22,10 @@ class TripMapWebView extends StatelessWidget {
   });
 
   final String html;
+
+  /// 只更新覆盖物（线路、站点圆点）用的 JS 表达式。页面已经加载时执行它，
+  /// 不再重载整份 [html]；与 [html] 同时变化时以重新加载页面为准。
+  final String? updateScript;
   final Color backgroundColor;
 
   /// 弹窗里点了某趟行程时回调；为空时弹窗行不可点。
@@ -41,6 +46,7 @@ class TripMapWebView extends StatelessWidget {
     if (Platform.isWindows) {
       view = _WindowsWebView(
         html: html,
+        updateScript: updateScript,
         backgroundColor: backgroundColor,
         onOpenTrip: onOpenTrip,
         onOpenEntity: onOpenEntity,
@@ -48,6 +54,7 @@ class TripMapWebView extends StatelessWidget {
     } else if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
       view = _MobileWebView(
         html: html,
+        updateScript: updateScript,
         backgroundColor: backgroundColor,
         onOpenTrip: onOpenTrip,
         onOpenEntity: onOpenEntity,
@@ -81,12 +88,14 @@ class TripMapWebView extends StatelessWidget {
 class _WindowsWebView extends StatefulWidget {
   const _WindowsWebView({
     required this.html,
+    this.updateScript,
     required this.backgroundColor,
     this.onOpenTrip,
     this.onOpenEntity,
   });
 
   final String html;
+  final String? updateScript;
   final Color backgroundColor;
   final ValueChanged<TripMapTripRef>? onOpenTrip;
   final ValueChanged<TripMapEntityRef>? onOpenEntity;
@@ -100,6 +109,8 @@ class _WindowsWebViewState extends State<_WindowsWebView> {
   final MapPayloadStore _payloads = MapPayloadStore();
   StreamSubscription<dynamic>? _messageSubscription;
   Object? _error;
+  bool _ready = false;
+  String? _appliedUpdateScript;
 
   @override
   void initState() {
@@ -132,7 +143,24 @@ class _WindowsWebViewState extends State<_WindowsWebView> {
       message,
       onOpenTrip: widget.onOpenTrip,
       onOpenEntity: widget.onOpenEntity,
+      onReady: _onReady,
     );
+  }
+
+  void _onReady() {
+    _ready = true;
+    _flushUpdate();
+  }
+
+  Future<void> _flushUpdate() async {
+    final script = widget.updateScript;
+    if (!_ready || script == null || script == _appliedUpdateScript) return;
+    _appliedUpdateScript = script;
+    try {
+      await _controller.executeScript(script);
+    } catch (_) {
+      if (_appliedUpdateScript == script) _appliedUpdateScript = null;
+    }
   }
 
   Future<void> _reload() async {
@@ -146,6 +174,8 @@ class _WindowsWebViewState extends State<_WindowsWebView> {
   /// 见 [MapPayloadStore]：WebView2 的 `NavigateToString` 吃不下大段 HTML，
   /// 这里落盘后用 `file://` 加载。
   Future<void> _load() async {
+    _ready = false;
+    _appliedUpdateScript = null;
     final file = await _payloads.write(widget.html);
     if (file == null || !mounted) return; // 有更新的内容在排队，或页面已销毁
     await _controller.loadUrl(Uri.file(file.path).toString());
@@ -158,8 +188,11 @@ class _WindowsWebViewState extends State<_WindowsWebView> {
         _controller.value.isInitialized) {
       _controller.setBackgroundColor(widget.backgroundColor);
     }
-    if (oldWidget.html != widget.html && _controller.value.isInitialized) {
+    if (oldWidget.html != widget.html &&
+        _controller.value.isInitialized) {
       _reload();
+    } else if (oldWidget.updateScript != widget.updateScript) {
+      _flushUpdate();
     }
   }
 
@@ -189,6 +222,7 @@ class _WindowsWebViewState extends State<_WindowsWebView> {
 class _MobileWebView extends StatefulWidget {
   const _MobileWebView({
     required this.html,
+    this.updateScript,
     required this.backgroundColor,
     this.onOpenTrip,
     this.onOpenEntity,
@@ -196,6 +230,7 @@ class _MobileWebView extends StatefulWidget {
   });
 
   final String html;
+  final String? updateScript;
   final Color backgroundColor;
   final ValueChanged<TripMapTripRef>? onOpenTrip;
   final ValueChanged<TripMapEntityRef>? onOpenEntity;
@@ -210,6 +245,8 @@ class _MobileWebViewState extends State<_MobileWebView> {
   final MapPayloadStore _payloads = MapPayloadStore();
   bool _loaded = false;
   bool _inlineFallback = false;
+  bool _ready = false;
+  String? _appliedUpdateScript;
 
   @override
   void initState() {
@@ -238,6 +275,7 @@ class _MobileWebViewState extends State<_MobileWebView> {
             message.message,
             onOpenTrip: widget.onOpenTrip,
             onOpenEntity: widget.onOpenEntity,
+            onReady: _onReady,
           );
         },
       );
@@ -253,6 +291,8 @@ class _MobileWebViewState extends State<_MobileWebView> {
   Future<void> _load() async {
     _loaded = false;
     _inlineFallback = false;
+    _ready = false;
+    _appliedUpdateScript = null;
     if (!Platform.isAndroid) {
       await _controller.loadHtmlString(widget.html);
       return;
@@ -262,11 +302,29 @@ class _MobileWebViewState extends State<_MobileWebView> {
     await _controller.loadFile(file.path);
   }
 
+  void _onReady() {
+    _ready = true;
+    _flushUpdate();
+  }
+
+  Future<void> _flushUpdate() async {
+    final script = widget.updateScript;
+    if (!_ready || script == null || script == _appliedUpdateScript) return;
+    _appliedUpdateScript = script;
+    try {
+      await _controller.runJavaScript(script);
+    } catch (_) {
+      if (_appliedUpdateScript == script) _appliedUpdateScript = null;
+    }
+  }
+
   /// 极少数设备可能不给 `file://` 权限，这时退回原来的字符串加载：
   /// 小地图照旧能显示，大地图至少不会比改动前更差（只退一次，不来回切）。
   void _onWebResourceError(mobile.WebResourceError error) {
     if (_loaded || _inlineFallback || error.isForMainFrame != true) return;
     _inlineFallback = true;
+    _ready = false;
+    _appliedUpdateScript = null;
     _controller.loadHtmlString(widget.html);
   }
 
@@ -276,7 +334,11 @@ class _MobileWebViewState extends State<_MobileWebView> {
     if (oldWidget.backgroundColor != widget.backgroundColor) {
       _controller.setBackgroundColor(widget.backgroundColor);
     }
-    if (oldWidget.html != widget.html) _load();
+    if (oldWidget.html != widget.html) {
+      _load();
+    } else if (oldWidget.updateScript != widget.updateScript) {
+      _flushUpdate();
+    }
   }
 
   @override
@@ -301,11 +363,14 @@ void _dispatchHostMessage(
   Object? message, {
   ValueChanged<TripMapTripRef>? onOpenTrip,
   ValueChanged<TripMapEntityRef>? onOpenEntity,
+  VoidCallback? onReady,
 }) {
   final decoded = _decodeMessage(message);
   if (decoded == null) return;
   final type = decoded['type'];
-  if (type == 'openTrip') {
+  if (type == 'ready') {
+    onReady?.call();
+  } else if (type == 'openTrip') {
     final trip = _tripFromDecoded(decoded);
     if (trip != null) onOpenTrip?.call(trip);
   } else if (type == 'openEntity') {

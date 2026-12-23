@@ -45,6 +45,7 @@ class TripMapPage extends StatefulWidget {
 
 class _TripMapPageState extends State<TripMapPage> {
   late Future<TripMapSourceData> _sourceFuture;
+  TripMapSourceData? _lastSource;
   _DatePreset _preset = _DatePreset.all;
   DateTimeRange? _customRange;
   bool _colorByRoute = MapSettings.instance.colorByRoute;
@@ -136,12 +137,15 @@ class _TripMapPageState extends State<TripMapPage> {
             onRetry: _retry,
           );
         }
-        if (!snapshot.hasData) {
+        // 行程被删掉后重新读数据时先留着旧地图，等新数据回来直接换线，
+        // 不要把整张地图卸掉重挂。
+        final source = snapshot.data ?? _lastSource;
+        if (source == null) {
           return const TripMapStatus(message: '正在生成铁路行程轨迹');
         }
+        if (snapshot.hasData) _lastSource = source;
 
         final range = _selectedRange();
-        final source = snapshot.data!;
         final data = _resolveData(source, range);
         _scheduleMapViewedPrompt(data);
         return Column(
@@ -151,7 +155,7 @@ class _TripMapPageState extends State<TripMapPage> {
               customRange: _customRange,
               data: data,
               onPresetChanged: (preset) => setState(() => _preset = preset),
-              onCustomRange: () => _selectCustomRange(snapshot.data!.trips),
+              onCustomRange: () => _selectCustomRange(source.trips),
             ),
             Expanded(
               child: TripMapCanvas(

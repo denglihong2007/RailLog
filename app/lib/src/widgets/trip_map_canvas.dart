@@ -41,6 +41,7 @@ class _TripMapCanvasState extends State<TripMapCanvas> {
   String? _cachedKey;
   String? _cachedHtml;
   TripMapData? _cachedData;
+  String? _cachedUpdateScript;
 
   @override
   void initState() {
@@ -89,8 +90,11 @@ class _TripMapCanvasState extends State<TripMapCanvas> {
     final isDark = theme.brightness == Brightness.dark;
     final surface = _cssColor(theme.colorScheme.surface);
     final colorByRoute = _colorByRoute;
-    // 整份 HTML 动辄数 MB，只有真正影响地图输出的输入变化时才重新生成；
-    // 否则返回同一份字符串，WebView 也不会因内容比较不等而重载页面。
+    final routes = colorByRoute
+        ? _colorRoutesByLine(data.routes, theme.colorScheme)
+        : data.routes;
+    // 整份 HTML 动辄数 MB：底图档位、配色与选项变了才重建页面；只是线路数据
+    // 变了（切换日期、聚焦范围等）就发给已加载的页面就地重画，不重载地图。
     final cacheKey = [
       isDark,
       surface,
@@ -105,15 +109,22 @@ class _TripMapCanvasState extends State<TripMapCanvas> {
     ].join('|');
     final cachedHtml = _cachedHtml;
     final String html;
-    if (cachedHtml != null &&
-        cacheKey == _cachedKey &&
-        identical(data, _cachedData)) {
+    final String? updateScript;
+    if (cachedHtml != null && cacheKey == _cachedKey) {
       html = cachedHtml;
+      if (identical(data, _cachedData)) {
+        updateScript = _cachedUpdateScript;
+      } else {
+        updateScript = buildAmapDataScript(
+          routes,
+          endpoints: data.endpoints,
+        );
+        _cachedData = data;
+        _cachedUpdateScript = updateScript;
+      }
     } else {
       html = buildAmapHtml(
-        colorByRoute
-            ? _colorRoutesByLine(data.routes, theme.colorScheme)
-            : data.routes,
+        routes,
         darkMode: isDark,
         backgroundColor: surface,
         showStationMarkers: widget.showStationMarkers,
@@ -127,12 +138,15 @@ class _TripMapCanvasState extends State<TripMapCanvas> {
       _cachedKey = cacheKey;
       _cachedHtml = html;
       _cachedData = data;
+      _cachedUpdateScript = null;
+      updateScript = null;
     }
     return TripMapWebView(
       backgroundColor: theme.colorScheme.surface,
       onOpenTrip: widget.onOpenTrip,
       onOpenEntity: widget.onOpenEntity,
       html: html,
+      updateScript: updateScript,
     );
   }
 }

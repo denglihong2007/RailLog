@@ -1087,6 +1087,64 @@ void main() {
     expect(lightHtml, isNot(contains('new AMap.Marker')));
   });
 
+  test('只更新线路数据时下发就地重绘脚本', () {
+    final route = TripMapRoute(
+      name: '</script>',
+      lineName: '京沪高速线',
+      color: '#FF0000',
+      entries: [
+        TripMapRouteEntry(
+          trainNumber: 'G1',
+          departureDate: DateTime(2026, 1, 1),
+          direction: TripMapDirection.direction1,
+          tripId: 11,
+          ticketId: 22,
+        ),
+      ],
+      fromStation: '北京站',
+      toStation: '上海虹桥站',
+      fromCoordinate: StationCoordinate(latitude: 39.9, longitude: 116.4),
+      toCoordinate: StationCoordinate(latitude: 31.2, longitude: 121.3),
+      points: [
+        StationCoordinate(latitude: 39.9, longitude: 116.4),
+        StationCoordinate(latitude: 31.2, longitude: 121.3),
+      ],
+    );
+    final script = buildAmapDataScript(
+      [route],
+      endpoints: [
+        TripMapEndpoint(
+          station: '北京站',
+          coordinate: StationCoordinate(latitude: 39.9, longitude: 116.4),
+          entries: route.entries,
+        ),
+      ],
+    );
+
+    expect(
+      script,
+      startsWith('window.TripMapApplyData && window.TripMapApplyData('),
+    );
+    expect(script, contains(r'\u003c/script>'));
+    expect(script, isNot(contains('</script>')));
+    expect(script, contains('"color":"#FF0000"'));
+    expect(script, contains('"station":"北京站"'));
+    expect(script, contains('[["G1","2026-01-01",0,11,22]]'));
+
+    // 页面里也要提供这个入口，摘掉旧覆盖物后再画新的一组。
+    final html = buildAmapHtml(
+      [route],
+      darkMode: false,
+      backgroundColor: '#FFFFFF',
+      showStationMarkers: true,
+    );
+    expect(html, contains('window.TripMapApplyData = (payload)'));
+    expect(html, contains('map.remove(routePolylines)'));
+    expect(html, contains('map.remove(hitLines)'));
+    expect(html, contains('map.remove(stationMarkers)'));
+    expect(html, contains("postToHost({ type: 'ready' })"));
+  });
+
   test('线路弹窗显示线路名称，名称可跳转实体详情页', () {
     final route = TripMapRoute(
       name: '北京站 - 上海虹桥站',

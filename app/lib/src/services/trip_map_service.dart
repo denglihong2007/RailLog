@@ -603,6 +603,79 @@ List<StationCoordinate> buildTrackPoints(
 // Base64 编码的地图 SDK 访问串，直连高德加载脚本时使用。
 const _mapSdkTag = 'MGQ5YTBiYzYxZGI4ZDFhNWZiZDQxYWMyYjMwYjVjYTg=';
 
+List<double> _cachedAmapPosition(
+  StationCoordinate coordinate,
+  Map<StationCoordinate, List<double>> cache,
+) {
+  final cached = cache[coordinate];
+  if (cached != null) return cached;
+  final value = _roundedAmapPosition(coordinate);
+  cache[coordinate] = value;
+  return value;
+}
+
+String _encodeRoutesJson(
+  List<TripMapRoute> routes,
+  Map<StationCoordinate, List<double>> positionCache,
+) => jsonEncode(
+  routes
+      .map(
+        (route) => {
+          'name': route.name,
+          'lineName': route.lineName,
+          'color': route.color,
+          'direction': route.direction.name,
+          'entries': route.entries.map(_entryPayload).toList(),
+          'fromStation': route.fromStation,
+          'toStation': route.toStation,
+          'fromPosition': route.fromCoordinate == null
+              ? null
+              : _cachedAmapPosition(route.fromCoordinate!, positionCache),
+          'toPosition': route.toCoordinate == null
+              ? null
+              : _cachedAmapPosition(route.toCoordinate!, positionCache),
+          'coordinates': [
+            for (final point in route.points)
+              _cachedAmapPosition(point, positionCache),
+          ],
+        },
+      )
+      .toList(),
+).replaceAll('<', r'\u003c');
+
+String _encodeEndpointsJson(
+  List<TripMapEndpoint> endpoints,
+  Map<StationCoordinate, List<double>> positionCache,
+) => jsonEncode(
+  endpoints
+      .map((endpoint) {
+        final entries = [...endpoint.entries]
+          ..sort((a, b) => b.departureDate.compareTo(a.departureDate));
+        return {
+          'station': endpoint.station,
+          'position': _cachedAmapPosition(endpoint.coordinate, positionCache),
+          'visits': endpoint.visits,
+          'entries': [for (final entry in entries) _entryPayload(entry)],
+        };
+      })
+      .toList(),
+).replaceAll('<', r'\u003c');
+
+/// 已经加载好的地图页只换线路与站点数据时下发的脚本。
+///
+/// 与 [buildAmapHtml] 共用同一套数据编码；页面里的 `TripMapApplyData`
+/// 会摘掉旧覆盖物再画新的一组，底图、缩放状态和已加载的 SDK 都保留。
+String buildAmapDataScript(
+  List<TripMapRoute> routes, {
+  List<TripMapEndpoint> endpoints = const [],
+}) {
+  final positionCache = <StationCoordinate, List<double>>{};
+  final routesJson = _encodeRoutesJson(routes, positionCache);
+  final endpointsJson = _encodeEndpointsJson(endpoints, positionCache);
+  return 'window.TripMapApplyData && window.TripMapApplyData('
+      '{"routes":$routesJson,"endpoints":$endpointsJson});';
+}
+
 String buildAmapHtml(
   List<TripMapRoute> routes, {
   required bool darkMode,
@@ -642,52 +715,13 @@ String buildAmapHtml(
   // 那些实例），按对象身份缓存坐标转换；同时把精度收拢到 6 位小数（约 0.1 米），
   // 既够画铁轨，又能把整份 HTML 里的坐标文本缩掉近一半。
   final positionCache = <StationCoordinate, List<double>>{};
-  List<double> amapPosition(StationCoordinate coordinate) {
-    final cached = positionCache[coordinate];
-    if (cached != null) return cached;
-    final value = _roundedAmapPosition(coordinate);
-    positionCache[coordinate] = value;
-    return value;
-  }
+  List<double> amapPosition(StationCoordinate coordinate) =>
+      _cachedAmapPosition(coordinate, positionCache);
 
   // 要素名全是 ASCII，不必像 routeJson 那样做尖括号转义。
   final featuresJson = jsonEncode(detailLevel.features);
-  final routeJson = jsonEncode(
-    routes
-        .map(
-          (route) => {
-            'name': route.name,
-            'lineName': route.lineName,
-            'color': route.color,
-            'direction': route.direction.name,
-            'entries': route.entries.map(_entryPayload).toList(),
-            'fromStation': route.fromStation,
-            'toStation': route.toStation,
-            'fromPosition': route.fromCoordinate == null
-                ? null
-                : amapPosition(route.fromCoordinate!),
-            'toPosition': route.toCoordinate == null
-                ? null
-                : amapPosition(route.toCoordinate!),
-            'coordinates': route.points.map(amapPosition).toList(),
-          },
-        )
-        .toList(),
-  ).replaceAll('<', r'\u003c');
-  final endpointJson = jsonEncode(
-    endpoints
-        .map((endpoint) {
-          final entries = [...endpoint.entries]
-            ..sort((a, b) => b.departureDate.compareTo(a.departureDate));
-          return {
-            'station': endpoint.station,
-            'position': amapPosition(endpoint.coordinate),
-            'visits': endpoint.visits,
-            'entries': [for (final entry in entries) _entryPayload(entry)],
-          };
-        })
-        .toList(),
-  ).replaceAll('<', r'\u003c');
+  final routeJson = _encodeRoutesJson(routes, positionCache);
+  final endpointJson = _encodeEndpointsJson(endpoints, positionCache);
   // 动画数据只在详情页的地图上启用；不传时整段播放 UI 都不生成，
   // 全量地图的 HTML 与之前逐字节一致。
   final animationJson = animation == null
@@ -946,9 +980,21 @@ $animationMarkup  $legendMarkup<script>
       : entry;
     const hydrateEntries = (entries) =>
       Array.isArray(entries) ? entries.map(hydrateEntry) : entries;
-    routes.forEach((route) => {
-      route.entries = hydrateEntries(route.entries);
-    });
+    const hydrateRoutes = (list) => {
+      list.forEach((route) => {
+        route.entries = hydrateEntries(route.entries);
+      });
+      return list;
+    };
+    const hydrateEndpoints = (list) => {
+      list.forEach((endpoint) => {
+        endpoint.entries = hydrateEntries(endpoint.entries);
+      });
+      return list;
+    };
+    const endpoints = ${showStationMarkers ? endpointJson : '[]'};
+    hydrateRoutes(routes);
+    hydrateEndpoints(endpoints);
     // 按线路着色的实线折线收在这里，动画开始后要把它们压暗，让「已走过」的高亮
     // 折线更醒目。
     const routePolylines = [];
@@ -1050,7 +1096,26 @@ $animationMarkup  $legendMarkup<script>
       return [{ coordinates: forward, frequency: forwardFrequency }];
     };
 
-    if (routes.length) {
+    // 旧覆盖物先摘掉再画新的一组：底图、缩放状态与已加载的 SDK 都留在原地。
+    let hitLines = [];
+    let stationMarkers = [];
+    let loca = null;
+    let pulseLines = null;
+    let pulseSource = null;
+    const drawOverlays = (routes, endpoints) => {
+      if (routePolylines.length) {
+        map.remove(routePolylines);
+        routePolylines.length = 0;
+      }
+      if (hitLines.length) {
+        map.remove(hitLines);
+        hitLines = [];
+      }
+      if (stationMarkers.length) {
+        map.remove(stationMarkers);
+        stationMarkers = [];
+      }
+      const legend = document.querySelector('.map-legend');
       const features = routes.flatMap((route) => routeLines(route).map((line) => ({
         type: 'Feature',
         properties: {
@@ -1063,7 +1128,6 @@ $animationMarkup  $legendMarkup<script>
       if (colorByRoute) {
         // 按线路着色的地图：每条线路一条实线，底下垫一圈浅色描边，并排的
         // 多条线也能分开。上下行共用同一条中心线，不再把同一条几何叠画两遍。
-        const legend = document.querySelector('.map-legend');
         if (legend) legend.style.display = 'none';
         const polylines = [];
         routes.forEach((route) => {
@@ -1091,29 +1155,14 @@ $animationMarkup  $legendMarkup<script>
           routePolylines.push(casing, line);
           polylines.push(casing, line);
         });
-        map.add(polylines);
-      } else {
-        const source = new Loca.GeoJSONSource({
-          data: { type: 'FeatureCollection', features }
-        });
-        const loca = new Loca.Container({ map });
-        const lines = new Loca.PulseLineLayer({
-          zIndex: 11,
-          opacity: 1,
-          visible: true,
-          zooms: [2, 22]
-        });
-        lines.setSource(source);
-
+        if (polylines.length) map.add(polylines);
+      } else if (typeof Loca !== 'undefined') {
         // 经过次数决定线宽与亮度：按对数拉开差距，常走的线又粗又亮，只走过一次的
         // 线仍看得见。Loca 的 style 支持按 feature 取值的函数（属性级样式）。
         const maxFrequency = features.reduce(
           (max, feature) => Math.max(max, feature.properties.frequency), 1);
         // 只有一趟行程时所有线一样粗，图例没有意义。
-        if (maxFrequency <= 1) {
-          const legend = document.querySelector('.map-legend');
-          if (legend) legend.style.display = 'none';
-        }
+        if (legend) legend.style.display = maxFrequency <= 1 ? 'none' : '';
         const frequencyOf = (feature) => {
           const value = feature && feature.properties && feature.properties.frequency;
           return typeof value === 'number' && value > 0 ? value : 1;
@@ -1128,8 +1177,45 @@ $animationMarkup  $legendMarkup<script>
           (${darkMode ? '0.62' : '0.55'} + ${darkMode ? '0.38' : '0.45'} * intensityOf(feature)) + ')';
         const trailColorOf = (source, feature) => 'rgba(${darkMode ? '255,178,6' : '180,72,0'},' +
           (${darkMode ? '0.10' : '0.36'} + ${darkMode ? '0.24' : '0.42'} * intensityOf(feature)) + ')';
-
-        lines.setStyle({
+        const geojson = { type: 'FeatureCollection', features };
+        if (!loca) {
+          loca = new Loca.Container({ map });
+          pulseSource = new Loca.GeoJSONSource({ data: geojson });
+          pulseLines = new Loca.PulseLineLayer({
+            zIndex: 11,
+            opacity: 1,
+            visible: true,
+            zooms: [2, 22]
+          });
+          pulseLines.setSource(pulseSource);
+          loca.add(pulseLines);
+          loca.animate.start();
+          // 应用切到后台或页面不可见时停掉脉冲动画的帧循环，回来再续上，
+          // 免得 WebView 在后台空转耗电。
+          let locaPaused = false;
+          document.addEventListener('visibilitychange', () => {
+            const hidden = document.hidden;
+            if (hidden === locaPaused) return;
+            locaPaused = hidden;
+            try {
+              if (hidden) {
+                if (typeof loca.animate.pause === 'function') loca.animate.pause();
+                else loca.animate.stop();
+              } else {
+                if (typeof loca.animate.resume === 'function') loca.animate.resume();
+                else loca.animate.start();
+              }
+            } catch (error) {
+              console.error(error);
+            }
+          });
+        } else if (typeof pulseSource.setData === 'function') {
+          pulseSource.setData(geojson);
+        } else {
+          pulseSource = new Loca.GeoJSONSource({ data: geojson });
+          pulseLines.setSource(pulseSource);
+        }
+        pulseLines.setStyle({
           altitude: 0,
           lineWidth: lineWidthOf,
           headColor: headColorOf,
@@ -1137,27 +1223,11 @@ $animationMarkup  $legendMarkup<script>
           interval: 0.45,
           duration: 3200
         });
-        loca.add(lines);
-        loca.animate.start();
-        // 应用切到后台或页面不可见时停掉脉冲动画的帧循环，回来再续上，
-        // 免得 WebView 在后台空转耗电。
-        let locaPaused = false;
-        document.addEventListener('visibilitychange', () => {
-          const hidden = document.hidden;
-          if (hidden === locaPaused) return;
-          locaPaused = hidden;
-          try {
-            if (hidden) {
-              if (typeof loca.animate.pause === 'function') loca.animate.pause();
-              else loca.animate.stop();
-            } else {
-              if (typeof loca.animate.resume === 'function') loca.animate.resume();
-              else loca.animate.start();
-            }
-          } catch (error) {
-            console.error(error);
-          }
-        });
+        if (features.length) {
+          if (typeof pulseLines.show === 'function') pulseLines.show();
+        } else if (typeof pulseLines.hide === 'function') {
+          pulseLines.hide();
+        }
       }
 
       // 有 id 才能跳到行程详情：自己的行程用本地 id，他人主页的公开行程用
@@ -1208,7 +1278,7 @@ $animationMarkup  $legendMarkup<script>
       //
       // 单趟行程的详情地图不需要从线上点出车次（tripLinks 为假），只保留这些
       // 透明命中线给 fitView 用，不再挂弹窗。
-      const hitLines = routes.flatMap((route) => routeLines(route).map((line) => {
+      hitLines = routes.flatMap((route) => routeLines(route).map((line) => {
         const hitLine = new AMap.Polyline({
           path: line.coordinates,
           strokeColor: '#000000',
@@ -1260,13 +1330,9 @@ $animationMarkup  $legendMarkup<script>
         if (tripLinks) hitLine.on('click', openRoutePopup);
         return hitLine;
       }));
-      map.add(hitLines);
+      if (hitLines.length) map.add(hitLines);
 
-      ${showStationMarkers ? '''const endpoints = $endpointJson;
-      endpoints.forEach((endpoint) => {
-        endpoint.entries = hydrateEntries(endpoint.entries);
-      });
-      const endpointMaxVisits = endpoints.reduce(
+      ${showStationMarkers ? '''const endpointMaxVisits = endpoints.reduce(
         (max, endpoint) => Math.max(max, Number(endpoint.visits) || 1), 1);
       // 车站圆点沿用动画地图的外观，直径随「始发/终到」次数按对数增长，
       // 并夹在固定上下限内。站名不常显，点击圆点才弹出来。
@@ -1292,7 +1358,7 @@ $animationMarkup  $legendMarkup<script>
         }
         return null;
       };
-      const markers = endpoints.map((endpoint) => {
+      stationMarkers = endpoints.map((endpoint) => {
         const color = lineColorAt(endpoint.position) ||
           '${darkMode ? '#ECFFB1' : '#7A4B00'}';
         const size = stationSize(endpoint.visits);
@@ -1344,26 +1410,38 @@ $animationMarkup  $legendMarkup<script>
         });
         return marker;
       });
-      map.add(markers);''' : ''}
+      if (stationMarkers.length) map.add(stationMarkers);''' : ''}
+    };
 
-      // 默认视角要装得下整条轨迹。内嵌 WebView 在脚本刚执行时容器可能还没
-      // 拿到最终尺寸，setFitView 会按错误视口计算缩放，所以布局完成后再套一次；
-      // 窗口宽度变化时也重新套。软键盘开合只改变高度，不能借此重新取景缩放。
-      let fitWidth = 0;
-      let fitSettled = false;
-      const fitRoute = () => {
-        const width = document.documentElement.clientWidth;
-        if (fitSettled && width === fitWidth) return;
-        fitWidth = width;
-        map.setFitView(hitLines, false, $resolvedFitPadding);
-      };
+    // 默认视角要装得下整条轨迹。内嵌 WebView 在脚本刚执行时容器可能还没
+    // 拿到最终尺寸，setFitView 会按错误视口计算缩放，所以布局完成后再套一次；
+    // 窗口宽度变化时也重新套。软键盘开合只改变高度，不能借此重新取景缩放。
+    let fitWidth = 0;
+    let fitSettled = false;
+    const fitRoute = (force) => {
+      if (!hitLines.length) return;
+      const width = document.documentElement.clientWidth;
+      if (!force && fitSettled && width === fitWidth) return;
+      fitWidth = width;
+      map.setFitView(hitLines, false, $resolvedFitPadding);
+    };
+    // 宿主只改线路数据时走这里，不再重载整页。
+    window.TripMapApplyData = (payload) => {
+      if (!payload || !Array.isArray(payload.routes)) return;
+      const nextRoutes = hydrateRoutes(payload.routes);
+      const nextEndpoints = hydrateEndpoints(
+        Array.isArray(payload.endpoints) ? payload.endpoints : []);
+      drawOverlays(nextRoutes, nextEndpoints);
+      fitRoute(true);
+    };
+    drawOverlays(routes, endpoints);
+    fitRoute();
+    setTimeout(() => {
       fitRoute();
-      setTimeout(() => {
-        fitRoute();
-        fitSettled = true;
-      }, 200);
-      window.addEventListener('resize', fitRoute);
-    }
+      fitSettled = true;
+    }, 200);
+    window.addEventListener('resize', () => fitRoute());
+    postToHost({ type: 'ready' });
 $playbackScript    }).catch((error) => {
       console.error(error);
     });
