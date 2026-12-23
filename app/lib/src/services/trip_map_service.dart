@@ -1348,10 +1348,20 @@ $animationMarkup  $legendMarkup<script>
 
       // 默认视角要装得下整条轨迹。内嵌 WebView 在脚本刚执行时容器可能还没
       // 拿到最终尺寸，setFitView 会按错误视口计算缩放，所以布局完成后再套一次；
-      // 窗口尺寸变化时也重新套。
-      const fitRoute = () => map.setFitView(hitLines, false, $resolvedFitPadding);
+      // 窗口宽度变化时也重新套。软键盘开合只改变高度，不能借此重新取景缩放。
+      let fitWidth = 0;
+      let fitSettled = false;
+      const fitRoute = () => {
+        const width = document.documentElement.clientWidth;
+        if (fitSettled && width === fitWidth) return;
+        fitWidth = width;
+        map.setFitView(hitLines, false, $resolvedFitPadding);
+      };
       fitRoute();
-      setTimeout(fitRoute, 200);
+      setTimeout(() => {
+        fitRoute();
+        fitSettled = true;
+      }, 200);
       window.addEventListener('resize', fitRoute);
     }
 $playbackScript    }).catch((error) => {

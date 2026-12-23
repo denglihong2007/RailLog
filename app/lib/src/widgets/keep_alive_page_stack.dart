@@ -73,9 +73,14 @@ class _PageLayer extends StatelessWidget {
           // 永远停在 opacity 1，盖住新页面。
           child: TickerMode(
             enabled: visible,
-            child: Padding(
-              padding: EdgeInsets.only(bottom: keyboardInset),
-              child: child,
+            // 非当前页不能持有焦点：否则隐藏页里的输入框在返回路由时会被
+            // 重新聚焦，软件键盘随之弹出。
+            child: ExcludeFocus(
+              excluding: !visible,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: keyboardInset),
+                child: child,
+              ),
             ),
           ),
         ),

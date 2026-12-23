@@ -56,20 +56,24 @@ class TripMapWebView extends StatelessWidget {
     } else {
       return const _WebViewError(message: '当前平台暂不支持地图视图');
     }
-    if (!absorbGestures) return view;
+    if (!absorbGestures) return ExcludeFocus(child: view);
     // 鼠标滚轮在地图上滚动时，PointerSignal 会同时发给 WebView 和祖先滚动视图，
     // 结果是地图缩放、页面也跟着滚。这里先一步“认领”滚轮信号，让外层滚动视图
     // 收不到这次信号；WebView 自己的 Listener 仍然会收到并缩放地图。
-    return Listener(
-      onPointerSignal: (event) {
-        if (event is PointerScrollEvent) {
-          GestureBinding.instance.pointerSignalResolver.register(
-            event,
-            (_) {},
-          );
-        }
-      },
-      child: view,
+    // 地图不含需要输入文本的控件，也不应进入 Flutter 焦点树：否则退出路由时
+    // 焦点可能被恢复到 WebView，触发软键盘并把地图的视口高度一起改掉。
+    return ExcludeFocus(
+      child: Listener(
+        onPointerSignal: (event) {
+          if (event is PointerScrollEvent) {
+            GestureBinding.instance.pointerSignalResolver.register(
+              event,
+              (_) {},
+            );
+          }
+        },
+        child: view,
+      ),
     );
   }
 }
