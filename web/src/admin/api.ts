@@ -724,7 +724,15 @@ async function downloadFile(path: string, fallbackName: string): Promise<void> {
   const blob = await response.blob()
   const disposition = response.headers.get('Content-Disposition') ?? ''
   const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition)
-  const name = match?.[1] ? decodeURIComponent(match[1]) : fallbackName
+  // 文件名里可能带未转义的 % 字符（例如 100%.apk），decodeURIComponent 会抛 URIError。
+  let name = fallbackName
+  if (match?.[1]) {
+    try {
+      name = decodeURIComponent(match[1])
+    } catch {
+      name = match[1]
+    }
+  }
 
   const url = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
