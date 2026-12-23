@@ -189,12 +189,15 @@ def load_version(path: Path) -> tuple[list[tuple], dict[str, int]]:
             seq = int(row[1])
         except ValueError:
             seq = len(block) + 1
-        if seq == len(block) + 1:
-            block.append(row)
-        else:
+        if seq <= len(block):
+            # seq 回退：同一车次的第二份时刻表开始，按需求丢弃后面那块。
             finished.add(key)
             stats["extra_blocks"] += 1
             stats["extra_rows"] += 1
+        else:
+            # seq 递增（哪怕中间缺号）都还算同一块：源数据少写一站只是缺号，
+            # 不能因此把后面所有站都当成新块丢掉。
+            block.append(row)
 
     for (code1, code2), block in blocks.items():
         stats["trains"] += 1

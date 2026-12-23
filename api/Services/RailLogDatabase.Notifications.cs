@@ -258,6 +258,9 @@ public sealed partial class RailLogDatabase
             .Distinct()
             .Take(200)
             .ToList();
+        // 传了列表但里面全是非法 ID（例如客户端误传 0 或负数）时不能当成「全部已读」，
+        // 否则一次误操作就会把用户整箱未读通知清空。
+        if (ids is { Count: > 0 } && targets.Count == 0) return;
         if (targets.Count == 0)
         {
             command.CommandText = """

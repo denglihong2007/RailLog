@@ -142,6 +142,18 @@ const titles: Record<ViewName, { title: string; subtitle: string }> = {
   'audit-logs': { title: '操作日志', subtitle: '管理员在后台执行的关键操作留痕' },
 }
 
+/**
+ * hash 里的路径片段可能带非法百分号转义（例如手改的 #/users/100%zz/trips），
+ * 直接 decodeURIComponent 会抛 URIError，把整个后台页面白屏掉。
+ */
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
 function parseRoute(): Route {
   const hash = window.location.hash.replace(/^#\/?/, '')
   const [path = '', search = ''] = hash.split('?')
@@ -182,7 +194,7 @@ function parseRoute(): Route {
     const tripId = Number(params.get('trip'))
     return {
       view: 'user-trips',
-      userId: decodeURIComponent(parts[1]),
+      userId: safeDecode(parts[1]),
       tripId: Number.isInteger(tripId) && tripId > 0 ? tripId : undefined,
     }
   }
