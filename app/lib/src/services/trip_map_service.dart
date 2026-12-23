@@ -661,19 +661,148 @@ String _encodeEndpointsJson(
       .toList(),
 ).replaceAll('<', r'\u003c');
 
-/// 已经加载好的地图页只换线路与站点数据时下发的脚本。
+List<int> _resolvedFitPadding({
+  List<int>? fitPadding,
+  required bool hasPlaybackBar,
+}) =>
+    fitPadding ??
+    (hasPlaybackBar ? <int>[48, 150, 48, 48] : <int>[48, 48, 48, 48]);
+
+String _encodeAnimationJson(
+  TripAnimationPlan animation,
+  Map<StationCoordinate, List<double>> positionCache, {
+  required NonStopStationDisplay nonStopDisplay,
+  required MapFollowMode followMode,
+  required bool autoZoom,
+  required double initialZoom,
+  required double originZoom,
+  required double terminalZoom,
+  required double junctionZoom,
+  required double stopZoom,
+  required int zoomTransitionMs,
+  required int zoomCooldownMs,
+}) => jsonEncode({
+  'departure': animation.departure.millisecondsSinceEpoch,
+  'arrival': animation.arrival.millisecondsSinceEpoch,
+  'utcOffsetMinutes': animation.utcOffsetMinutes,
+  'sourceLabel': animation.sourceLabel,
+  // 渲染偏好：车站显示模式、摄像机跟随与缩放倍率。倍率是相对「整条
+  // 行程铺满视野」的基准缩放，1 表示不放大，脚本里按 log2 换算成级别。
+  'view': {
+    'nonStopDisplay': nonStopDisplay.name,
+    'follow': followMode.name,
+    'autoZoom': autoZoom,
+    'initialZoom': initialZoom,
+    'originZoom': originZoom,
+    'terminalZoom': terminalZoom,
+    'junctionZoom': junctionZoom,
+    'stopZoom': stopZoom,
+    'zoomDurationMs': zoomTransitionMs,
+    'cooldownMs': zoomCooldownMs,
+  },
+  'stops': [
+    for (final stop in animation.stops)
+      {
+        'name': stop.name,
+        'position': _cachedAmapPosition(stop.coordinate, positionCache),
+        'time': stop.time.millisecondsSinceEpoch,
+        'arrival': stop.arrival?.millisecondsSinceEpoch,
+        'departure': stop.departure?.millisecondsSinceEpoch,
+        'kind': stop.kind.name,
+        'estimated': stop.estimated,
+        'line': stop.lineName,
+      },
+  ],
+  'moves': [
+    for (final move in animation.moves)
+      {
+        'from': move.fromIndex,
+        'to': move.toIndex,
+        'start': move.start.millisecondsSinceEpoch,
+        'end': move.end.millisecondsSinceEpoch,
+        'color': move.color,
+        'line': move.lineName,
+        'path': [
+          for (final point in move.points)
+            _cachedAmapPosition(point, positionCache),
+        ],
+      },
+  ],
+}).replaceAll('<', r'\u003c');
+
+/// 已经加载好的地图页只更新状态时下发的脚本。
 ///
-/// 与 [buildAmapHtml] 共用同一套数据编码；页面里的 `TripMapApplyData`
-/// 会摘掉旧覆盖物再画新的一组，底图、缩放状态和已加载的 SDK 都保留。
-String buildAmapDataScript(
-  List<TripMapRoute> routes, {
+/// 与 [buildAmapHtml] 共用同一套数据编码；页面里的 `TripMapApplyState`
+/// 会更新底图设置、摘掉旧覆盖物再画新的一组，底图和已加载的 SDK 都保留。
+String buildAmapStateScript({
+  required List<TripMapRoute> routes,
   List<TripMapEndpoint> endpoints = const [],
+  required bool darkMode,
+  required String backgroundColor,
+  required bool showStationMarkers,
+  required bool showLegend,
+  required bool colorByRoute,
+  required bool tripLinks,
+  required bool entityLinks,
+  required MapDetailLevel detailLevel,
+  List<int>? fitPadding,
+  int playbackBottomInset = 0,
+  TripAnimationPlan? animation,
+  bool playback = true,
+  NonStopStationDisplay nonStopDisplay = NonStopStationDisplay.normal,
+  MapFollowMode followMode = MapFollowMode.off,
+  bool autoZoom = false,
+  double initialZoom = 2,
+  double originZoom = 4,
+  double terminalZoom = 4,
+  double junctionZoom = 4.5,
+  double stopZoom = 2.5,
+  int zoomTransitionMs = 700,
+  int zoomCooldownMs = 1500,
 }) {
   final positionCache = <StationCoordinate, List<double>>{};
   final routesJson = _encodeRoutesJson(routes, positionCache);
   final endpointsJson = _encodeEndpointsJson(endpoints, positionCache);
-  return 'window.TripMapApplyData && window.TripMapApplyData('
-      '{"routes":$routesJson,"endpoints":$endpointsJson});';
+  final hasPlaybackBar = animation != null && playback;
+  final padding = _resolvedFitPadding(
+    fitPadding: fitPadding,
+    hasPlaybackBar: hasPlaybackBar,
+  );
+  final options = jsonEncode({
+    'darkMode': darkMode,
+    'backgroundColor': backgroundColor,
+    'showStationMarkers': showStationMarkers,
+    'showLegend': showLegend,
+    'colorByRoute': colorByRoute,
+    'tripLinks': tripLinks,
+    'entityLinks': entityLinks,
+    'features': detailLevel.features,
+    'showLabel': detailLevel.showLabel,
+    'fitPadding': padding,
+    'playbackBottomInset': playbackBottomInset,
+    'hasPlaybackBar': hasPlaybackBar,
+  }).replaceAll('<', r'\u003c');
+  var payload =
+      '{"options":$options,"routes":$routesJson,"endpoints":$endpointsJson';
+  if (animation != null) {
+    final animationJson = _encodeAnimationJson(
+      animation,
+      positionCache,
+      nonStopDisplay: nonStopDisplay,
+      followMode: followMode,
+      autoZoom: autoZoom,
+      initialZoom: initialZoom,
+      originZoom: originZoom,
+      terminalZoom: terminalZoom,
+      junctionZoom: junctionZoom,
+      stopZoom: stopZoom,
+      zoomTransitionMs: zoomTransitionMs,
+      zoomCooldownMs: zoomCooldownMs,
+    );
+    payload += ',"animation":$animationJson,"playback":$playback';
+  }
+  payload += '}';
+  return 'window.TripMapApplyState && window.TripMapApplyState($payload);';
 }
 
 String buildAmapHtml(
@@ -688,6 +817,9 @@ String buildAmapHtml(
   bool tripLinks = true,
   bool entityLinks = false,
   TripAnimationPlan? animation,
+
+  /// 即使初始为按线路着色也加载 Loca，便于之后在已加载页面里切换回脉冲图层。
+  bool forcePulseLayer = false,
 
   /// 是否带播放器（播放条、列车图标、帧循环）。静态地图传 false。
   bool playback = true,
@@ -715,8 +847,6 @@ String buildAmapHtml(
   // 那些实例），按对象身份缓存坐标转换；同时把精度收拢到 6 位小数（约 0.1 米），
   // 既够画铁轨，又能把整份 HTML 里的坐标文本缩掉近一半。
   final positionCache = <StationCoordinate, List<double>>{};
-  List<double> amapPosition(StationCoordinate coordinate) =>
-      _cachedAmapPosition(coordinate, positionCache);
 
   // 要素名全是 ASCII，不必像 routeJson 那样做尖括号转义。
   final featuresJson = jsonEncode(detailLevel.features);
@@ -726,51 +856,20 @@ String buildAmapHtml(
   // 全量地图的 HTML 与之前逐字节一致。
   final animationJson = animation == null
       ? ''
-      : jsonEncode({
-          'departure': animation.departure.millisecondsSinceEpoch,
-          'arrival': animation.arrival.millisecondsSinceEpoch,
-          'utcOffsetMinutes': animation.utcOffsetMinutes,
-          'sourceLabel': animation.sourceLabel,
-          // 渲染偏好：车站显示模式、摄像机跟随与缩放倍率。倍率是相对「整条
-          // 行程铺满视野」的基准缩放，1 表示不放大，脚本里按 log2 换算成级别。
-          'view': {
-            'nonStopDisplay': nonStopDisplay.name,
-            'follow': followMode.name,
-            'autoZoom': autoZoom,
-            'initialZoom': initialZoom,
-            'originZoom': originZoom,
-            'terminalZoom': terminalZoom,
-            'junctionZoom': junctionZoom,
-            'stopZoom': stopZoom,
-            'zoomDurationMs': zoomTransitionMs,
-            'cooldownMs': zoomCooldownMs,
-          },
-          'stops': [
-            for (final stop in animation.stops)
-              {
-                'name': stop.name,
-                'position': amapPosition(stop.coordinate),
-                'time': stop.time.millisecondsSinceEpoch,
-                'arrival': stop.arrival?.millisecondsSinceEpoch,
-                'departure': stop.departure?.millisecondsSinceEpoch,
-                'kind': stop.kind.name,
-                'estimated': stop.estimated,
-                'line': stop.lineName,
-              },
-          ],
-          'moves': [
-            for (final move in animation.moves)
-              {
-                'from': move.fromIndex,
-                'to': move.toIndex,
-                'start': move.start.millisecondsSinceEpoch,
-                'end': move.end.millisecondsSinceEpoch,
-                'color': move.color,
-                'line': move.lineName,
-                'path': [for (final point in move.points) amapPosition(point)],
-              },
-          ],
-        }).replaceAll('<', r'\u003c');
+      : _encodeAnimationJson(
+          animation,
+          positionCache,
+          nonStopDisplay: nonStopDisplay,
+          followMode: followMode,
+          autoZoom: autoZoom,
+          initialZoom: initialZoom,
+          originZoom: originZoom,
+          terminalZoom: terminalZoom,
+          junctionZoom: junctionZoom,
+          stopZoom: stopZoom,
+          zoomTransitionMs: zoomTransitionMs,
+          zoomCooldownMs: zoomCooldownMs,
+        );
   final animationCss = animation == null
       ? ''
       : '''
@@ -874,8 +973,12 @@ String buildAmapHtml(
   // 只有带播放器的动画地图才有压在底部的播放条；静态地图沿用了同一份动画
   // 数据，但条子不显示，留白和控件就不能替一条不存在的条子让位。
   final hasPlaybackBar = animation != null && playback;
+  final resolvedPadding = _resolvedFitPadding(
+    fitPadding: fitPadding,
+    hasPlaybackBar: hasPlaybackBar,
+  );
   final resolvedFitPadding =
-      '[${(fitPadding ?? (hasPlaybackBar ? <int>[48, 150, 48, 48] : <int>[48, 48, 48, 48])).join(', ')}]';
+      '[${resolvedPadding.join(', ')}]';
   // 播放条同样压住左下角的比例尺和右下角的工具栏，把它们抬到条子上面。
   // 不留播放条时保持原来的控件参数，避免动到全量地图的观感。
   final playbackControlOffset = 130 + playbackBottomInset;
@@ -895,20 +998,19 @@ String buildAmapHtml(
         );
   // 脉冲图层只在非按线路着色且确有线路时才用，按线路着色（例如单趟行程详情）
   // 不必下载 loca.js；脚本并行下载、按顺序执行可以少等一个来回。
-  final usesLoca = !colorByRoute && routes.isNotEmpty;
+  final usesLoca = forcePulseLayer || (!colorByRoute && routes.isNotEmpty);
   final sdkTag = utf8.decode(base64.decode(_mapSdkTag));
   final locaScriptEntry = usesLoca
       ? ",\n      'https://webapi.amap.com/loca?v=2.0.0&key=$sdkTag'"
       : '';
-  // 主页地图的面板会盖住大部分底图，左上角的图例既挤又没意义。
-  final legendMarkup = showLegend
-      ? '''<div class="map-legend" aria-hidden="true">
+  // 图例常驻在页面里，运行时按 showLegend / 着色模式显隐；主页等不想显示
+  // 图例的页面由状态脚本隐藏它。
+  const legendMarkup = '''<div class="map-legend" aria-hidden="true">
     <span class="map-legend-title">经过次数</span>
     <span class="map-legend-item"><i class="map-legend-sample sample-low"></i>少</span>
     <span class="map-legend-item"><i class="map-legend-sample sample-high"></i>多</span>
   </div>
-  '''
-      : '';
+  ''';
 
   return '''<!doctype html>
 <html lang="zh-CN">
@@ -1001,6 +1103,20 @@ $animationMarkup  $legendMarkup<script>
     const colorByRoute = $colorByRoute;
     const tripLinks = $tripLinks;
     const entityLinks = $entityLinks;
+    // 下面这些是运行时状态：跨页或设置变化时由 TripMapApplyState 改写，
+    // 不重载页面，底图与已加载的 SDK 都沿用。
+    let activeColorByRoute = colorByRoute;
+    let activeTripLinks = tripLinks;
+    let activeEntityLinks = entityLinks;
+    let activeDarkMode = ${darkMode ? 'true' : 'false'};
+    let activeBackgroundColor = ${jsonEncode(backgroundColor)};
+    let activeFeatures = $featuresJson;
+    let activeShowLabel = ${detailLevel.showLabel ? 'true' : 'false'};
+    let activeShowLegend = ${showLegend ? 'true' : 'false'};
+    let activeShowStationMarkers = ${showStationMarkers ? 'true' : 'false'};
+    let activeFitPadding = [${resolvedPadding.join(', ')}];
+    let activePlaybackBottomInset = $playbackBottomInset;
+    let activeHasPlaybackBar = ${hasPlaybackBar ? 'true' : 'false'};
     const directionColor = (direction) =>
       direction === 'direction1' ? '#7DD3FC' : '#FDBA74';
 
@@ -1020,7 +1136,7 @@ $animationMarkup  $legendMarkup<script>
     // 时只显示文字，不挂可点样式。
     const bindEntityLink = (element, entityType, name) => {
       const value = (name || '').trim();
-      if (!entityLinks || !value) return false;
+      if (!activeEntityLinks || !value) return false;
       element.classList.add('is-link');
       element.tabIndex = 0;
       const open = () => postToHost({
@@ -1041,7 +1157,7 @@ $animationMarkup  $legendMarkup<script>
       return true;
     };
 
-    const map = new AMap.Map('map', {
+    let map = new AMap.Map('map', {
       zoom: 4.5,
       center: [104.2, 35.7],
       showLabel: ${detailLevel.showLabel},
@@ -1057,8 +1173,10 @@ $animationMarkup  $legendMarkup<script>
       touchZoomCenter: 1,
       mapStyle: 'amap://styles/${darkMode ? 'dark' : 'whitesmoke'}'
     });
-    map.addControl($scaleControl);
-    map.addControl($toolbarControl);
+    let scaleControl = $scaleControl;
+    let toolbarControl = $toolbarControl;
+    map.addControl(scaleControl);
+    map.addControl(toolbarControl);
 
     // 底图样式是异步加载的，构造参数里的 showLabel 个别情况下会被样式覆盖，
     // 表现为「设置了显示文字标注却时有时无」。就绪后再补设一次，层级设置
@@ -1066,7 +1184,7 @@ $animationMarkup  $legendMarkup<script>
     const applyLabelStatus = () => {
       try {
         if (typeof map.setStatus === 'function') {
-          map.setStatus({ showLabel: ${detailLevel.showLabel} });
+          map.setStatus({ showLabel: activeShowLabel });
         }
       } catch (error) {
         console.error(error);
@@ -1102,6 +1220,44 @@ $animationMarkup  $legendMarkup<script>
     let loca = null;
     let pulseLines = null;
     let pulseSource = null;
+    // 应用切到后台或页面不可见时停掉脉冲动画的帧循环，回来再续上，
+    // 免得 WebView 在后台空转耗电。
+    let locaPaused = false;
+    document.addEventListener('visibilitychange', () => {
+      if (!loca) return;
+      const hidden = document.hidden;
+      if (hidden === locaPaused) return;
+      locaPaused = hidden;
+      try {
+        if (hidden) {
+          if (typeof loca.animate.pause === 'function') loca.animate.pause();
+          else loca.animate.stop();
+        } else {
+          if (typeof loca.animate.resume === 'function') loca.animate.resume();
+          else loca.animate.start();
+        }
+      } catch (error) {
+        console.error(error);
+      }
+    });
+    const disposeLoca = () => {
+      if (!loca) return;
+      const oldLoca = loca;
+      loca = null;
+      pulseLines = null;
+      pulseSource = null;
+      try {
+        if (typeof oldLoca.animate.stop === 'function') oldLoca.animate.stop();
+      } catch (error) {
+        console.error(error);
+      }
+      try {
+        if (typeof oldLoca.destroy === 'function') oldLoca.destroy();
+      } catch (error) {
+        console.error(error);
+      }
+    };
+
     const drawOverlays = (routes, endpoints) => {
       if (routePolylines.length) {
         map.remove(routePolylines);
@@ -1125,10 +1281,16 @@ $animationMarkup  $legendMarkup<script>
         },
         geometry: { type: 'LineString', coordinates: line.coordinates }
       })));
-      if (colorByRoute) {
+      const maxFrequency = features.reduce(
+        (max, feature) => Math.max(max, feature.properties.frequency), 1);
+      if (legend) {
+        const show = activeShowLegend && !activeColorByRoute && maxFrequency > 1;
+        legend.style.display = show ? 'flex' : 'none';
+      }
+      if (activeColorByRoute) {
         // 按线路着色的地图：每条线路一条实线，底下垫一圈浅色描边，并排的
         // 多条线也能分开。上下行共用同一条中心线，不再把同一条几何叠画两遍。
-        if (legend) legend.style.display = 'none';
+        if (pulseLines && typeof pulseLines.hide === 'function') pulseLines.hide();
         const polylines = [];
         routes.forEach((route) => {
           if (!route.coordinates.length) return;
@@ -1159,10 +1321,6 @@ $animationMarkup  $legendMarkup<script>
       } else if (typeof Loca !== 'undefined') {
         // 经过次数决定线宽与亮度：按对数拉开差距，常走的线又粗又亮，只走过一次的
         // 线仍看得见。Loca 的 style 支持按 feature 取值的函数（属性级样式）。
-        const maxFrequency = features.reduce(
-          (max, feature) => Math.max(max, feature.properties.frequency), 1);
-        // 只有一趟行程时所有线一样粗，图例没有意义。
-        if (legend) legend.style.display = maxFrequency <= 1 ? 'none' : '';
         const frequencyOf = (feature) => {
           const value = feature && feature.properties && feature.properties.frequency;
           return typeof value === 'number' && value > 0 ? value : 1;
@@ -1173,10 +1331,12 @@ $animationMarkup  $legendMarkup<script>
         const lineWidthOf = (source, feature) => maxFrequency <= 1
           ? 4
           : 3 + 8 * intensityOf(feature);
-        const headColorOf = (source, feature) => 'rgba(${darkMode ? '236,255,177' : '122,75,0'},' +
-          (${darkMode ? '0.62' : '0.55'} + ${darkMode ? '0.38' : '0.45'} * intensityOf(feature)) + ')';
-        const trailColorOf = (source, feature) => 'rgba(${darkMode ? '255,178,6' : '180,72,0'},' +
-          (${darkMode ? '0.10' : '0.36'} + ${darkMode ? '0.24' : '0.42'} * intensityOf(feature)) + ')';
+        const headColorOf = (source, feature) => (activeDarkMode
+          ? 'rgba(236,255,177,' + (0.62 + 0.38 * intensityOf(feature)) + ')'
+          : 'rgba(122,75,0,' + (0.55 + 0.45 * intensityOf(feature)) + ')');
+        const trailColorOf = (source, feature) => (activeDarkMode
+          ? 'rgba(255,178,6,' + (0.10 + 0.24 * intensityOf(feature)) + ')'
+          : 'rgba(180,72,0,' + (0.36 + 0.42 * intensityOf(feature)) + ')');
         const geojson = { type: 'FeatureCollection', features };
         if (!loca) {
           loca = new Loca.Container({ map });
@@ -1190,25 +1350,6 @@ $animationMarkup  $legendMarkup<script>
           pulseLines.setSource(pulseSource);
           loca.add(pulseLines);
           loca.animate.start();
-          // 应用切到后台或页面不可见时停掉脉冲动画的帧循环，回来再续上，
-          // 免得 WebView 在后台空转耗电。
-          let locaPaused = false;
-          document.addEventListener('visibilitychange', () => {
-            const hidden = document.hidden;
-            if (hidden === locaPaused) return;
-            locaPaused = hidden;
-            try {
-              if (hidden) {
-                if (typeof loca.animate.pause === 'function') loca.animate.pause();
-                else loca.animate.stop();
-              } else {
-                if (typeof loca.animate.resume === 'function') loca.animate.resume();
-                else loca.animate.start();
-              }
-            } catch (error) {
-              console.error(error);
-            }
-          });
         } else if (typeof pulseSource.setData === 'function') {
           pulseSource.setData(geojson);
         } else {
@@ -1235,7 +1376,7 @@ $animationMarkup  $legendMarkup<script>
       // 同一种行。
       const appendEntryRow = (list, entry, colored) => {
         const row = document.createElement('div');
-        const canOpen = tripLinks &&
+        const canOpen = activeTripLinks &&
           (entry.tripId != null || entry.ticketId != null);
         row.className = canOpen ? 'route-popup-row is-link' : 'route-popup-row';
         const train = document.createElement('strong');
@@ -1290,7 +1431,7 @@ $animationMarkup  $legendMarkup<script>
           lineCap: 'round',
           zIndex: 12,
           bubble: false,
-          cursor: tripLinks ? 'pointer' : 'default'
+          cursor: activeTripLinks ? 'pointer' : 'default'
         });
         const openRoutePopup = (event) => {
           const content = document.createElement('div');
@@ -1327,12 +1468,13 @@ $animationMarkup  $legendMarkup<script>
             offset: new AMap.Pixel(0, -8)
           }).open(map, event.lnglat);
         };
-        if (tripLinks) hitLine.on('click', openRoutePopup);
+        if (activeTripLinks) hitLine.on('click', openRoutePopup);
         return hitLine;
       }));
       if (hitLines.length) map.add(hitLines);
 
-      ${showStationMarkers ? '''const endpointMaxVisits = endpoints.reduce(
+      ${showStationMarkers ? '''if (activeShowStationMarkers && endpoints.length) {
+      const endpointMaxVisits = endpoints.reduce(
         (max, endpoint) => Math.max(max, Number(endpoint.visits) || 1), 1);
       // 车站圆点沿用动画地图的外观，直径随「始发/终到」次数按对数增长，
       // 并夹在固定上下限内。站名不常显，点击圆点才弹出来。
@@ -1360,7 +1502,7 @@ $animationMarkup  $legendMarkup<script>
       };
       stationMarkers = endpoints.map((endpoint) => {
         const color = lineColorAt(endpoint.position) ||
-          '${darkMode ? '#ECFFB1' : '#7A4B00'}';
+          (activeDarkMode ? '#ECFFB1' : '#7A4B00');
         const size = stationSize(endpoint.visits);
         const hit = document.createElement('span');
         hit.className = 'map-station-hit';
@@ -1410,7 +1552,8 @@ $animationMarkup  $legendMarkup<script>
         });
         return marker;
       });
-      if (stationMarkers.length) map.add(stationMarkers);''' : ''}
+      if (stationMarkers.length) map.add(stationMarkers);
+      }''' : ''}
     };
 
     // 默认视角要装得下整条轨迹。内嵌 WebView 在脚本刚执行时容器可能还没
@@ -1423,17 +1566,155 @@ $animationMarkup  $legendMarkup<script>
       const width = document.documentElement.clientWidth;
       if (!force && fitSettled && width === fitWidth) return;
       fitWidth = width;
-      map.setFitView(hitLines, false, $resolvedFitPadding);
+      map.setFitView(hitLines, false, activeFitPadding);
     };
-    // 宿主只改线路数据时走这里，不再重载整页。
-    window.TripMapApplyData = (payload) => {
+    const applyDocumentTheme = () => {
+      document.documentElement.style.background = activeBackgroundColor;
+      document.body.style.background = activeBackgroundColor;
+      const mapElement = document.getElementById('map');
+      if (mapElement) mapElement.style.background = activeBackgroundColor;
+      const legendElement = document.querySelector('.map-legend');
+      if (legendElement) {
+        legendElement.style.background = activeDarkMode
+          ? 'rgba(10,16,22,.74)'
+          : 'rgba(255,255,255,.9)';
+        legendElement.style.color = activeDarkMode
+          ? '#FFF'
+          : 'rgba(10,16,22,.78)';
+        legendElement.querySelectorAll('.map-legend-sample').forEach((sample) => {
+          sample.style.background = activeDarkMode ? '#ECFFB1' : '#7A4B00';
+        });
+      }
+    };
+    const configureControls = () => {
+      if (!map) return;
+      try {
+        map.removeControl(scaleControl);
+        map.removeControl(toolbarControl);
+      } catch (error) {
+        console.error(error);
+      }
+      scaleControl = activeHasPlaybackBar
+        ? new AMap.Scale({ position: 'LB', offset: [15, 130 + activePlaybackBottomInset] })
+        : new AMap.Scale();
+      toolbarControl = activeHasPlaybackBar
+        ? new AMap.ToolBar({ position: 'RB', offset: [15, 130 + activePlaybackBottomInset] })
+        : new AMap.ToolBar({ position: 'RB' });
+      map.addControl(scaleControl);
+      map.addControl(toolbarControl);
+    };
+    const createMap = () => new AMap.Map('map', {
+      zoom: 4.5,
+      center: [104.2, 35.7],
+      showLabel: activeShowLabel,
+      features: activeFeatures,
+      isHotspot: false,
+      viewMode: '2D',
+      resizeEnable: true,
+      zoomEnable: true,
+      scrollWheel: true,
+      touchZoomCenter: 1,
+      mapStyle: activeDarkMode
+        ? 'amap://styles/dark'
+        : 'amap://styles/whitesmoke'
+    });
+    const bindMapStatus = () => {
+      map.on('complete', applyLabelStatus);
+      setTimeout(applyLabelStatus, 600);
+    };
+    // 宿主只改地图状态时走这里：底图配置没变就不动地图实例，只更新设置
+    // 并重画覆盖物；底图样式、要素或主题变了就只重建地图对象，不重载页面。
+    window.TripMapApplyState = (payload) => {
       if (!payload || !Array.isArray(payload.routes)) return;
+      const options = payload.options || {};
       const nextRoutes = hydrateRoutes(payload.routes);
       const nextEndpoints = hydrateEndpoints(
         Array.isArray(payload.endpoints) ? payload.endpoints : []);
+      const nextDark = options.darkMode === undefined
+        ? activeDarkMode
+        : Boolean(options.darkMode);
+      const nextFeatures = Array.isArray(options.features)
+        ? options.features
+        : activeFeatures;
+      const nextShowLabel = options.showLabel === undefined
+        ? activeShowLabel
+        : Boolean(options.showLabel);
+      const nextColorByRoute = options.colorByRoute === undefined
+        ? activeColorByRoute
+        : Boolean(options.colorByRoute);
+      const nextTripLinks = options.tripLinks === undefined
+        ? activeTripLinks
+        : Boolean(options.tripLinks);
+      const nextEntityLinks = options.entityLinks === undefined
+        ? activeEntityLinks
+        : Boolean(options.entityLinks);
+      const nextShowLegend = options.showLegend === undefined
+        ? activeShowLegend
+        : Boolean(options.showLegend);
+      const nextShowStationMarkers = options.showStationMarkers === undefined
+        ? activeShowStationMarkers
+        : Boolean(options.showStationMarkers);
+      const nextPlaybackBottomInset = options.playbackBottomInset === undefined
+        ? activePlaybackBottomInset
+        : Number(options.playbackBottomInset) || 0;
+      const nextHasPlaybackBar = options.hasPlaybackBar === undefined
+        ? activeHasPlaybackBar
+        : Boolean(options.hasPlaybackBar);
+      const nextBackground = options.backgroundColor === undefined
+        ? activeBackgroundColor
+        : String(options.backgroundColor);
+      const needsNewMap = nextDark !== activeDarkMode ||
+        JSON.stringify(nextFeatures) !== JSON.stringify(activeFeatures) ||
+        nextShowLabel !== activeShowLabel;
+      activeColorByRoute = nextColorByRoute;
+      activeTripLinks = nextTripLinks;
+      activeEntityLinks = nextEntityLinks;
+      activeShowLegend = nextShowLegend;
+      activeShowStationMarkers = nextShowStationMarkers;
+      activeBackgroundColor = nextBackground;
+      if (Array.isArray(options.fitPadding)) activeFitPadding = options.fitPadding;
+      const controlsChanged = nextHasPlaybackBar !== activeHasPlaybackBar ||
+        nextPlaybackBottomInset !== activePlaybackBottomInset;
+      activeHasPlaybackBar = nextHasPlaybackBar;
+      activePlaybackBottomInset = nextPlaybackBottomInset;
+      const pbElement = document.getElementById('pb');
+      if (pbElement) {
+        pbElement.style.bottom = (12 + activePlaybackBottomInset) + 'px';
+      }
+      applyDocumentTheme();
+      if (needsNewMap) {
+        if (typeof window.TripMapBeforeMapRebuild === 'function') {
+          try {
+            window.TripMapBeforeMapRebuild();
+          } catch (error) {
+            console.error(error);
+          }
+        }
+        disposeLoca();
+        routePolylines.length = 0;
+        hitLines = [];
+        stationMarkers = [];
+        try {
+          map.destroy();
+        } catch (error) {
+          console.error(error);
+        }
+        activeDarkMode = nextDark;
+        activeFeatures = nextFeatures;
+        activeShowLabel = nextShowLabel;
+        map = createMap();
+        configureControls();
+        bindMapStatus();
+      } else if (controlsChanged) {
+        configureControls();
+      }
       drawOverlays(nextRoutes, nextEndpoints);
+      if (typeof window.TripMapApplyAnimation === 'function') {
+        window.TripMapApplyAnimation(payload);
+      }
       fitRoute(true);
     };
+    applyDocumentTheme();
     drawOverlays(routes, endpoints);
     fitRoute();
     setTimeout(() => {
@@ -1441,8 +1722,8 @@ $animationMarkup  $legendMarkup<script>
       fitSettled = true;
     }, 200);
     window.addEventListener('resize', () => fitRoute());
-    postToHost({ type: 'ready' });
-$playbackScript    }).catch((error) => {
+$playbackScript    postToHost({ type: 'ready' });
+    }).catch((error) => {
       console.error(error);
     });
   </script>
@@ -1466,6 +1747,8 @@ String _buildAnimationScript(
     // 静态地图沿用同一份站点数据，但不要播放器：不建列车图标、不起帧循环。
     const playbackEnabled = $playback;
     const camFitPadding = $fitPaddingExpression;
+    // 线路、时刻或设置变化时只重装这一层动画，地图对象与底图不重建。
+    const installAnimation = (animation, playbackEnabled, camFitPadding, playbackBottomInset) => {
     const view = animation.view || {};
     const stops = animation.stops;
     const moves = animation.moves;
@@ -1491,6 +1774,40 @@ String _buildAnimationScript(
     const ICON_REPLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5a7 7 0 1 1-7 7h2a5 5 0 1 0 5-5v3L7 6l5-4z"/></svg>';
 
     if (stops.length > 1 && moves.length) {
+      const cleanups = [];
+      let disposed = false;
+      let animationFrameId = 0;
+      let playing = false;
+      let announceElement = null;
+      let announceStop = null;
+      let announceTimer = 0;
+      let traveled = [];
+      let trainMarker = null;
+      let trainArrow = null;
+      let trainCore = null;
+      const animationMarkers = [];
+      const after = (callback, delay) => {
+        const id = setTimeout(() => {
+          if (disposed) return;
+          callback();
+        }, delay);
+        cleanups.push(() => clearTimeout(id));
+        return id;
+      };
+      const onWindow = (event, handler) => {
+        window.addEventListener(event, handler);
+        cleanups.push(() => window.removeEventListener(event, handler));
+      };
+      const onMap = (event, handler) => {
+        map.on(event, handler);
+        cleanups.push(() => {
+          try {
+            map.off(event, handler);
+          } catch (error) {
+            console.error(error);
+          }
+        });
+      };
       const pb = document.getElementById('pb');
       const pbToggle = document.getElementById('pb-toggle');
       const pbClock = document.getElementById('pb-clock');
@@ -1666,10 +1983,6 @@ String _buildAnimationScript(
       };
 
       // 静态地图只要站点：底图压暗、轨迹覆盖层和列车图标都归播放器管。
-      let traveled = [];
-      let trainMarker = null;
-      let trainArrow = null;
-      let trainCore = null;
       if (playbackEnabled) {
       // 底图折线压暗，已走过的一段再用高饱和的同色实线盖上去。
       routePolylines.forEach((line) => line.setOptions({ strokeOpacity: 0.32 }));
@@ -1856,8 +2169,9 @@ String _buildAnimationScript(
             content: stationPopup(stop, index)
           }).open(map, stop.position);
         });
-        map.add(marker);
+        animationMarkers.push(marker);
       });
+      if (animationMarkers.length) map.add(animationMarkers);
 
       if (playbackEnabled) {
       // ---- 摄像机：自动缩放 + 跟随列车 ----
@@ -1900,12 +2214,12 @@ String _buildAnimationScript(
       let camPadBottom = 0;
       const camMeasurePad = () => {
         // 底部面板会盖住地图下沿，播放条本身也抬到了面板上方，两段都要扣掉。
-        camPadBottom = $playbackBottomInset +
+        camPadBottom = playbackBottomInset +
           (pb.offsetHeight ? pb.offsetHeight + 16 : 0);
       };
       camMeasurePad();
-      window.setTimeout(camMeasurePad, 400);
-      window.addEventListener('resize', camMeasurePad);
+      after(camMeasurePad, 400);
+      onWindow('resize', camMeasurePad);
       const camSize = () => {
         const element = document.getElementById('map');
         return { width: element.clientWidth, height: element.clientHeight };
@@ -1982,9 +2296,9 @@ String _buildAnimationScript(
       // 手动拖动、滚轮或触屏之后先让用户看几秒，再自动恢复跟随，免得镜头
       // 立刻把画面拽回去。
       const camTouch = () => { camUserUntil = Date.now() + 6000; };
-      map.on('dragstart', camTouch);
-      map.on('touchstart', camTouch);
-      map.on('mousewheel', camTouch);
+      onMap('dragstart', camTouch);
+      onMap('touchstart', camTouch);
+      onMap('mousewheel', camTouch);
       const camApply = (zoom, center, anchor) => {
         camAppliedZoom = zoom;
         camAppliedAnchor = camToPoint(anchor);
@@ -2038,13 +2352,17 @@ String _buildAnimationScript(
           }
         }
       };
-      map.on('complete', () => setTimeout(camCalibrate, 300));
-      setTimeout(camCalibrate, 600);
+      const camComplete = () => after(camCalibrate, 300);
+      onMap('complete', camComplete);
+      after(camCalibrate, 600);
       // 窗口尺寸变了会重新 setFitView，基准和初始视图都要按新视口重算一遍。
-      window.addEventListener('resize', () => {
+      const camResize = () => {
+        if (disposed) return;
         camReady = false;
-        setTimeout(camCalibrate, 320);
-      });
+        after(camCalibrate, 320);
+      };
+      window.addEventListener('resize', camResize);
+      cleanups.push(() => window.removeEventListener('resize', camResize));
       const camStopDistance = [];
       let camTotal = 0;
       moves.forEach((move, index) => {
@@ -2249,11 +2567,9 @@ String _buildAnimationScript(
       };
 
       // 播放时列车经过站点的冒泡：停靠 / 通过 / 到达，换线站再补一行线路变化。
-      const announceElement = document.createElement('div');
+      announceElement = document.createElement('div');
       announceElement.className = 'pb-announce';
       document.body.append(announceElement);
-      let announceStop = null;
-      let announceTimer = 0;
       const placeAnnounce = () => {
         if (!announceStop) return;
         const point = map.lngLatToContainer(announceStop.position);
@@ -2320,7 +2636,6 @@ String _buildAnimationScript(
         }
       }
       let currentMs = departureMs;
-      let playing = false;
       let lastFrameMs = 0;
       let lastPathMs = 0;
 
@@ -2491,7 +2806,7 @@ String _buildAnimationScript(
           render(currentMs, true);
           return;
         }
-        window.requestAnimationFrame(tick);
+        animationFrameId = window.requestAnimationFrame(tick);
       };
       const setPlaying = (value) => {
         if (value && currentMs >= arrivalMs) {
@@ -2512,7 +2827,7 @@ String _buildAnimationScript(
         lastBoundary = boundaryOf(findState(currentMs));
         if (playing) hideAnnounce();
         pbToggle.innerHTML = playing ? ICON_PAUSE : (currentMs >= arrivalMs ? ICON_REPLAY : ICON_PLAY);
-        if (playing) window.requestAnimationFrame(tick);
+        if (playing) animationFrameId = window.requestAnimationFrame(tick);
       };
       const seek = () => {
         const value = Number(pbRange.value);
@@ -2570,7 +2885,87 @@ String _buildAnimationScript(
       pbSpeed.textContent = speedLabels[speedIndex];
       render(departureMs, true);
       }
+
+      const cleanup = () => {
+        if (disposed) return;
+        disposed = true;
+        playing = false;
+        if (animationFrameId) cancelAnimationFrame(animationFrameId);
+        clearTimeout(announceTimer);
+        for (let index = cleanups.length - 1; index >= 0; index--) {
+          try {
+            cleanups[index]();
+          } catch (error) {
+            console.error(error);
+          }
+        }
+        cleanups.length = 0;
+        try {
+          if (trainMarker) map.remove(trainMarker);
+        } catch (error) {
+          console.error(error);
+        }
+        traveled.forEach((entry) => {
+          if (!entry.shown) return;
+          try {
+            map.remove([entry.casing, entry.line]);
+          } catch (error) {
+            console.error(error);
+          }
+        });
+        try {
+          if (animationMarkers.length) map.remove(animationMarkers);
+        } catch (error) {
+          console.error(error);
+        }
+        if (announceElement && announceElement.parentNode) {
+          announceElement.parentNode.removeChild(announceElement);
+        }
+        if (pb) {
+          pb.hidden = true;
+          // 克隆替换会连同播放条上的事件监听一起摘掉，下次安装重新绑定。
+          if (pb.parentNode) pb.parentNode.replaceChild(pb.cloneNode(true), pb);
+        }
+      };
+      return cleanup;
     }
+    return () => {};
+    };
+    let animationCleanup = null;
+    const teardownAnimation = () => {
+      if (!animationCleanup) return;
+      const cleanup = animationCleanup;
+      animationCleanup = null;
+      try {
+        cleanup();
+      } catch (error) {
+        console.error(error);
+      }
+    };
+    window.TripMapBeforeMapRebuild = teardownAnimation;
+    window.TripMapApplyAnimation = (payload) => {
+      teardownAnimation();
+      if (!payload || !payload.animation) return;
+      const options = payload.options || {};
+      const fitPadding = Array.isArray(options.fitPadding)
+        ? options.fitPadding
+        : camFitPadding;
+      const bottomInset = typeof options.playbackBottomInset === 'number'
+        ? options.playbackBottomInset
+        : $playbackBottomInset;
+      animationCleanup = installAnimation(
+        payload.animation,
+        payload.playback !== false,
+        fitPadding,
+        bottomInset
+      );
+    };
+    animationCleanup = installAnimation(
+      animation,
+      playbackEnabled,
+      camFitPadding,
+      $playbackBottomInset
+    );
 ''';
 
 class _TripMapRouteGroup {

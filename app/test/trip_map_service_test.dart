@@ -1087,7 +1087,7 @@ void main() {
     expect(lightHtml, isNot(contains('new AMap.Marker')));
   });
 
-  test('只更新线路数据时下发就地重绘脚本', () {
+  test('只更新地图状态时下发就地更新脚本', () {
     final route = TripMapRoute(
       name: '</script>',
       lineName: '京沪高速线',
@@ -1110,8 +1110,8 @@ void main() {
         StationCoordinate(latitude: 31.2, longitude: 121.3),
       ],
     );
-    final script = buildAmapDataScript(
-      [route],
+    final script = buildAmapStateScript(
+      routes: [route],
       endpoints: [
         TripMapEndpoint(
           station: '北京站',
@@ -1119,30 +1119,68 @@ void main() {
           entries: route.entries,
         ),
       ],
+      darkMode: false,
+      backgroundColor: '#FFFFFF',
+      showStationMarkers: true,
+      showLegend: true,
+      colorByRoute: true,
+      tripLinks: true,
+      entityLinks: true,
+      detailLevel: MapDetailLevel.normal,
+      fitPadding: const [48, 150, 48, 48],
     );
 
     expect(
       script,
-      startsWith('window.TripMapApplyData && window.TripMapApplyData('),
+      startsWith('window.TripMapApplyState && window.TripMapApplyState('),
     );
     expect(script, contains(r'\u003c/script>'));
     expect(script, isNot(contains('</script>')));
+    expect(script, contains('"options":{'));
+    expect(script, contains('"darkMode":false'));
+    expect(script, contains('"backgroundColor":"#FFFFFF"'));
+    expect(script, contains('"showStationMarkers":true'));
+    expect(script, contains('"showLegend":true'));
+    expect(script, contains('"colorByRoute":true'));
+    expect(script, contains('"tripLinks":true'));
+    expect(script, contains('"entityLinks":true'));
+    expect(script, contains('"features":["bg","point","road"]'));
+    expect(script, contains('"showLabel":true'));
+    expect(script, contains('"fitPadding":[48,150,48,48]'));
+    expect(script, contains('"hasPlaybackBar":false'));
+    expect(script, contains('"playbackBottomInset":0'));
     expect(script, contains('"color":"#FF0000"'));
     expect(script, contains('"station":"北京站"'));
     expect(script, contains('[["G1","2026-01-01",0,11,22]]'));
+    expect(script, isNot(contains('"animation":')));
 
-    // 页面里也要提供这个入口，摘掉旧覆盖物后再画新的一组。
+    // 页面里也要提供这个入口，按状态更新设置、摘掉旧覆盖物后再画新的一组。
     final html = buildAmapHtml(
       [route],
       darkMode: false,
       backgroundColor: '#FFFFFF',
       showStationMarkers: true,
     );
-    expect(html, contains('window.TripMapApplyData = (payload)'));
+    expect(html, contains('window.TripMapApplyState = (payload)'));
     expect(html, contains('map.remove(routePolylines)'));
     expect(html, contains('map.remove(hitLines)'));
     expect(html, contains('map.remove(stationMarkers)'));
     expect(html, contains("postToHost({ type: 'ready' })"));
+    // 状态里能运行时切换主题、底图档位、着色与图例，不需要重新加载页面。
+    expect(html, contains('let activeColorByRoute = colorByRoute;'));
+    expect(html, contains('let activeTripLinks = tripLinks;'));
+    expect(html, contains('let activeEntityLinks = entityLinks;'));
+    expect(html, contains('let activeDarkMode = false;'));
+    expect(html, contains('let activeShowLegend = true;'));
+    expect(html, contains('let activeShowStationMarkers = true;'));
+    expect(html, contains('let activeFitPadding = [48, 48, 48, 48];'));
+    expect(html, contains('let activePlaybackBottomInset = 0;'));
+    // 跨页复用页面壳时（如详情进全屏），播放栏要跟着新的底部留白移动。
+    expect(
+      html,
+      contains("pbElement.style.bottom = (12 + activePlaybackBottomInset) + 'px';"),
+    );
+    expect(html, contains('map.setStatus({ showLabel: activeShowLabel })'));
   });
 
   test('线路弹窗显示线路名称，名称可跳转实体详情页', () {
@@ -1352,7 +1390,11 @@ void main() {
       expect(defaultHtml, contains('features: ["bg","point","road"]'));
       expect(defaultHtml, contains('showLabel: true'));
       // 样式异步加载后补设一次，文字标注不会「时有时无」。
-      expect(defaultHtml, contains('map.setStatus({ showLabel: true })'));
+      expect(
+        defaultHtml,
+        contains('map.setStatus({ showLabel: activeShowLabel })'),
+      );
+      expect(defaultHtml, contains('let activeShowLabel = true;'));
 
       // 底图地名/POI 不该有悬停高亮——点了没有任何反应，看着能点是骗人的。
       expect(defaultHtml, contains('isHotspot: false'));
@@ -1368,7 +1410,11 @@ void main() {
       expect(htmlFor(MapDetailLevel.simplified), contains('showLabel: false'));
       expect(
         htmlFor(MapDetailLevel.simplified),
-        contains('map.setStatus({ showLabel: false })'),
+        contains('map.setStatus({ showLabel: activeShowLabel })'),
+      );
+      expect(
+        htmlFor(MapDetailLevel.simplified),
+        contains('let activeShowLabel = false;'),
       );
       expect(htmlFor(MapDetailLevel.simplified), isNot(contains('"point"')));
     });
@@ -1484,9 +1530,10 @@ void main() {
       );
       expect(html, isNot(contains('const animation =')));
       expect(html, isNot(contains('id="pb"')));
+      expect(html, contains('let activeFitPadding = [48, 48, 48, 48];'));
       expect(
         html,
-        contains('map.setFitView(hitLines, false, [48, 48, 48, 48])'),
+        contains('map.setFitView(hitLines, false, activeFitPadding)'),
       );
     });
 
@@ -1504,15 +1551,93 @@ void main() {
         playback: false,
       );
       expect(html, contains('const playbackEnabled = false;'));
+      expect(html, contains('let activeFitPadding = [48, 48, 48, 48];'));
       expect(
         html,
-        contains('map.setFitView(hitLines, false, [48, 48, 48, 48])'),
+        contains('map.setFitView(hitLines, false, activeFitPadding)'),
       );
-      expect(html, isNot(contains("new AMap.Scale({ position: 'LB'")));
+      expect(html, contains('let scaleControl = new AMap.Scale();'));
+      expect(
+        html,
+        contains("let toolbarControl = new AMap.ToolBar({ position: 'RB' });"),
+      );
+      expect(
+        html,
+        isNot(contains("let scaleControl = new AMap.Scale({ position: 'LB'")),
+      );
       // 摄像机代码仍然生成，但整段包在 if (playbackEnabled) 里，静态地图不执行。
       expect(html, contains('if (playbackEnabled) {'));
       // 站点圆点仍由动画脚本画，静态地图也看得到整条线路的车站。
       expect(html, contains('pb-station-dot'));
+    });
+
+    test('状态脚本携带动画时间轴与运行时选项', () {
+      final script = buildAmapStateScript(
+        routes: [route()],
+        darkMode: true,
+        backgroundColor: '#0B1220',
+        showStationMarkers: false,
+        showLegend: false,
+        colorByRoute: true,
+        tripLinks: false,
+        entityLinks: false,
+        detailLevel: MapDetailLevel.simplified,
+        fitPadding: const [48, 184, 48, 48],
+        playbackBottomInset: 54,
+        animation: plan(),
+        playback: true,
+        nonStopDisplay: NonStopStationDisplay.hidden,
+        followMode: MapFollowMode.centered,
+        autoZoom: true,
+        initialZoom: 3,
+        originZoom: 2.5,
+        terminalZoom: 3.5,
+        junctionZoom: 4,
+        stopZoom: 2.2,
+        zoomTransitionMs: 500,
+        zoomCooldownMs: 900,
+      );
+      expect(
+        script,
+        startsWith('window.TripMapApplyState && window.TripMapApplyState('),
+      );
+      expect(script, contains('"darkMode":true'));
+      expect(script, contains('"showStationMarkers":false'));
+      expect(script, contains('"showLegend":false'));
+      expect(script, contains('"features":["bg","road"]'));
+      expect(script, contains('"showLabel":false'));
+      expect(script, contains('"fitPadding":[48,184,48,48]'));
+      expect(script, contains('"playbackBottomInset":54'));
+      expect(script, contains('"hasPlaybackBar":true'));
+      expect(script, contains('"animation":{"departure":'));
+      expect(script, contains('"sourceLabel":"历史时刻表"'));
+      expect(script, contains('"nonStopDisplay":"hidden"'));
+      expect(script, contains('"follow":"centered"'));
+      expect(script, contains('"autoZoom":true'));
+      expect(script, contains('"initialZoom":3.0'));
+      expect(script, contains('"terminalZoom":3.5'));
+      expect(script, contains('"zoomDurationMs":500'));
+      expect(script, contains('"cooldownMs":900'));
+      expect(script, contains('"playback":true'));
+
+      // 静态模式仍带同一条时间轴给站点圆点用，但不显示播放条、不留播放条白。
+      final staticScript = buildAmapStateScript(
+        routes: [route()],
+        darkMode: false,
+        backgroundColor: '#FFFFFF',
+        showStationMarkers: false,
+        showLegend: false,
+        colorByRoute: true,
+        tripLinks: false,
+        entityLinks: false,
+        detailLevel: MapDetailLevel.normal,
+        animation: plan(),
+        playback: false,
+      );
+      expect(staticScript, contains('"hasPlaybackBar":false'));
+      expect(staticScript, contains('"fitPadding":[48,48,48,48]'));
+      expect(staticScript, contains('"animation":{"departure":'));
+      expect(staticScript, contains('"playback":false'));
     });
 
     test('传入动画后带上播放条、时间轴与折线色', () {
@@ -1537,18 +1662,29 @@ void main() {
       expect(html, contains('routePolylines.push(casing, line);'));
       expect(html, contains('strokeColor: route.color'));
       // 底部留出播放条的高度；比例尺和工具栏也要抬到播放条上面。
+      expect(html, contains('let activeFitPadding = [48, 150, 48, 48];'));
       expect(
         html,
-        contains('map.setFitView(hitLines, false, [48, 150, 48, 48])'),
+        contains('map.setFitView(hitLines, false, activeFitPadding)'),
       );
       expect(
         html,
-        contains("new AMap.Scale({ position: 'LB', offset: [15, 130] })"),
+        contains(
+          "new AMap.Scale({ position: 'LB', offset: [15, 130 + activePlaybackBottomInset] })",
+        ),
       );
       expect(
         html,
-        contains("new AMap.ToolBar({ position: 'RB', offset: [15, 130] })"),
+        contains(
+          "new AMap.ToolBar({ position: 'RB', offset: [15, 130 + activePlaybackBottomInset] })",
+        ),
       );
+      expect(html, contains('window.TripMapApplyAnimation = (payload) =>'));
+      expect(
+        html,
+        contains('window.TripMapBeforeMapRebuild = teardownAnimation;'),
+      );
+      expect(html, contains('window.TripMapApplyAnimation(payload);'));
       // 站点圆点按简图的样式画：办客站带中心点、通过站是小空心圈。
       expect(html, contains('pb-station-dot is-pass'));
       expect(html, contains('pb-station-dot-core'));
@@ -1807,9 +1943,11 @@ void main() {
       expect(html, contains('const tripLinks = false;'));
       expect(
         html,
-        contains("if (tripLinks) hitLine.on('click', openRoutePopup);"),
+        contains("if (activeTripLinks) hitLine.on('click', openRoutePopup);"),
       );
-      expect(html, contains("cursor: tripLinks ? 'pointer' : 'default'"));
+      expect(html, contains("cursor: activeTripLinks ? 'pointer' : 'default'"));
+      // 宿主之后仍可运行时就地切换弹窗链接。
+      expect(html, contains('let activeTripLinks = tripLinks;'));
     });
 
     // 往回拖进度条时，画到后面的「已走过」折线必须收回去；否则轨迹只增不减，

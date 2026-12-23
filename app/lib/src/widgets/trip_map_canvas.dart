@@ -38,10 +38,8 @@ class TripMapCanvas extends StatefulWidget {
 class _TripMapCanvasState extends State<TripMapCanvas> {
   MapDetailLevel _detailLevel = MapSettings.instance.detailLevel;
   bool _colorByRoute = MapSettings.instance.colorByRoute;
-  String? _cachedKey;
-  String? _cachedHtml;
-  TripMapData? _cachedData;
-  String? _cachedUpdateScript;
+  String? _cachedStateKey;
+  String? _cachedStateScript;
 
   @override
   void initState() {
@@ -93,13 +91,13 @@ class _TripMapCanvasState extends State<TripMapCanvas> {
     final routes = colorByRoute
         ? _colorRoutesByLine(data.routes, theme.colorScheme)
         : data.routes;
-    // 整份 HTML 动辄数 MB：底图档位、配色与选项变了才重建页面；只是线路数据
-    // 变了（切换日期、聚焦范围等）就发给已加载的页面就地重画，不重载地图。
-    final cacheKey = [
+    // 状态脚本只含线路、站点与可运行时改写的设置；整份 HTML 只有共用会话
+    // 首次装载页面壳时才生成，切换日期、聚焦范围与底图设置都不再重载页面。
+    final stateKey = [
+      identityHashCode(data),
       isDark,
       surface,
       _cssColor(theme.colorScheme.outline),
-      theme.colorScheme.brightness.name,
       _detailLevel.name,
       colorByRoute,
       widget.showStationMarkers,
@@ -107,46 +105,46 @@ class _TripMapCanvasState extends State<TripMapCanvas> {
       widget.onOpenEntity != null,
       widget.fitPadding?.join(',') ?? '',
     ].join('|');
-    final cachedHtml = _cachedHtml;
-    final String html;
-    final String? updateScript;
-    if (cachedHtml != null && cacheKey == _cachedKey) {
-      html = cachedHtml;
-      if (identical(data, _cachedData)) {
-        updateScript = _cachedUpdateScript;
-      } else {
-        updateScript = buildAmapDataScript(
-          routes,
-          endpoints: data.endpoints,
-        );
-        _cachedData = data;
-        _cachedUpdateScript = updateScript;
-      }
+    final String stateScript;
+    if (_cachedStateScript != null && stateKey == _cachedStateKey) {
+      stateScript = _cachedStateScript!;
     } else {
-      html = buildAmapHtml(
-        routes,
+      stateScript = buildAmapStateScript(
+        routes: routes,
+        endpoints: data.endpoints,
         darkMode: isDark,
         backgroundColor: surface,
         showStationMarkers: widget.showStationMarkers,
+        showLegend: widget.showLegend,
+        colorByRoute: colorByRoute,
+        tripLinks: true,
+        entityLinks: widget.onOpenEntity != null,
+        detailLevel: _detailLevel,
+        fitPadding: widget.fitPadding,
+      );
+      _cachedStateKey = stateKey;
+      _cachedStateScript = stateScript;
+    }
+    return TripMapWebView(
+      sessionKey: 'static-map',
+      shellId: 'static',
+      stateScript: stateScript,
+      htmlBuilder: () => buildAmapHtml(
+        routes,
+        darkMode: isDark,
+        backgroundColor: surface,
+        showStationMarkers: true,
         showLegend: widget.showLegend,
         endpoints: data.endpoints,
         detailLevel: _detailLevel,
         colorByRoute: colorByRoute,
         entityLinks: widget.onOpenEntity != null,
         fitPadding: widget.fitPadding,
-      );
-      _cachedKey = cacheKey;
-      _cachedHtml = html;
-      _cachedData = data;
-      _cachedUpdateScript = null;
-      updateScript = null;
-    }
-    return TripMapWebView(
+        forcePulseLayer: true,
+      ),
       backgroundColor: theme.colorScheme.surface,
       onOpenTrip: widget.onOpenTrip,
       onOpenEntity: widget.onOpenEntity,
-      html: html,
-      updateScript: updateScript,
     );
   }
 }
