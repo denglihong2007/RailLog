@@ -145,6 +145,61 @@ void main() {
     expect(sheetController.size, greaterThan(0.5));
     expect(scrollController.offset, 200);
   });
+
+  testWidgets('最高档时列表顶边把柄外侧的拖动仍会滚动列表', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final sheetController = DraggableScrollableController();
+    addTearDown(sheetController.dispose);
+    late ScrollController scrollController;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: MapSheetLayout(
+            controller: sheetController,
+            minSize: 0.4,
+            maxSize: 0.9,
+            snapSizes: const [0.4, 0.9],
+            map: const ColoredBox(color: Color(0xFF000000)),
+            builder: (context, controller) {
+              scrollController = controller;
+              return CustomScrollView(
+                controller: controller,
+                slivers: [
+                  SliverPersistentHeader(
+                    pinned: true,
+                    delegate: MapSheetHandleDelegate(
+                      background: Theme.of(context).colorScheme.surface,
+                    ),
+                  ),
+                  SliverList(
+                    delegate: SliverChildListDelegate(
+                      List.generate(40, (index) => Text('行 $index')),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    sheetController.animateTo(
+      0.9,
+      duration: const Duration(milliseconds: 1),
+      curve: Curves.linear,
+    );
+    await tester.pumpAndSettle();
+
+    // 面板顶端在 y=80；x=30 不在居中的把柄热区内，应交给列表滚动。
+    await tester.dragFrom(const Offset(30, 90), const Offset(0, -80));
+    await tester.pumpAndSettle();
+
+    expect(sheetController.size, closeTo(0.9, 0.001));
+    expect(scrollController.offset, greaterThan(0));
+  });
 }
 
 class _SheetKeyHost extends StatefulWidget {

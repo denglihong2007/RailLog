@@ -9,6 +9,9 @@ const double kMapDetailCompactBreakpoint = AppLayout.compactBreakpoint;
 /// 底部面板顶端拖动条的高度。
 const double kMapSheetHandleExtent = 22.0;
 
+/// 拖动条可抓取热区的宽度：只覆盖中间把手附近，避免整条顶边截走列表滑动。
+const double kMapSheetHandleHitWidth = 64.0;
+
 /// 面板最高不超过屏幕的 94%，顶上留一点地图。
 const double kMapSheetMaxSize = 0.94;
 
@@ -203,20 +206,28 @@ class _MapSheetLayoutState extends State<MapSheetLayout> {
               ),
             ),
             // 把柄独立叠在面板之上：拖动它只调整面板高度，不会被内容滚动抢走。
+            // 热区收窄到把手附近，顶边其余位置留给列表正常接收滑动。
             Positioned(
               top: handleTop,
               left: 0,
               right: 0,
               height: kMapSheetHandleExtent,
-              child: MouseRegion(
-                cursor: SystemMouseCursors.resizeUpDown,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: (details) =>
-                      _onHandleDragUpdate(details, sheetHeight),
-                  onVerticalDragEnd: (details) =>
-                      _onHandleDragEnd(details.primaryVelocity),
-                  onVerticalDragCancel: () => _onHandleDragEnd(null),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: kMapSheetHandleHitWidth,
+                  height: kMapSheetHandleExtent,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.resizeUpDown,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragUpdate: (details) =>
+                          _onHandleDragUpdate(details, sheetHeight),
+                      onVerticalDragEnd: (details) =>
+                          _onHandleDragEnd(details.primaryVelocity),
+                      onVerticalDragCancel: () => _onHandleDragEnd(null),
+                    ),
+                  ),
                 ),
               ),
             ),

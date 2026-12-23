@@ -1,19 +1,23 @@
 import 'package:material_ui/material_ui.dart';
 
-/// 悬浮顶栏组件离内容区顶部 12，单个组件高 40，组件间距 8。
+/// 悬浮顶栏组件离内容区顶部 12，单个组件视觉高 40，组件间距 8。
 const double kFloatingTopBarTop = 12.0;
 const double kFloatingTopBarHeight = 40.0;
 const double kFloatingTopBarGap = 8.0;
 
+/// 悬浮按钮带 Material 最小点击区，实际布局占位 48，比视觉高度多出的
+/// 上下各 4 也必须算进清除区，否则多行顶栏会和内容/面板贴住。
+const double kFloatingTopBarRowExtent = 48.0;
+
 /// 单行悬浮顶栏下方需要让出的高度：底部留 12，避免内容/面板贴着组件。
 const double kFloatingTopBarClearance =
-    kFloatingTopBarTop + kFloatingTopBarHeight + 12;
+    kFloatingTopBarTop + kFloatingTopBarRowExtent + 12;
 
 /// 多行悬浮顶栏下方需要让出的高度。
 double floatingTopBarClearance({int rows = 1}) => rows <= 1
     ? kFloatingTopBarClearance
     : kFloatingTopBarTop +
-          rows * kFloatingTopBarHeight +
+          rows * kFloatingTopBarRowExtent +
           (rows - 1) * kFloatingTopBarGap +
           12;
 

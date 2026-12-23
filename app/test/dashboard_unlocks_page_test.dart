@@ -5,6 +5,7 @@ import 'package:raillog/src/models/dashboard_unlock_entry.dart';
 import 'package:raillog/src/pages/dashboard_unlocks_page.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/theme/app_theme.dart';
+import 'package:raillog/src/widgets/map_sheet_layout.dart';
 
 DashboardUnlockEntry _entry(String name) => DashboardUnlockEntry(
   name: name,
@@ -132,6 +133,21 @@ void main() {
       ],
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏两行浮动顶栏时最高档面板与第二行保留间距', (tester) async {
+    await _pumpPage(
+      tester,
+      size: const Size(360, 800),
+      primaryViewLabel: '车型',
+      otherViews: [
+        DashboardUnlockView(label: '车号', entries: [_entry('CR400AF-2011')]),
+      ],
+    );
+    final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
+    final secondRowBottom = tester.getRect(find.byTooltip('排序方式')).bottom;
+    final sheetTop = (1 - layout.maxSize) * 800;
+    expect(sheetTop - secondRowBottom, closeTo(12, 0.01));
   });
 
   testWidgets('宽屏下信息区与地图并排且不溢出', (tester) async {
