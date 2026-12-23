@@ -21,7 +21,8 @@ import 'package:raillog/src/widgets/trip_map_background.dart';
 enum _UnlockSortField { unlockTime, tripCount }
 
 const _unlockProgressHeaderExtent = 96.0;
-const _unlockSummaryHeaderExtent = 72.0;
+// 汇总头只有一行「N 项 · 排序」，按内容高度收紧，避免下方列表前留出大片空白。
+const _unlockSummaryHeaderExtent = 40.0;
 
 /// 统计页可切换的另一种口径。切换后不再对应单个实体，条目只能列出行程。
 class DashboardUnlockView {
@@ -140,18 +141,37 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
   }
 
   void _toggleFocus(DashboardUnlockEntry entry) {
+    final focusing = _focusedName != entry.name;
     setState(() {
-      _focusedName = _focusedName == entry.name ? null : entry.name;
+      _focusedName = focusing ? entry.name : null;
     });
+    if (focusing) _collapseSheetForFocus();
   }
 
   void _handlePieFocus(String? name) {
+    var focusing = false;
     setState(() {
       if (name == null) {
         _focusedName = null;
       } else {
-        _focusedName = _focusedName == name ? null : name;
+        focusing = _focusedName != name;
+        _focusedName = focusing ? name : null;
       }
+    });
+    if (focusing) _collapseSheetForFocus();
+  }
+
+  /// 聚焦后把面板收回到较低档，让地图尽量露出来。
+  void _collapseSheetForFocus() {
+    if (!_sheetController.isAttached) return;
+    if (_sheetController.size <= _sheetMinSize + 0.001) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_sheetController.isAttached) return;
+      _sheetController.animateTo(
+        _sheetMinSize,
+        duration: m3MotionDuration,
+        curve: Easing.standard,
+      );
     });
   }
 

@@ -150,6 +150,40 @@ void main() {
     expect(sheetTop - secondRowBottom, closeTo(12, 0.01));
   });
 
+  testWidgets('汇总头与下方列表之间不留下大片空隙', (tester) async {
+    await _pumpPage(tester);
+    final header = tester.getRect(find.textContaining('项 · '));
+    final firstTile = tester.getRect(find.byType(ListTile).first);
+    expect(firstTile.top - header.bottom, lessThanOrEqualTo(16));
+  });
+
+  testWidgets('聚焦后自动收起面板到较低档', (tester) async {
+    await _pumpPage(tester);
+    final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
+    final controller = layout.controller!;
+    controller.animateTo(
+      layout.maxSize,
+      duration: const Duration(milliseconds: 1),
+      curve: Curves.linear,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('聚焦'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('取消聚焦'), findsOneWidget);
+    expect(controller.size, closeTo(layout.minSize, 0.001));
+
+    controller.animateTo(
+      layout.maxSize,
+      duration: const Duration(milliseconds: 1),
+      curve: Curves.linear,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('取消聚焦'));
+    await tester.pumpAndSettle();
+    expect(controller.size, closeTo(layout.maxSize, 0.001));
+  });
+
   testWidgets('宽屏下信息区与地图并排且不溢出', (tester) async {
     await _pumpPage(
       tester,
