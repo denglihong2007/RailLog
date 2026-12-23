@@ -22,10 +22,10 @@ class ViaRouteSegment {
   // 从 Map 结构解析（供父表做 jsonDecode 反序列化）
   factory ViaRouteSegment.fromJson(Map<String, dynamic> json) =>
       ViaRouteSegment(
-        routeName: json['routeName'] as String,
-        fromStation: json['fromStation'] as String,
-        toStation: json['toStation'] as String,
-        mileageKm: (json['mileageKm'] as num).toDouble(),
+        routeName: json['routeName'] as String? ?? '',
+        fromStation: json['fromStation'] as String? ?? '',
+        toStation: json['toStation'] as String? ?? '',
+        mileageKm: (json['mileageKm'] as num?)?.toDouble() ?? 0,
       );
 }
 
