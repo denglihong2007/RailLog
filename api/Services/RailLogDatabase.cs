@@ -253,6 +253,7 @@ public sealed partial class RailLogDatabase
             CREATE TABLE IF NOT EXISTS Announcements (
                 Id TEXT NOT NULL PRIMARY KEY,
                 Text TEXT NOT NULL,
+                Url TEXT NULL,
                 Weight INTEGER NOT NULL DEFAULT 10,
                 IsActive INTEGER NOT NULL DEFAULT 1,
                 SortOrder INTEGER NOT NULL DEFAULT 0,
@@ -390,6 +391,7 @@ public sealed partial class RailLogDatabase
         await EnsureColumnAsync(connection, "EntityReviews", "RouteToStation", "TEXT NULL");
         await EnsureColumnAsync(connection, "UserAchievements", "Experience", "INTEGER NOT NULL DEFAULT 0");
         await EnsureColumnAsync(connection, "UserAchievements", "PeakTripId", "INTEGER NULL");
+        await EnsureColumnAsync(connection, "Announcements", "Url", "TEXT NULL");
         await ExecuteAsync(connection, $"""
             UPDATE AspNetUsers
             SET CreatedAt = '{ToDb(DateTime.Now)}'

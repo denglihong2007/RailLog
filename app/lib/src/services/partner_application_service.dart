@@ -38,6 +38,7 @@ class PartnerApplicationService {
             partnerId: '',
             text: announcement.text,
             weight: announcement.weight,
+            url: announcement.url,
             isAnnouncement: true,
           ),
     ];

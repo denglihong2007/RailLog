@@ -3,12 +3,16 @@ class PartnerAdvertisement {
     required this.partnerId,
     required this.text,
     required this.weight,
+    this.url,
     this.isAnnouncement = false,
   });
 
   final String partnerId;
   final String text;
   final int weight;
+
+  /// 公告的跳转链接；为空时公告不可点击。
+  final String? url;
 
   /// 系统公告与合作伙伴推荐共用主页横幅，但并不引导到「合作应用」页。
   final bool isAnnouncement;
@@ -22,16 +26,28 @@ class PartnerAdvertisement {
 }
 
 class SystemAnnouncement {
-  const SystemAnnouncement({required this.text, required this.weight});
+  const SystemAnnouncement({
+    required this.text,
+    required this.weight,
+    this.url,
+  });
 
   final String text;
   final int weight;
+  final String? url;
 
   factory SystemAnnouncement.fromJson(Map<String, dynamic> json) =>
       SystemAnnouncement(
         text: json['text'] as String? ?? '',
         weight: (json['weight'] as num?)?.toInt() ?? 0,
+        url: _optionalText(json['url']),
       );
+}
+
+String? _optionalText(Object? value) {
+  if (value is! String) return null;
+  final trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
 }
 
 class PartnerAdvertisementConfig {

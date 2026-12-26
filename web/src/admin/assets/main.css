@@ -1731,6 +1731,23 @@ textarea {
   font-size: 11.5px;
 }
 
+.announcement-url {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 620px;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.announcement-url a {
+  overflow: hidden;
+  color: var(--blue);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .order-controls {
   display: flex;
   flex-direction: column;

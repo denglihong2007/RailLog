@@ -47,6 +47,7 @@ import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/public_owner_info.dart';
 import 'package:raillog/src/widgets/trip_map_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 const _dashboardPreviewLimit = 6;
 
@@ -1445,6 +1446,25 @@ class _PartnerAdvertisementLoaderState
   }
 }
 
+Future<void> _openAnnouncementLink(BuildContext context, String url) async {
+  final uri = Uri.tryParse(url);
+  var opened = false;
+  if (uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      uri.host.isNotEmpty) {
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      opened = false;
+    }
+  }
+  if (!opened && context.mounted) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('无法打开公告链接')));
+  }
+}
+
 class _PartnerAdvertisementBanner extends StatelessWidget {
   const _PartnerAdvertisementBanner({
     required this.advertisement,
@@ -1461,6 +1481,14 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final isAnnouncement = advertisement.isAnnouncement;
+    final link = advertisement.url?.trim() ?? '';
+    final VoidCallback? onTap = isAnnouncement
+        ? (link.isEmpty
+            ? null
+            : () => _openAnnouncementLink(context, link))
+        : () => Navigator.of(context).push(
+            m3PageRoute(builder: (_) => const PartnerApplicationsPage()),
+          );
     if (floating) {
       final row = Row(
         children: [
@@ -1482,7 +1510,7 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
               ),
             ),
           ),
-          if (!isAnnouncement)
+          if (onTap != null)
             Icon(Icons.chevron_right, size: 18, color: colors.onSurfaceVariant),
           const SizedBox(width: 4),
           IconButton(
@@ -1512,16 +1540,7 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
           height: kFloatingTopBarHeight,
-          child: isAnnouncement
-              ? row
-              : InkWell(
-                  onTap: () => Navigator.of(context).push(
-                    m3PageRoute(
-                      builder: (_) => const PartnerApplicationsPage(),
-                    ),
-                  ),
-                  child: row,
-                ),
+          child: onTap == null ? row : InkWell(onTap: onTap, child: row),
         ),
       );
     }
@@ -1574,7 +1593,7 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
               ],
             ),
           ),
-          if (!isAnnouncement) ...[
+          if (onTap != null) ...[
             const SizedBox(width: 6),
             Icon(Icons.chevron_right, size: 18, color: colors.onSurfaceVariant),
           ],
@@ -1587,16 +1606,9 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: isAnnouncement
+            child: onTap == null
                 ? content
-                : InkWell(
-                    onTap: () => Navigator.of(context).push(
-                      m3PageRoute(
-                        builder: (_) => const PartnerApplicationsPage(),
-                      ),
-                    ),
-                    child: content,
-                  ),
+                : InkWell(onTap: onTap, child: content),
           ),
           IconButton(
             onPressed: onClose,

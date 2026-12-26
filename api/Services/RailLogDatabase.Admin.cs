@@ -29,7 +29,7 @@ public sealed partial class RailLogDatabase
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Text, Weight, IsActive, SortOrder, CreatedAt, UpdatedAt
+            SELECT Id, Text, Url, Weight, IsActive, SortOrder, CreatedAt, UpdatedAt
             FROM Announcements
             ORDER BY IsActive DESC, SortOrder ASC, CreatedAt ASC;
             """;
@@ -40,11 +40,12 @@ public sealed partial class RailLogDatabase
             items.Add(new AdminAnnouncement(
                 reader.GetString(0),
                 reader.GetString(1),
-                reader.GetInt32(2),
-                reader.GetInt32(3) == 1,
-                reader.GetInt32(4),
-                FromDb(reader.GetString(5)),
-                FromDb(reader.GetString(6))));
+                reader.IsDBNull(2) ? null : reader.GetString(2),
+                reader.GetInt32(3),
+                reader.GetInt32(4) == 1,
+                reader.GetInt32(5),
+                FromDb(reader.GetString(6)),
+                FromDb(reader.GetString(7))));
         }
         return items;
     }
@@ -59,7 +60,7 @@ public sealed partial class RailLogDatabase
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Text, Weight
+            SELECT Text, Weight, Url
             FROM Announcements
             WHERE IsActive = 1 AND Weight > 0
             ORDER BY SortOrder ASC, CreatedAt ASC;
@@ -67,7 +68,10 @@ public sealed partial class RailLogDatabase
         var items = new List<SystemAnnouncementResponse>();
         await using var reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
-            items.Add(new SystemAnnouncementResponse(reader.GetString(0), reader.GetInt32(1)));
+            items.Add(new SystemAnnouncementResponse(
+                reader.GetString(0),
+                reader.GetInt32(1),
+                reader.IsDBNull(2) ? null : reader.GetString(2)));
         return items;
     }
 
@@ -90,6 +94,16 @@ public sealed partial class RailLogDatabase
         var text = request.Text?.Trim() ?? string.Empty;
         if (text.Length is < 1 or > 256)
             return (null, "公告内容应为 1 至 256 个字符");
+        var url = string.IsNullOrWhiteSpace(request.Url) ? null : request.Url.Trim();
+        if (url is not null)
+        {
+            if (url.Length > 512)
+                return (null, "公告链接不能超过 512 个字符");
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var parsed)
+                || (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps)
+                || string.IsNullOrEmpty(parsed.Host))
+                return (null, "公告链接需为 http 或 https 地址");
+        }
         var weight = Math.Clamp(request.Weight, 0, 1000);
         var sortOrder = Math.Clamp(request.SortOrder, 0, 9999);
         var now = DateTime.Now;
@@ -99,10 +113,11 @@ public sealed partial class RailLogDatabase
         await connection.OpenAsync();
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO Announcements (Id, Text, Weight, IsActive, SortOrder, CreatedAt, UpdatedAt)
-            VALUES ($id, $text, $weight, $active, $sortOrder, $now, $now)
+            INSERT INTO Announcements (Id, Text, Url, Weight, IsActive, SortOrder, CreatedAt, UpdatedAt)
+            VALUES ($id, $text, $url, $weight, $active, $sortOrder, $now, $now)
             ON CONFLICT(Id) DO UPDATE SET
                 Text = excluded.Text,
+                Url = excluded.Url,
                 Weight = excluded.Weight,
                 IsActive = excluded.IsActive,
                 SortOrder = excluded.SortOrder,
@@ -110,6 +125,7 @@ public sealed partial class RailLogDatabase
             """;
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$text", text);
+        command.Parameters.AddWithValue("$url", (object?)url ?? DBNull.Value);
         command.Parameters.AddWithValue("$weight", weight);
         command.Parameters.AddWithValue("$active", request.IsActive ? 1 : 0);
         command.Parameters.AddWithValue("$sortOrder", sortOrder);
@@ -118,7 +134,7 @@ public sealed partial class RailLogDatabase
 
         await using var read = connection.CreateCommand();
         read.CommandText = """
-            SELECT Id, Text, Weight, IsActive, SortOrder, CreatedAt, UpdatedAt
+            SELECT Id, Text, Url, Weight, IsActive, SortOrder, CreatedAt, UpdatedAt
             FROM Announcements WHERE Id = $id LIMIT 1;
             """;
         read.Parameters.AddWithValue("$id", id);
@@ -127,11 +143,12 @@ public sealed partial class RailLogDatabase
         return (new AdminAnnouncement(
             reader.GetString(0),
             reader.GetString(1),
-            reader.GetInt32(2),
-            reader.GetInt32(3) == 1,
-            reader.GetInt32(4),
-            FromDb(reader.GetString(5)),
-            FromDb(reader.GetString(6))), null);
+            reader.IsDBNull(2) ? null : reader.GetString(2),
+            reader.GetInt32(3),
+            reader.GetInt32(4) == 1,
+            reader.GetInt32(5),
+            FromDb(reader.GetString(6)),
+            FromDb(reader.GetString(7))), null);
     }
 
     public async Task<bool> DeleteAnnouncementAsync(string id)

@@ -109,7 +109,8 @@ public sealed record PartnerAdvertisementResponse(
 
 public sealed record SystemAnnouncementResponse(
     string Text,
-    int Weight);
+    int Weight,
+    string? Url = null);
 
 public sealed record PartnerAdvertisementConfigResponse(
     int HiddenWeight,
