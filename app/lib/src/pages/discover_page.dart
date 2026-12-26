@@ -7,8 +7,8 @@ import 'package:raillog/src/models/station_line_direction.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
+import 'package:raillog/src/pages/discover_travel_guide_page.dart';
 import 'package:raillog/src/services/discover_service.dart';
-import 'package:raillog/src/services/railgo_links.dart';
 import 'package:raillog/src/services/railgo_service.dart';
 import 'package:raillog/src/services/train_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
@@ -974,7 +974,7 @@ class _DiscoverTrainCard extends StatelessWidget {
           ? colors.primary.withValues(alpha: 0.34)
           : colors.outlineVariant,
       padding: const EdgeInsets.all(AppSpacing.lg),
-      onTap: () => openRailGoTrain(context, entry.trainNumber, date: date),
+      onTap: () => _openTravelGuide(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -993,6 +993,14 @@ class _DiscoverTrainCard extends StatelessWidget {
           const SizedBox(height: AppSpacing.md),
           _buildInfoSection(context),
         ],
+      ),
+    );
+  }
+
+  void _openTravelGuide(BuildContext context) {
+    Navigator.of(context).push<void>(
+      m3PageRoute(
+        builder: (_) => DiscoverTravelGuidePage(entry: entry, date: date),
       ),
     );
   }

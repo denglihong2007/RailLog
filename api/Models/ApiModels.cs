@@ -48,6 +48,17 @@ public sealed record EntityReviewResponse(long Id, string EntityType, string Ent
 public sealed record CreateEntityReviewRequest(string EntityType, string EntityKey, string ReviewType, int Rating, string Comment, long? TripId, long? SecondTripId, int? TransferMinutes, string? RouteFromStation, string? RouteToStation, string? Dish, decimal? Price, IReadOnlyList<string>? MentionUserIds = null);
 public sealed record UpdateEntityReviewRequest(int Rating, string Comment, long? TripId, long? SecondTripId, int? TransferMinutes, string? RouteFromStation, string? RouteToStation, string? Dish, decimal? Price, IReadOnlyList<string>? MentionUserIds = null);
 public sealed record SetEntityReviewReactionRequest(string Emoji);
+public sealed record TravelGuideQueryRequest(
+    string? TrainNumber,
+    string? RollingStock,
+    string? CompanyName,
+    string? FromStation,
+    string? ToStation,
+    IReadOnlyList<TravelGuideRouteSegment>? ViaRoutes);
+public sealed record TravelGuideRouteSegment(
+    string? RouteName,
+    string? FromStation,
+    string? ToStation);
 public sealed record NotificationResponse(
     long Id,
     string Type,

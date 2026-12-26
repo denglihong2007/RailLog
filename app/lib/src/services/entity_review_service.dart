@@ -1,5 +1,6 @@
 import 'package:raillog/src/models/public_user_dashboard.dart';
 import 'package:raillog/src/models/trip_record.dart';
+import 'package:raillog/src/models/via_route_segment.dart';
 import 'package:raillog/src/services/api_client.dart';
 import 'package:raillog/src/services/session_service.dart';
 
@@ -387,6 +388,40 @@ class EntityReviewService {
     return (response.data as List)
         .map((e) => EntityReview.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
+  }
+
+  /// 按一组行程要素加载出行指南（与 [fetchTravelGuide] 同一套后端匹配规则），
+  /// 用于还没有落库行程的发现页车次。`rollingStock` 传统计口径的车型代码。
+  static Future<List<EntityReview>> fetchTravelGuideForElements({
+    required String trainNumber,
+    required String rollingStock,
+    required String companyName,
+    required String fromStation,
+    required String toStation,
+    required List<ViaRouteSegment> viaRoutes,
+  }) async {
+    final token = SessionService.instance.token;
+    if (token == null) throw StateError('请先登录');
+    final response = await ApiClient.instance.dio.post(
+      '/api/trips/travel-guide/query',
+      data: {
+        'trainNumber': trainNumber,
+        'rollingStock': rollingStock,
+        'companyName': companyName,
+        'fromStation': fromStation,
+        'toStation': toStation,
+        'viaRoutes': [
+          for (final segment in viaRoutes)
+            {
+              'routeName': segment.routeName,
+              'fromStation': segment.fromStation,
+              'toStation': segment.toStation,
+            },
+        ],
+      },
+      options: ApiClient.instance.authorized(token),
+    );
+    return _parseReviews(response.data);
   }
 
   /// 首页「出行指南」的某一页。返回条数少于 [limit] 表示已经到底。

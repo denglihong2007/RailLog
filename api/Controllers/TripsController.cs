@@ -54,6 +54,14 @@ public sealed class TripsController(
             ? Ok(await database.GetHomeTravelGuideReviewsAsync(UserId))
             : Ok(await database.GetTravelGuideFeedAsync(UserId, mode, offset, limit));
 
+    /// <summary>
+    /// 按车次要素（尚未落库的行程）加载出行指南，匹配规则与行程详情一致。
+    /// </summary>
+    [HttpPost("travel-guide/query")]
+    public async Task<ActionResult<IReadOnlyList<EntityReviewResponse>>> GetTravelGuideByElements(
+        TravelGuideQueryRequest request) =>
+        Ok(await database.GetTravelGuideReviewsForElementsAsync(request, UserId));
+
     [HttpPost("sync")]
     public async Task<ActionResult<SyncResponse>> Sync(SyncRequest request)
     {

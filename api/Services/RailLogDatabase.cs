@@ -1118,6 +1118,55 @@ public sealed partial class RailLogDatabase
             targetRouteSegments = ParseRouteSegments(reader.GetString(5));
         }
 
+        return await FindTravelGuideReviewsAsync(
+            connection,
+            currentUserId,
+            trainNumber,
+            rollingStock,
+            companyName,
+            fromStation,
+            toStation,
+            targetRouteSegments);
+    }
+
+    /// <summary>
+    /// 按行程要素匹配出行指南。发现页的车次还没落库行程，用与
+    /// <see cref="GetTravelGuideReviewsAsync"/> 相同的规则按要素查询。
+    /// </summary>
+    public async Task<IReadOnlyList<EntityReviewResponse>> GetTravelGuideReviewsForElementsAsync(
+        TravelGuideQueryRequest request,
+        string currentUserId)
+    {
+        await using var connection = OpenConnection();
+        await connection.OpenAsync();
+        var targetRouteSegments = (request.ViaRoutes ?? [])
+            .Select(segment => new TripRouteSegment(
+                segment.RouteName?.Trim() ?? string.Empty,
+                segment.FromStation?.Trim() ?? string.Empty,
+                segment.ToStation?.Trim() ?? string.Empty))
+            .Where(segment => segment.RouteName.Length > 0)
+            .ToList();
+        return await FindTravelGuideReviewsAsync(
+            connection,
+            currentUserId,
+            request.TrainNumber?.Trim() ?? string.Empty,
+            request.RollingStock?.Trim() ?? string.Empty,
+            request.CompanyName?.Trim() ?? string.Empty,
+            request.FromStation?.Trim() ?? string.Empty,
+            request.ToStation?.Trim() ?? string.Empty,
+            targetRouteSegments);
+    }
+
+    private async Task<IReadOnlyList<EntityReviewResponse>> FindTravelGuideReviewsAsync(
+        SqliteConnection connection,
+        string currentUserId,
+        string trainNumber,
+        string rollingStock,
+        string companyName,
+        string fromStation,
+        string toStation,
+        IReadOnlyList<TripRouteSegment> targetRouteSegments)
+    {
         var criteria = new List<(string Type, IReadOnlyList<string> Keys)>();
         AddReviewCriteria(criteria, "station", [fromStation, toStation]);
         AddReviewCriteria(criteria, "company", [companyName]);
