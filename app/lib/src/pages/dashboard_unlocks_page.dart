@@ -6,6 +6,7 @@ import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/widgets/app_sheet.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/dashboard_unlock_entry.dart';
+import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
 import 'package:raillog/src/pages/trip_map_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
@@ -47,6 +48,7 @@ class DashboardUnlocksPage extends StatefulWidget {
     this.progressCatalog,
     this.showTrainNumber = true,
     this.openTrip,
+    this.trips,
     this.entityType,
     this.primaryViewLabel,
     this.otherViews = const [],
@@ -59,6 +61,10 @@ class DashboardUnlocksPage extends StatefulWidget {
   final Future<List<String>>? progressCatalog;
   final bool showTrainNumber;
   final TripEntryOpener? openTrip;
+
+  /// 为空时地图从本地数据库读取自己的全部行程。他人主页要传入 TA 的公开
+  /// 行程，否则地图会画出自己的轨迹，聚焦的行程 ID 也对不上。
+  final List<TripRecord>? trips;
   final EntityType? entityType;
 
   /// 主口径在右上角切换里的标签；为空时不显示口径切换。
@@ -81,10 +87,13 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
       DraggableScrollableController();
   double _sheetMinSize = 0.08;
   double _sheetMaxSize = 0.94;
+  late final Future<List<TripRecord>>? _tripsFuture;
 
   @override
   void initState() {
     super.initState();
+    final trips = widget.trips;
+    _tripsFuture = trips == null ? null : Future.value(trips);
     _loadMinPercent();
   }
 
@@ -302,6 +311,7 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
     await Navigator.of(context).push<void>(
       m3PageRoute(
         builder: (_) => TripMapPage(
+          trips: widget.trips,
           focusedTripIds: _focusedTripIds,
           focusedLineName: _focusedLineName,
           openTrip: _openMapTrip,
@@ -581,6 +591,7 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
 
   Widget _buildMapBackground({required List<int> fitPadding}) {
     return TripMapBackground(
+      tripsFuture: _tripsFuture,
       fitPadding: fitPadding,
       focusedTripIds: _focusedTripIds,
       focusedLineName: _focusedLineName,

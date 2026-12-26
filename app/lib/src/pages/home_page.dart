@@ -2052,7 +2052,12 @@ class _PublicDashboardBody extends StatelessWidget {
                 showCard: showOverviewCard,
               ),
               const SizedBox(height: 24),
-              _StatsGrid(stats: stats, onChanged: onRefresh, openTrip: openTrip),
+              _StatsGrid(
+                stats: stats,
+                onChanged: onRefresh,
+                openTrip: openTrip,
+                mapTrips: dashboard.trips,
+              ),
               const SizedBox(height: 24),
               _AchievementsSection(
                 achievements: dashboard.achievements,
@@ -2827,10 +2832,12 @@ class _StatsGrid extends StatelessWidget {
     required this.stats,
     required this.onChanged,
     this.openTrip,
+    this.mapTrips,
   });
   final TripDashboardStats stats;
   final Future<void> Function() onChanged;
   final TripEntryOpener? openTrip;
+  final List<TripRecord>? mapTrips;
 
   @override
   Widget build(BuildContext context) {
@@ -3003,6 +3010,7 @@ class _StatsGrid extends StatelessWidget {
       progressCatalog: progressCatalog,
       showTrainNumber: showTrainNumber,
       openTrip: openTrip,
+      trips: mapTrips,
       entityType: entityType,
       primaryViewLabel: primaryViewLabel,
       otherViews: otherViews,
@@ -3396,6 +3404,7 @@ Future<bool?> _openUnlocks(
   Future<List<String>>? progressCatalog,
   bool showTrainNumber = true,
   TripEntryOpener? openTrip,
+  List<TripRecord>? trips,
   EntityType? entityType,
   String? primaryViewLabel,
   List<DashboardUnlockView> otherViews = const [],
@@ -3410,6 +3419,7 @@ Future<bool?> _openUnlocks(
         progressCatalog: progressCatalog,
         showTrainNumber: showTrainNumber,
         openTrip: openTrip,
+        trips: trips,
         entityType: entityType,
         primaryViewLabel: primaryViewLabel,
         otherViews: otherViews,

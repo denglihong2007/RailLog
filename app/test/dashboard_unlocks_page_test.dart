@@ -2,20 +2,23 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/dashboard_unlock_entry.dart';
+import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/dashboard_unlocks_page.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/theme/app_theme.dart';
 import 'package:raillog/src/widgets/map_sheet_layout.dart';
+import 'package:raillog/src/widgets/trip_map_background.dart';
 
-DashboardUnlockEntry _entry(String name) => DashboardUnlockEntry(
-  name: name,
-  trainNumber: 'G1',
-  unlockTime: DateTime(2026, 1, 1),
-  action: DashboardUnlockAction.ride,
-  fromStation: '北京南',
-  toStation: '上海虹桥',
-  tripIds: const [1],
-);
+DashboardUnlockEntry _entry(String name, {List<int> tripIds = const [1]}) =>
+    DashboardUnlockEntry(
+      name: name,
+      trainNumber: 'G1',
+      unlockTime: DateTime(2026, 1, 1),
+      action: DashboardUnlockAction.ride,
+      fromStation: '北京南',
+      toStation: '上海虹桥',
+      tripIds: tripIds,
+    );
 
 final _trip = DashboardTripEntry(
   id: 1,
@@ -34,6 +37,8 @@ final _trip = DashboardTripEntry(
 Future<void> _pumpPage(
   WidgetTester tester, {
   Size size = const Size(360, 800),
+  List<DashboardUnlockEntry>? entries,
+  List<TripRecord>? trips,
   String? primaryViewLabel,
   List<DashboardUnlockView> otherViews = const [],
   Future<bool?> Function(BuildContext, DashboardTripEntry)? openTrip,
@@ -49,8 +54,9 @@ Future<void> _pumpPage(
       home: DashboardUnlocksPage(
         title: '车型种类',
         icon: Icons.train_outlined,
-        entries: [_entry('CR400AF')],
+        entries: entries ?? [_entry('CR400AF')],
         allTrips: [_trip],
+        trips: trips,
         entityType: EntityType.rollingStock,
         primaryViewLabel: primaryViewLabel,
         otherViews: otherViews,
@@ -197,5 +203,35 @@ void main() {
     expect(find.text('车型种类'), findsOneWidget);
     expect(find.text('车号'), findsOneWidget);
     expect(find.byIcon(Icons.sort), findsOneWidget);
+  });
+
+  testWidgets('传入外部行程后地图背景使用这些行程并沿用其聚焦 ID', (tester) async {
+    final publicTrip = TripRecord(
+      id: -7,
+      ticketId: 7,
+      trainNumber: 'G2',
+      fromStation: '北京南',
+      toStation: '上海虹桥',
+      departureTime: DateTime(2026, 1, 2),
+      viaRouteSegments: const [],
+    );
+    await _pumpPage(
+      tester,
+      entries: [_entry('CR400AF', tripIds: [-7])],
+      trips: [publicTrip],
+    );
+
+    final background = tester.widget<TripMapBackground>(
+      find.byType(TripMapBackground),
+    );
+    expect(background.tripsFuture, isNotNull);
+    expect(await background.tripsFuture!, [publicTrip]);
+
+    await tester.tap(find.byTooltip('聚焦'));
+    await tester.pumpAndSettle();
+    final focused = tester.widget<TripMapBackground>(
+      find.byType(TripMapBackground),
+    );
+    expect(focused.focusedTripIds, {-7});
   });
 }
