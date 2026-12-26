@@ -200,6 +200,110 @@ void main() {
     expect(sheetController.size, closeTo(0.9, 0.001));
     expect(scrollController.offset, greaterThan(0));
   });
+
+  testWidgets('最高档范围变大时停在旧最高档的面板自动升到新最高档', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final sheetController = DraggableScrollableController();
+    addTearDown(sheetController.dispose);
+    final hostKey = GlobalKey<_MaxSizeHostState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: _MaxSizeHost(key: hostKey, controller: sheetController),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    sheetController.animateTo(
+      0.7,
+      duration: const Duration(milliseconds: 1),
+      curve: Curves.linear,
+    );
+    await tester.pumpAndSettle();
+    expect(sheetController.size, closeTo(0.7, 0.001));
+
+    hostKey.currentState!.maxSize = 0.9;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: _MaxSizeHost(key: hostKey, controller: sheetController),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(sheetController.size, closeTo(0.9, 0.001));
+  });
+
+  testWidgets('不在最高档时最高档范围变大不改变当前位置', (tester) async {
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final sheetController = DraggableScrollableController();
+    addTearDown(sheetController.dispose);
+    final hostKey = GlobalKey<_MaxSizeHostState>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: _MaxSizeHost(key: hostKey, controller: sheetController),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    hostKey.currentState!.maxSize = 0.9;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: _MaxSizeHost(key: hostKey, controller: sheetController),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(sheetController.size, closeTo(0.3, 0.001));
+  });
+}
+
+class _MaxSizeHost extends StatefulWidget {
+  const _MaxSizeHost({super.key, required this.controller});
+
+  final DraggableScrollableController controller;
+
+  @override
+  State<_MaxSizeHost> createState() => _MaxSizeHostState();
+}
+
+class _MaxSizeHostState extends State<_MaxSizeHost> {
+  double maxSize = 0.7;
+
+  @override
+  Widget build(BuildContext context) {
+    return MapSheetLayout(
+      controller: widget.controller,
+      minSize: 0.3,
+      maxSize: maxSize,
+      snapSizes: [0.3, maxSize],
+      map: const ColoredBox(color: Color(0xFF000000)),
+      builder: (context, controller) => CustomScrollView(
+        controller: controller,
+        slivers: [
+          SliverPersistentHeader(
+            pinned: true,
+            delegate: MapSheetHandleDelegate(
+              background: Theme.of(context).colorScheme.surface,
+            ),
+          ),
+          SliverList(
+            delegate: SliverChildListDelegate(
+              List.generate(20, (index) => Text('行 $index')),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _SheetKeyHost extends StatefulWidget {

@@ -96,12 +96,29 @@ class _MapSheetLayoutState extends State<MapSheetLayout> {
     final controllerChanged = widget.controller != oldWidget.controller;
     final sheetReplaced =
         widget.sheetKey != oldWidget.sheetKey && widget.controller == null;
-    if (!controllerChanged && !sheetReplaced) return;
-    _controller.removeListener(_onSheetChanged);
-    if (_ownsController) _disposeControllerAfterFrame(_controller);
-    _ownsController = widget.controller == null;
-    _controller = widget.controller ?? DraggableScrollableController();
-    _controller.addListener(_onSheetChanged);
+    if (controllerChanged || sheetReplaced) {
+      _controller.removeListener(_onSheetChanged);
+      if (_ownsController) _disposeControllerAfterFrame(_controller);
+      _ownsController = widget.controller == null;
+      _controller = widget.controller ?? DraggableScrollableController();
+      _controller.addListener(_onSheetChanged);
+    }
+    // 公告横幅消失等场景会让最高档变高；面板原本停在旧最高档时应跟到新最高档。
+    final maxGrew = widget.maxSize > oldWidget.maxSize + 0.0001;
+    final wasAtMax =
+        _controller.isAttached &&
+        (_controller.size - oldWidget.maxSize).abs() < 0.001;
+    if (maxGrew && wasAtMax) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_controller.isAttached) return;
+        if ((_controller.size - widget.maxSize).abs() < 0.001) return;
+        _controller.animateTo(
+          widget.maxSize,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+        );
+      });
+    }
   }
 
   void _disposeControllerAfterFrame(DraggableScrollableController controller) {
