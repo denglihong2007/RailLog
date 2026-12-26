@@ -4530,13 +4530,18 @@ public static partial class AchievementEngine
     private static string? EightDirectionsLetter(PublicTrip trip)
     {
         var train = TrainNumberClassifier.Normalize(trip.TrainNumber);
-        var letter = TrainLetterCategory(trip.TrainNumber, Departure(trip));
-        if (train.Length == 0 || letter is null) return null;
-        // 八面威风只认 2026-11-25 起的真实 N/V；此前由 T、K 与四位数折算来的 N/V 照常计入。
-        if (Departure(trip) < TrainNumberClassifier.ConventionalCutover &&
-            (train[0] is 'N' or 'V')) return null;
-        if (letter is "C" or "S") letter = "C/S";
-        return EightDirectionsTrainLetterSet.Contains(letter) ? letter : null;
+        if (train.Length == 0 || train.All(char.IsAsciiDigit)) return null;
+        var letter = train[..1];
+        var departure = Departure(trip);
+        // 八面威风不做旧字头折算：Z 全量，N/V 仅 2026-11-25 起，G/T/K/D/C/S 仅 2026-12-28 起。
+        return letter switch
+        {
+            "Z" => "Z",
+            "N" or "V" when departure >= TrainNumberClassifier.ConventionalCutover => letter,
+            "G" or "T" or "K" or "D" or "C" or "S" when departure >= TrainLetterRecountCutover =>
+                letter is "C" or "S" ? "C/S" : letter,
+            _ => null
+        };
     }
 
     private static IEnumerable<string> NormalizedTripStations(PublicTrip trip) =>
