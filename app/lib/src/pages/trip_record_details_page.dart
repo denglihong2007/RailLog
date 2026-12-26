@@ -180,7 +180,10 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
             const Center(child: CircularProgressIndicator()),
           ),
           child: showsMapLayout
-              ? Scaffold(body: _buildContent(loaded))
+              ? Scaffold(
+                  resizeToAvoidBottomInset: false,
+                  body: _buildContent(loaded),
+                )
               : _buildScaffold(trip, _buildBody(snapshot)),
         );
       },
@@ -189,6 +192,7 @@ class _TripRecordDetailsPageState extends State<TripRecordDetailsPage> {
 
   Widget _buildScaffold(TripRecord? trip, Widget body) {
     return Scaffold(
+      resizeToAvoidBottomInset: false,
       appBar: AppBar(
         title: const Text('行程详情'),
         actions: [
@@ -570,7 +574,9 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
     TripViaRouteMapBuild mapBuild,
     List<ViaRouteLineStyle> lineStyles,
   ) {
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    // 用不受输入法收放动画影响的底部安全区：从搜索页带着软键盘进入时，
+    // padding.bottom 会逐帧变化，导致 sheetKey / fitPadding 抖动、面板反复重建。
+    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
     return AnimatedBuilder(
       animation: TicketGeneratorSettings.instance,
       builder: (context, _) {
@@ -584,12 +590,11 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
             .toDouble();
         final maxSheetHeight = math.max(
           0.0,
-          constraints.maxHeight - kFloatingTopBarClearance,
+          constraints.maxHeight - floatingTopBarClearance(context),
         );
         final maxSize = (maxSheetHeight / constraints.maxHeight)
             .clamp(minSize, kMapSheetMaxSize)
             .toDouble();
-        final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
         // 地图铺满整屏，播放条和控件抬到收起面板上方才不会被挡住。
         final collapsedHeight = (minSize * constraints.maxHeight).round();
         final animated =
@@ -604,7 +609,8 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
           sheetKey: ValueKey(collapsedExtent.round()),
           minSize: minSize,
           maxSize: maxSize,
-          snapSizes: [minSize, midSize, maxSize],
+          initialSize: minSize,
+          snapSizes: [minSize, maxSize],
           map: _buildMap(
             mapBuild,
             lineStyles,

@@ -41,6 +41,14 @@ builder.Services.AddHostedService(provider =>
 builder.Services.Configure<ContentModerationOptions>(
     builder.Configuration.GetSection("ContentModeration"));
 builder.Services.AddSingleton<SensitiveWordService>();
+builder.Services.Configure<AnnualReportOptions>(
+    builder.Configuration.GetSection("AnnualReport"));
+builder.Services.AddHttpClient(AnnualReportNarrativeService.HttpClientName, client =>
+{
+    client.Timeout = Timeout.InfiniteTimeSpan;
+});
+builder.Services.AddSingleton<AnnualReportNarrativeService>();
+builder.Services.AddHostedService<AnnualReportPrecomputeService>();
 builder.Services.Configure<EmailOptions>(builder.Configuration.GetSection("Email"));
 builder.Services.AddSingleton<EmailSender>();
 builder.Services.AddSingleton<EmailVerificationService>();
@@ -168,6 +176,7 @@ builder.Services.AddCors(options => options.AddPolicy("oauth-public", policy =>
 builder.Services.AddControllers();
 
 var app = builder.Build();
+AchievementEngine.TimetableDirectory = TimetableDatabasePath.ResolveDirectory(app.Environment);
 
 await app.Services.GetRequiredService<RailLogDatabase>().InitializeAsync();
 

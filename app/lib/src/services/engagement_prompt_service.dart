@@ -8,6 +8,8 @@ enum EngagementPromptEvent {
   excelExported,
   journalExported,
   achievementMilestoneViewed,
+  ticket12306Imported,
+  tripMapViewed,
 }
 
 class EngagementPromptService {
@@ -15,9 +17,9 @@ class EngagementPromptService {
 
   static const websiteUrl = 'https://www.raillog.top/';
   static const websiteShareText =
-      '用「轨记 RailLog」记录每一段铁路旅程，收藏车票、统计里程、解锁成就。来看看：\n$websiteUrl';
+      '用「轨记 RailLog」记录每一段铁路旅程：行程地图、时刻表动画、纪念车票与手账，还能查询车次车站、解锁铁路成就。来看看：\n$websiteUrl';
   static const donationUrl = 'https://afdian.com/a/CRSim';
-  static const achievementPromptThreshold = 10;
+  static const achievementPromptThreshold = 25;
 
   static const _saveCountKey = 'engagement_prompt_save_count';
   static const _lastPromptSaveCountKey =
@@ -34,6 +36,10 @@ class EngagementPromptService {
       'engagement_prompt_journal_export_prompted';
   static const _achievementPromptedKey =
       'engagement_prompt_achievement_prompted';
+  static const _ticket12306ImportPromptedKey =
+      'engagement_prompt_ticket_12306_import_prompted';
+  static const _tripMapViewedPromptedKey =
+      'engagement_prompt_trip_map_viewed_prompted';
 
   static const _firstPromptSaveCount = 5;
   static const _minimumSavesBetweenPrompts = 10;
@@ -89,6 +95,14 @@ class EngagementPromptService {
         preferences.getBool(_achievementPromptedKey) ?? false
             ? null
             : EngagementPromptKind.share,
+      EngagementPromptEvent.ticket12306Imported =>
+        preferences.getBool(_ticket12306ImportPromptedKey) ?? false
+            ? null
+            : EngagementPromptKind.share,
+      EngagementPromptEvent.tripMapViewed =>
+        preferences.getBool(_tripMapViewedPromptedKey) ?? false
+            ? null
+            : EngagementPromptKind.share,
     };
     if (kind == null) return null;
 
@@ -119,6 +133,10 @@ class EngagementPromptService {
       await preferences.setBool(_journalExportPromptedKey, true);
     } else if (event == EngagementPromptEvent.achievementMilestoneViewed) {
       await preferences.setBool(_achievementPromptedKey, true);
+    } else if (event == EngagementPromptEvent.ticket12306Imported) {
+      await preferences.setBool(_ticket12306ImportPromptedKey, true);
+    } else if (event == EngagementPromptEvent.tripMapViewed) {
+      await preferences.setBool(_tripMapViewedPromptedKey, true);
     }
     return kind;
   }

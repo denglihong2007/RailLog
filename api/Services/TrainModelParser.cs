@@ -14,6 +14,8 @@ public sealed class TrainModelParseResult
     public string Prefix { get; init; } = string.Empty;
     public string Model { get; init; } = string.Empty;
     public List<string> Numbers { get; init; } = [];
+    /// <summary>同一编组内该车型被写了多少段（CRH3C+CRH3C 为 2，车号可省略）。</summary>
+    public int SegmentCount { get; set; } = 1;
 
     public string ModelCode => $"{Prefix}{Model}";
     /// <summary>统计口径的车型代码：统一大写，避免同一车型因大小写写法不同被拆成两种。
@@ -104,6 +106,7 @@ public static class TrainModelParser
             var key = $"{category}_{prefix}_{model}";
             if (resultMap.TryGetValue(key, out var existingResult))
             {
+                existingResult.SegmentCount++;
                 foreach (var number in numbers)
                 {
                     if (!existingResult.Numbers.Contains(number, StringComparer.OrdinalIgnoreCase))

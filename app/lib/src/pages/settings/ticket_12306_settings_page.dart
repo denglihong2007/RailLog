@@ -709,6 +709,7 @@ class _Ticket12306SettingsPageState extends State<Ticket12306SettingsPage> {
                 ButtonSegment(value: _LoginMethod.qr, label: Text('扫码登录')),
               ],
               selected: {_loginMethod},
+              showSelectedIcon: false,
               onSelectionChanged: (values) => _selectLoginMethod(values.first),
             ),
           ),

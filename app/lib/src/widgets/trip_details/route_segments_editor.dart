@@ -540,95 +540,121 @@ class _SegmentEditorState extends State<_SegmentEditor> {
                     (!widget.routeNames.contains(value) ? '请选择数据库中的线路' : null),
               ),
             const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Expanded(
-                  child: _StationSummary(
-                    label: '起点',
-                    station: widget.segment.fromStation,
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Icon(
-                    Icons.arrow_forward,
-                    size: 18,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-                Expanded(
-                  child: widget.isLast
-                      ? _StationSummary(
-                          label: '终点',
-                          station: widget.fixedEndStation,
-                          alignEnd: true,
-                        )
-                      : _isManual
-                      ? TextFormField(
-                          initialValue: widget.segment.toStation,
-                          decoration: const InputDecoration(labelText: '换线站'),
-                          textInputAction: TextInputAction.next,
-                          validator: _requiredText,
-                          onChanged: (value) =>
-                              widget.onChanged(_copyWith(toStation: value)),
-                        )
-                      : _SearchPickerFormField(
-                          key: ValueKey(
-                            'station-${widget.segment.routeName}-${widget.segment.toStation}',
-                          ),
-                          label: '换线站',
-                          value: widget.segment.toStation,
-                          options: _routeStations,
-                          isLoading: _isLoadingStations,
-                          showSearchIcon: false,
-                          searchAutoFocus: false,
-                          matchStationPinyin: true,
-                          onSelected: _selectEndStation,
-                          validator: (value) => !_routeStations.contains(value)
-                              ? '请选择当前线路车站'
-                              : null,
-                        ),
-                ),
-                const SizedBox(width: 12),
-                SizedBox(
-                  width: _isManual ? 110 : 82,
-                  child: _isManual
-                      ? TextFormField(
-                          initialValue: widget.segment.mileageKm > 0
-                              ? _formatMileage(widget.segment.mileageKm)
-                              : '',
-                          decoration: const InputDecoration(
-                            labelText: '里程',
-                            suffixText: 'km',
-                          ),
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          textInputAction: TextInputAction.done,
-                          validator: _positiveMileage,
-                          onChanged: (value) => widget.onChanged(
-                            _copyWith(
-                              mileageKm: double.tryParse(value.trim()) ?? 0,
+            LayoutBuilder(
+              builder: (context, constraints) {
+                const arrowExtent = 18.0 + 8 * 2;
+                const mileageGap = 12.0;
+                final mileageWidth = _isManual ? 110.0 : 82.0;
+                final flexibleWidth =
+                    constraints.maxWidth - arrowExtent - mileageGap - mileageWidth;
+                final maxStartWidth = flexibleWidth > 0 ? flexibleWidth / 2 : 0.0;
+                // 窄屏下起点站名按四个字留宽（超出省略），把空间让给换线站选择器；
+                // 宽屏下维持原来的均分布局。
+                final wideLayout =
+                    MediaQuery.sizeOf(context).width >= AppLayout.compactBreakpoint;
+                final fourCharWidth = _stationNameWidth(context, chars: 4);
+                final startWidth = fourCharWidth < maxStartWidth
+                    ? fourCharWidth
+                    : maxStartWidth;
+                final startSummary = _StationSummary(
+                  label: '起点',
+                  station: widget.segment.fromStation,
+                );
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    if (widget.isLast || wideLayout)
+                      Expanded(child: startSummary)
+                    else
+                      SizedBox(width: startWidth, child: startSummary),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Icon(
+                        Icons.arrow_forward,
+                        size: 18,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                    Expanded(
+                      child: widget.isLast
+                          ? _StationSummary(
+                              label: '终点',
+                              station: widget.fixedEndStation,
+                              alignEnd: true,
+                            )
+                          : _isManual
+                          ? TextFormField(
+                              initialValue: widget.segment.toStation,
+                              decoration: const InputDecoration(
+                                labelText: '换线站',
+                              ),
+                              textInputAction: TextInputAction.next,
+                              validator: _requiredText,
+                              onChanged: (value) => widget.onChanged(
+                                _copyWith(toStation: value),
+                              ),
+                            )
+                          : _SearchPickerFormField(
+                              key: ValueKey(
+                                'station-${widget.segment.routeName}-${widget.segment.toStation}',
+                              ),
+                              label: '换线站',
+                              value: widget.segment.toStation,
+                              options: _routeStations,
+                              isLoading: _isLoadingStations,
+                              showSearchIcon: false,
+                              searchAutoFocus: false,
+                              matchStationPinyin: true,
+                              onSelected: _selectEndStation,
+                              validator: (value) =>
+                                  !_routeStations.contains(value)
+                                  ? '请选择当前线路车站'
+                                  : null,
                             ),
-                          ),
-                        )
-                      : FormField<double>(
-                          validator: (_) {
-                            if (_isLoadingStations || _isCalculatingDistance) {
-                              return '读取中';
-                            }
-                            return _distanceError;
-                          },
-                          builder: (field) => _MileageSummary(
-                            mileage: widget.segment.mileageKm,
-                            isLoading:
-                                _isLoadingStations || _isCalculatingDistance,
-                            errorText: field.errorText ?? _distanceError,
-                          ),
-                        ),
-                ),
-              ],
+                    ),
+                    const SizedBox(width: mileageGap),
+                    SizedBox(
+                      width: mileageWidth,
+                      child: _isManual
+                          ? TextFormField(
+                              initialValue: widget.segment.mileageKm > 0
+                                  ? _formatMileage(widget.segment.mileageKm)
+                                  : '',
+                              decoration: const InputDecoration(
+                                labelText: '里程',
+                                suffixText: 'km',
+                              ),
+                              keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true,
+                              ),
+                              textInputAction: TextInputAction.done,
+                              validator: _positiveMileage,
+                              onChanged: (value) => widget.onChanged(
+                                _copyWith(
+                                  mileageKm: double.tryParse(value.trim()) ?? 0,
+                                ),
+                              ),
+                            )
+                          : FormField<double>(
+                              validator: (_) {
+                                if (_isLoadingStations ||
+                                    _isCalculatingDistance) {
+                                  return '读取中';
+                                }
+                                return _distanceError;
+                              },
+                              builder: (field) => _MileageSummary(
+                                mileage: widget.segment.mileageKm,
+                                isLoading:
+                                    _isLoadingStations ||
+                                    _isCalculatingDistance,
+                                errorText: field.errorText ?? _distanceError,
+                              ),
+                            ),
+                    ),
+                  ],
+                );
+              },
             ),
           ],
         ),
@@ -820,6 +846,20 @@ class _SearchPickerFormField extends StatelessWidget {
       },
     );
   }
+}
+
+double _stationNameWidth(BuildContext context, {required int chars}) {
+  final style =
+      Theme.of(context).textTheme.bodyMedium ?? const TextStyle(fontSize: 14);
+  final painter = TextPainter(
+    text: TextSpan(text: '站' * chars, style: style),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    maxLines: 1,
+  )..layout();
+  final width = painter.width.ceilToDouble();
+  painter.dispose();
+  return width;
 }
 
 class _StationSummary extends StatelessWidget {

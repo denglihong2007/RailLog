@@ -3,9 +3,11 @@ import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/pages/settings/display_settings_page.dart';
 import 'package:raillog/src/services/db_helper.dart';
+import 'package:raillog/src/services/engagement_prompt_service.dart';
 import 'package:raillog/src/services/map_settings.dart';
 import 'package:raillog/src/services/trip_map_service.dart';
 import 'package:raillog/src/services/trip_map_source.dart';
+import 'package:raillog/src/widgets/engagement_prompt.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/trip_map_canvas.dart';
 
@@ -43,6 +45,7 @@ class TripMapPage extends StatefulWidget {
 
 class _TripMapPageState extends State<TripMapPage> {
   late Future<TripMapSourceData> _sourceFuture;
+  TripMapSourceData? _lastSource;
   _DatePreset _preset = _DatePreset.all;
   DateTimeRange? _customRange;
   bool _colorByRoute = MapSettings.instance.colorByRoute;
@@ -51,6 +54,7 @@ class _TripMapPageState extends State<TripMapPage> {
   String? _builtRangeKey;
   bool? _builtColorByRoute;
   TripMapData? _builtData;
+  bool _mapViewedPromptScheduled = false;
 
   @override
   void initState() {
@@ -133,13 +137,17 @@ class _TripMapPageState extends State<TripMapPage> {
             onRetry: _retry,
           );
         }
-        if (!snapshot.hasData) {
+        // 行程被删掉后重新读数据时先留着旧地图，等新数据回来直接换线，
+        // 不要把整张地图卸掉重挂。
+        final source = snapshot.data ?? _lastSource;
+        if (source == null) {
           return const TripMapStatus(message: '正在生成铁路行程轨迹');
         }
+        if (snapshot.hasData) _lastSource = source;
 
         final range = _selectedRange();
-        final source = snapshot.data!;
         final data = _resolveData(source, range);
+        _scheduleMapViewedPrompt(data);
         return Column(
           children: [
             _FilterBar(
@@ -147,7 +155,7 @@ class _TripMapPageState extends State<TripMapPage> {
               customRange: _customRange,
               data: data,
               onPresetChanged: (preset) => setState(() => _preset = preset),
-              onCustomRange: () => _selectCustomRange(snapshot.data!.trips),
+              onCustomRange: () => _selectCustomRange(source.trips),
             ),
             Expanded(
               child: TripMapCanvas(
@@ -161,6 +169,19 @@ class _TripMapPageState extends State<TripMapPage> {
       },
     ),
   );
+
+  void _scheduleMapViewedPrompt(TripMapData data) {
+    if (_mapViewedPromptScheduled ||
+        widget.trips != null ||
+        data.mappedTripCount == 0) {
+      return;
+    }
+    _mapViewedPromptScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      maybeShowEngagementPrompt(context, EngagementPromptEvent.tripMapViewed);
+    });
+  }
 
   TripMapData _resolveData(TripMapSourceData source, DateTimeRange? range) {
     final rangeKey = range == null

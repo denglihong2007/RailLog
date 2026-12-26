@@ -8,6 +8,8 @@ class PublicUserService {
   PublicUserService._();
 
   static const _cacheLifetime = Duration(seconds: 45);
+  // 行程数千条的账号，服务端首次生成主页可能超过默认的 30 秒接收超时。
+  static const _receiveTimeout = Duration(seconds: 60);
   static final Map<String, _CachedDashboard> _cache = {};
   static final Map<String, Future<PublicUserDashboard>> _requests = {};
 
@@ -45,7 +47,10 @@ class PublicUserService {
     try {
       final response = await ApiClient.instance.dio.get<Map<String, dynamic>>(
         '/api/users/${Uri.encodeComponent(userId)}',
-        options: token == null ? null : ApiClient.instance.authorized(token),
+        options: Options(
+          headers: token == null ? null : {'Authorization': 'Bearer $token'},
+          receiveTimeout: _receiveTimeout,
+        ),
       );
       final data = response.data!;
       final trips = data['trips'];

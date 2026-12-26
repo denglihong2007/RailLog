@@ -9,10 +9,13 @@ const double kMapDetailCompactBreakpoint = AppLayout.compactBreakpoint;
 /// 底部面板顶端拖动条的高度。
 const double kMapSheetHandleExtent = 22.0;
 
+/// 拖动条可抓取热区的宽度：只覆盖中间把手附近，避免整条顶边截走列表滑动。
+const double kMapSheetHandleHitWidth = 64.0;
+
 /// 面板最高不超过屏幕的 94%，顶上留一点地图。
 const double kMapSheetMaxSize = 0.94;
 
-/// 面板默认的中间吸附档位：收起后多拉一点，夹在收起与最高之间。
+/// 面板两档布局里的较低档：在原来的收起高度上多拉一点，夹在收起与最高之间。
 double mapSheetMidSize(double minSize, {double? maxSize}) {
   final mid = (minSize + 0.28).clamp(minSize + 0.08, 0.62).toDouble();
   return maxSize == null ? mid : mid.clamp(minSize, maxSize).toDouble();
@@ -88,10 +91,38 @@ class _MapSheetLayoutState extends State<MapSheetLayout> {
   @override
   void didUpdateWidget(covariant MapSheetLayout oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.controller == oldWidget.controller) return;
-    _controller.removeListener(_onSheetChanged);
-    if (_ownsController) _controller.dispose();
-    _attachController();
+    // 换 sheetKey 会重建内部 DraggableScrollableSheet：旧表要到帧末才 dispose，
+    // 若沿用同一个控制器，新表 initState 时旧表还挂在上面（已挂载断言 / 释放错乱）。
+    final controllerChanged = widget.controller != oldWidget.controller;
+    final sheetReplaced =
+        widget.sheetKey != oldWidget.sheetKey && widget.controller == null;
+    if (controllerChanged || sheetReplaced) {
+      _controller.removeListener(_onSheetChanged);
+      if (_ownsController) _disposeControllerAfterFrame(_controller);
+      _ownsController = widget.controller == null;
+      _controller = widget.controller ?? DraggableScrollableController();
+      _controller.addListener(_onSheetChanged);
+    }
+    // 公告横幅消失等场景会让最高档变高；面板原本停在旧最高档时应跟到新最高档。
+    final maxGrew = widget.maxSize > oldWidget.maxSize + 0.0001;
+    final wasAtMax =
+        _controller.isAttached &&
+        (_controller.size - oldWidget.maxSize).abs() < 0.001;
+    if (maxGrew && wasAtMax) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_controller.isAttached) return;
+        if ((_controller.size - widget.maxSize).abs() < 0.001) return;
+        _controller.animateTo(
+          widget.maxSize,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+        );
+      });
+    }
+  }
+
+  void _disposeControllerAfterFrame(DraggableScrollableController controller) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => controller.dispose());
   }
 
   @override
@@ -192,20 +223,28 @@ class _MapSheetLayoutState extends State<MapSheetLayout> {
               ),
             ),
             // 把柄独立叠在面板之上：拖动它只调整面板高度，不会被内容滚动抢走。
+            // 热区收窄到把手附近，顶边其余位置留给列表正常接收滑动。
             Positioned(
               top: handleTop,
               left: 0,
               right: 0,
               height: kMapSheetHandleExtent,
-              child: MouseRegion(
-                cursor: SystemMouseCursors.resizeUpDown,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: (details) =>
-                      _onHandleDragUpdate(details, sheetHeight),
-                  onVerticalDragEnd: (details) =>
-                      _onHandleDragEnd(details.primaryVelocity),
-                  onVerticalDragCancel: () => _onHandleDragEnd(null),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  width: kMapSheetHandleHitWidth,
+                  height: kMapSheetHandleExtent,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.resizeUpDown,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragUpdate: (details) =>
+                          _onHandleDragUpdate(details, sheetHeight),
+                      onVerticalDragEnd: (details) =>
+                          _onHandleDragEnd(details.primaryVelocity),
+                      onVerticalDragCancel: () => _onHandleDragEnd(null),
+                    ),
+                  ),
                 ),
               ),
             ),

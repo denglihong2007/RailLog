@@ -4,6 +4,7 @@ import 'package:raillog/src/models/discover_search_models.dart';
 import 'package:raillog/src/models/railgo_models.dart';
 import 'package:raillog/src/models/route_resolution.dart';
 import 'package:raillog/src/models/station_pair_distance.dart';
+import 'package:raillog/src/models/timetable_version.dart';
 import 'package:raillog/src/models/train_schedule_stop.dart';
 import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/models/via_route_segment.dart';
@@ -16,8 +17,10 @@ class DiscoverService {
   DiscoverService._();
 
   static const int _trainInfoConcurrency = 3;
+  static const int _historicalLookupConcurrency = 3;
 
-  /// 经由推断缓存：同一对起终点、同一总里程只算一次。
+  /// 经由推断缓存：同一对起终点、同一 RailGo 总里程只算一次；
+  /// 历史时刻表版本不同时分开缓存。
   static final Map<String, RouteResolution> _routeCache = {};
 
   static String routeCacheKey({
@@ -66,7 +69,10 @@ class DiscoverService {
       );
     }
 
-    final plans = <String, List<StationPairDistance>>{};
+    // 先按 RailGo 的里程分组，同一对起终点、同一总里程只识别一次经由。
+    // 每组的区间里程不再用 RailGo 的 distance，而是按车次 + 日期取历史时刻表，
+    // 与正常录入同源对齐（RailGo 的 distance 与历史库里程桩不是一套刻度）。
+    final routeGroups = <String, List<_DiscoverRouteCandidate>>{};
     final trainRouteKeys = <int, String>{};
     for (var index = 0; index < trains.length; index++) {
       final train = trains[index];
@@ -95,7 +101,6 @@ class DiscoverService {
           stops.isEmpty) {
         continue;
       }
-      final sections = historicalSectionDistances(stops, fromIndex, toIndex);
       final mileage = _totalMileage(stops, fromIndex, toIndex);
       final key = routeCacheKey(
         fromTelecode: trainFromCode,
@@ -103,29 +108,60 @@ class DiscoverService {
         totalMileage: mileage,
       );
       trainRouteKeys[index] = key;
-      if (!_routeCache.containsKey(key) && !plans.containsKey(key)) {
-        final hasMileage = sections.any(
-          (section) => section.distanceKm != null,
-        );
-        if (hasMileage) {
-          plans[key] = sections;
-        } else {
-          _routeCache[key] = const RouteResolution(
-            segments: [],
-            usedShortestPath: false,
-            unresolvedSections: [],
+      routeGroups
+          .putIfAbsent(key, () => <_DiscoverRouteCandidate>[])
+          .add(
+            _DiscoverRouteCandidate(
+              trainNumber: train.number,
+              stops: stops,
+              fromIndex: fromIndex,
+              toIndex: toIndex,
+            ),
           );
-        }
-      }
     }
 
-    if (plans.isNotEmpty) {
-      final keys = plans.keys.toList(growable: false);
-      final resolutions = await RouteService.resolveJourneys([
-        for (final key in keys) plans[key]!,
-      ]);
-      for (var index = 0; index < keys.length; index++) {
-        _routeCache[keys[index]] = resolutions[index];
+    String? timetableVersion;
+    String cacheKeyOf(String routeKey) => '$routeKey@${timetableVersion ?? ''}';
+
+    if (routeGroups.isNotEmpty) {
+      final versions = await TrainService.fetchTimetableVersions();
+      timetableVersion = resolveTimetableVersion(date, versions);
+      final pendingKeys = [
+        for (final key in routeGroups.keys)
+          if (!_routeCache.containsKey(cacheKeyOf(key))) key,
+      ];
+      if (pendingKeys.isNotEmpty) {
+        final sections = await _resolveHistoricalSections(
+          routeGroups,
+          pendingKeys,
+          date,
+          timetableVersion,
+        );
+        final resolvableKeys = <String>[];
+        final plans = <List<StationPairDistance>>[];
+        for (var index = 0; index < pendingKeys.length; index++) {
+          final key = pendingKeys[index];
+          final groupSections = sections[index];
+          if (groupSections == null) {
+            // 没有版本（多半是接口暂时不可用）时不写入缓存，下次还能重试。
+            if (timetableVersion != null) {
+              _routeCache[cacheKeyOf(key)] = const RouteResolution(
+                segments: [],
+                usedShortestPath: false,
+                unresolvedSections: [],
+              );
+            }
+            continue;
+          }
+          resolvableKeys.add(key);
+          plans.add(groupSections);
+        }
+        if (plans.isNotEmpty) {
+          final resolutions = await RouteService.resolveJourneys(plans);
+          for (var index = 0; index < resolvableKeys.length; index++) {
+            _routeCache[cacheKeyOf(resolvableKeys[index])] = resolutions[index];
+          }
+        }
       }
     }
 
@@ -163,7 +199,9 @@ class DiscoverService {
               ? train.timetable[train.toPos].station
               : toName);
       final routeKey = trainRouteKeys[index];
-      final resolution = routeKey == null ? null : _routeCache[routeKey];
+      final resolution = routeKey == null
+          ? null
+          : _routeCache[cacheKeyOf(routeKey)];
       final segments = resolution?.segments ?? const <ViaRouteSegment>[];
       final routeSequence = [
         for (final segment in segments)
@@ -513,6 +551,60 @@ class DiscoverService {
     return byCode < 0 ? null : byCode;
   }
 
+  static Future<List<List<StationPairDistance>?>> _resolveHistoricalSections(
+    Map<String, List<_DiscoverRouteCandidate>> groups,
+    List<String> keys,
+    DateTime date,
+    String? version,
+  ) async {
+    final results = List<List<StationPairDistance>?>.filled(keys.length, null);
+    if (version == null) return results;
+    var nextIndex = 0;
+    final workerCount = math.min(_historicalLookupConcurrency, keys.length);
+    Future<void> worker() async {
+      while (true) {
+        if (nextIndex >= keys.length) return;
+        final index = nextIndex++;
+        results[index] = await _historicalSectionsForGroup(
+          groups[keys[index]]!,
+          date,
+          version,
+        );
+      }
+    }
+
+    await Future.wait([
+      for (var index = 0; index < workerCount; index++) worker(),
+    ]);
+    return results;
+  }
+
+  static Future<List<StationPairDistance>?> _historicalSectionsForGroup(
+    List<_DiscoverRouteCandidate> candidates,
+    DateTime date,
+    String version,
+  ) async {
+    for (final candidate in candidates) {
+      final lookup = await TrainService.lookupHistoricalSchedule(
+        trainNumber: candidate.trainNumber,
+        boardingDate: date,
+        version: version,
+        fallbackToFirst: false,
+      );
+      if (lookup == null) continue;
+      final sections = historicalSectionDistancesFromReference(
+        candidate.stops,
+        lookup.stops,
+        candidate.fromIndex,
+        candidate.toIndex,
+      );
+      if (sections.any((section) => section.distanceKm != null)) {
+        return sections;
+      }
+    }
+    return null;
+  }
+
   static double? _totalMileage(
     List<TrainScheduleStop> stops,
     int fromIndex,
@@ -567,4 +659,18 @@ class DiscoverService {
     if (hours == 0) return '$rest分';
     return rest == 0 ? '$hours时' : '$hours时$rest分';
   }
+}
+
+class _DiscoverRouteCandidate {
+  const _DiscoverRouteCandidate({
+    required this.trainNumber,
+    required this.stops,
+    required this.fromIndex,
+    required this.toIndex,
+  });
+
+  final String trainNumber;
+  final List<TrainScheduleStop> stops;
+  final int fromIndex;
+  final int toIndex;
 }

@@ -708,6 +708,7 @@ class _AllTripsPageState extends State<AllTripsPage> {
                         ),
                       ],
                       selected: {descending},
+                      showSelectedIcon: false,
                       onSelectionChanged: (selection) {
                         setSheetState(() => descending = selection.first);
                       },
@@ -735,6 +736,7 @@ class _AllTripsPageState extends State<AllTripsPage> {
                           ),
                         ],
                         selected: {kindFilter},
+                        showSelectedIcon: false,
                         onSelectionChanged: (selection) {
                           setSheetState(() => kindFilter = selection.first);
                         },

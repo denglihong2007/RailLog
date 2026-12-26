@@ -50,8 +50,10 @@ public sealed partial class RailLogDatabase
     private readonly string _connectionString;
     private readonly IMemoryCache _cache;
     private readonly SemaphoreSlim _statisticsLock = new(1, 1);
+    private readonly SemaphoreSlim _annualReportLock = new(1, 1);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly TimeSpan _statisticsCacheLifetime;
+    private readonly TimeSpan _annualSnapshotCacheLifetime;
 
     // 可选注入：本机 .tmp harness 用 3 参构造本类型，因此新参数必须可选且位于末尾。
     private readonly ILogger<RailLogDatabase>? _logger;
@@ -61,6 +63,13 @@ public sealed partial class RailLogDatabase
     // 成就重算的按用户单飞状态。同一用户任何时刻最多只有一个重算循环在跑；
     // 循环期间到来的新变更只置 Dirty，由当前循环再跑一轮。
     private readonly ConcurrentDictionary<string, RecomputeState> _recomputeStates = new();
+
+    // 每个用户最近一次成就求值结果。大账号单次求值可达十余秒，而他人主页每次请求
+    // 都要读取进度与明细；短时缓存后重复打开不再重跑整个引擎。
+    private static readonly TimeSpan AchievementEvaluationCacheLifetime =
+        TimeSpan.FromMinutes(15);
+    private readonly MemoryCache _achievementEvaluationCache = new(
+        new MemoryCacheOptions { SizeLimit = 500_000 });
 
     // 重算是 CPU 密集的（8 轮引擎评估），必须限制同时在跑的用户数，
     // 否则一批用户同时同步会开无上限的读连接并把线程池打满。
@@ -89,6 +98,11 @@ public sealed partial class RailLogDatabase
             configuration.GetValue<int?>("Achievements:RecomputeWaitSeconds") ?? 5) * 1000;
         var cacheMinutes = Math.Max(1, configuration.GetValue<int?>("Statistics:CacheMinutes") ?? 5);
         _statisticsCacheLifetime = TimeSpan.FromMinutes(cacheMinutes);
+        var annualSnapshotMinutes = Math.Clamp(
+            configuration.GetValue<int?>("AnnualReport:SnapshotCacheMinutes") ?? 20,
+            1,
+            180);
+        _annualSnapshotCacheLifetime = TimeSpan.FromMinutes(annualSnapshotMinutes);
         var configured = configuration.GetConnectionString("RailLog") ?? "Data Source=raillog.db";
         var builder = new SqliteConnectionStringBuilder(configured);
         if (!Path.IsPathRooted(builder.DataSource))
@@ -246,6 +260,7 @@ public sealed partial class RailLogDatabase
             CREATE TABLE IF NOT EXISTS Announcements (
                 Id TEXT NOT NULL PRIMARY KEY,
                 Text TEXT NOT NULL,
+                Url TEXT NULL,
                 Weight INTEGER NOT NULL DEFAULT 10,
                 IsActive INTEGER NOT NULL DEFAULT 1,
                 SortOrder INTEGER NOT NULL DEFAULT 0,
@@ -276,6 +291,35 @@ public sealed partial class RailLogDatabase
                 Detail TEXT NULL,
                 CreatedAt TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS AnnualReportNarratives (
+                UserId TEXT NOT NULL,
+                Year INTEGER NOT NULL,
+                FactsHash TEXT NOT NULL,
+                PayloadJson TEXT NOT NULL,
+                Model TEXT NOT NULL,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL,
+                PRIMARY KEY (UserId, Year),
+                FOREIGN KEY (UserId) REFERENCES AspNetUsers (Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS AnnualReportAskUsage (
+                UserId TEXT NOT NULL,
+                Year INTEGER NOT NULL,
+                Day TEXT NOT NULL,
+                Count INTEGER NOT NULL,
+                PRIMARY KEY (UserId, Year, Day),
+                FOREIGN KEY (UserId) REFERENCES AspNetUsers (Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS AnnualReportEvents (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                UserId TEXT NULL,
+                Year INTEGER NOT NULL,
+                Event TEXT NOT NULL,
+                ValueMs INTEGER NULL,
+                CreatedAt TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_AnnualReportEvents_Year_Event
+                ON AnnualReportEvents (Year, Event);
             CREATE TABLE IF NOT EXISTS OAuthClients (
                 ClientId TEXT NOT NULL PRIMARY KEY,
                 Name TEXT NOT NULL,
@@ -354,6 +398,7 @@ public sealed partial class RailLogDatabase
         await EnsureColumnAsync(connection, "EntityReviews", "RouteToStation", "TEXT NULL");
         await EnsureColumnAsync(connection, "UserAchievements", "Experience", "INTEGER NOT NULL DEFAULT 0");
         await EnsureColumnAsync(connection, "UserAchievements", "PeakTripId", "INTEGER NULL");
+        await EnsureColumnAsync(connection, "Announcements", "Url", "TEXT NULL");
         await ExecuteAsync(connection, $"""
             UPDATE AspNetUsers
             SET CreatedAt = '{ToDb(DateTime.Now)}'
@@ -1118,6 +1163,55 @@ public sealed partial class RailLogDatabase
             targetRouteSegments = ParseRouteSegments(reader.GetString(5));
         }
 
+        return await FindTravelGuideReviewsAsync(
+            connection,
+            currentUserId,
+            trainNumber,
+            rollingStock,
+            companyName,
+            fromStation,
+            toStation,
+            targetRouteSegments);
+    }
+
+    /// <summary>
+    /// 按行程要素匹配出行指南。发现页的车次还没落库行程，用与
+    /// <see cref="GetTravelGuideReviewsAsync"/> 相同的规则按要素查询。
+    /// </summary>
+    public async Task<IReadOnlyList<EntityReviewResponse>> GetTravelGuideReviewsForElementsAsync(
+        TravelGuideQueryRequest request,
+        string currentUserId)
+    {
+        await using var connection = OpenConnection();
+        await connection.OpenAsync();
+        var targetRouteSegments = (request.ViaRoutes ?? [])
+            .Select(segment => new TripRouteSegment(
+                segment.RouteName?.Trim() ?? string.Empty,
+                segment.FromStation?.Trim() ?? string.Empty,
+                segment.ToStation?.Trim() ?? string.Empty))
+            .Where(segment => segment.RouteName.Length > 0)
+            .ToList();
+        return await FindTravelGuideReviewsAsync(
+            connection,
+            currentUserId,
+            request.TrainNumber?.Trim() ?? string.Empty,
+            request.RollingStock?.Trim() ?? string.Empty,
+            request.CompanyName?.Trim() ?? string.Empty,
+            request.FromStation?.Trim() ?? string.Empty,
+            request.ToStation?.Trim() ?? string.Empty,
+            targetRouteSegments);
+    }
+
+    private async Task<IReadOnlyList<EntityReviewResponse>> FindTravelGuideReviewsAsync(
+        SqliteConnection connection,
+        string currentUserId,
+        string trainNumber,
+        string rollingStock,
+        string companyName,
+        string fromStation,
+        string toStation,
+        IReadOnlyList<TripRouteSegment> targetRouteSegments)
+    {
         var criteria = new List<(string Type, IReadOnlyList<string> Keys)>();
         AddReviewCriteria(criteria, "station", [fromStation, toStation]);
         AddReviewCriteria(criteria, "company", [companyName]);
@@ -3160,14 +3254,18 @@ public sealed partial class RailLogDatabase
             reader.GetInt32(offset + 15) == 1);
     }
 
-    // 行程时间按北京时间墙钟存储（不带偏移）；2026-07 之前的旧数据带 Z，
-    // FromDb 的 DateTime.Parse 已把它换算成服务器本地时间（北京），这里再
-    // 兜底一次，然后统一取日历日。
+    // 行程时间按北京时间墙钟存储（不带偏移）；2026-07 之前的旧数据虽然带 Z，
+    // 存的仍是被误标成 UTC 的墙钟时间，App 也是直接解析后展示。这里按墙钟取
+    // 日历日，不能先换算成本地时间，否则 16:00 以后发车的行程会落到第二天。
     private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
-        ToBeijingWallClock(trip.Trip.DepartureTime ?? trip.TravelDate).Date;
+        FromDbWallClock(trip.Trip.DepartureTime ?? trip.TravelDate).Date;
 
-    private static DateTime ToBeijingWallClock(DateTime value) =>
-        value.Kind == DateTimeKind.Utc ? value.ToLocalTime() : value;
+    private static DateTime FromDbWallClock(DateTime value) =>
+        value.Kind == DateTimeKind.Local
+            ? DateTime.SpecifyKind(
+                value.Subtract(TimeZoneInfo.Local.GetUtcOffset(value)),
+                DateTimeKind.Unspecified)
+            : DateTime.SpecifyKind(value, DateTimeKind.Unspecified);
 
     private static double? ValidDurationSeconds(PublicTrip trip)
     {
@@ -3394,6 +3492,26 @@ public sealed partial class RailLogDatabase
         return trips;
     }
 
+    private static string AchievementEvaluationCacheKey(string userId) =>
+        $"achievement-evaluations:{userId}";
+
+    private void CacheAchievementEvaluations(
+        string userId,
+        IReadOnlyList<AchievementEvaluation> evaluations)
+    {
+        long size = 1;
+        foreach (var item in evaluations)
+            size += (item.Highlights?.Count ?? 0) + (item.Requirements?.Count ?? 0);
+        _achievementEvaluationCache.Set(
+            AchievementEvaluationCacheKey(userId),
+            evaluations,
+            new MemoryCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = AchievementEvaluationCacheLifetime,
+                Size = size,
+            });
+    }
+
     /// <summary>
     /// 标记某个用户的成就待重算。同一用户任何时刻只有一个重算循环在跑；
     /// 循环期间的重复标记只置 Dirty，由当前循环结束后再补跑一轮。
@@ -3405,6 +3523,8 @@ public sealed partial class RailLogDatabase
     /// </remarks>
     private void EnqueueAchievementRecompute(string userId)
     {
+        // 求值明细随行程/评价输入变化，先失效；新结果会在重算落库后回填。
+        _achievementEvaluationCache.Remove(AchievementEvaluationCacheKey(userId));
         var state = _recomputeStates.GetOrAdd(userId, _ => new RecomputeState());
         lock (state.Gate)
         {
@@ -3450,15 +3570,16 @@ public sealed partial class RailLogDatabase
                 try
                 {
                     var computeStart = Stopwatch.GetTimestamp();
-                    var unlocked = await ComputeAchievementsAsync(userId);
+                    var result = await ComputeAchievementsAsync(userId);
                     var computeMs = ElapsedMs(computeStart);
-                    await PersistAchievementsAsync(userId, unlocked);
+                    await PersistAchievementsAsync(userId, result.Unlocked);
+                    CacheAchievementEvaluations(userId, result.Evaluations);
                     if (_logger is not null && computeMs >= _slowSyncMs)
                     {
                         _logger.LogInformation(
                             "Achievement recompute user={UserId} unlocked={Unlocked} computeMs={ComputeMs:F1}",
                             userId,
-                            unlocked.Count,
+                            result.Unlocked.Count,
                             computeMs);
                     }
                 }
@@ -3483,11 +3604,15 @@ public sealed partial class RailLogDatabase
         }
     }
 
+    private sealed record AchievementComputeResult(
+        IReadOnlyList<AchievementEvaluation> Unlocked,
+        IReadOnlyList<AchievementEvaluation> Evaluations);
+
     /// <summary>
     /// 只读计算，不持任何锁。三个输入查询共用同一个读事务，避免并发写落在两次查询
     /// 之间而产生混合快照。
     /// </summary>
-    private async Task<IReadOnlyList<AchievementEvaluation>> ComputeAchievementsAsync(
+    private async Task<AchievementComputeResult> ComputeAchievementsAsync(
         string userId)
     {
         await using var connection = OpenConnection();
@@ -3504,20 +3629,23 @@ public sealed partial class RailLogDatabase
         await transaction.CommitAsync();
 
         var unlocked = new List<AchievementEvaluation>();
+        IReadOnlyList<AchievementEvaluation> evaluations = [];
         var totalExperience = 0;
         for (var pass = 0; pass < 8; pass++)
         {
             var context = new AchievementContext(totalExperience, totalReviewReactions);
             // 最高分行程要做前缀二分，代价比普通求值高，只在最后一轮算。
-            unlocked = AchievementEngine.Evaluate(
-                    trips, reviews, context,
-                    computePeakTrip: pass == 7,
-                    sourceReactions: reactions)
+            var evaluated = AchievementEngine.Evaluate(
+                trips, reviews, context,
+                computePeakTrip: pass == 7,
+                sourceReactions: reactions);
+            if (pass == 7) evaluations = evaluated;
+            unlocked = evaluated
                 .Where(item => item.TriggerTripId.HasValue)
                 .ToList();
             totalExperience = unlocked.Sum(item => item.Experience);
         }
-        return unlocked;
+        return new AchievementComputeResult(unlocked, evaluations);
     }
 
     /// <summary>
@@ -3633,7 +3761,7 @@ public sealed partial class RailLogDatabase
         }
     }
 
-    private static async Task<AchievementsResponse> GetAchievementsAsync(
+    private async Task<AchievementsResponse> GetAchievementsAsync(
         SqliteConnection connection,
         string userId,
         IReadOnlyList<PublicTrip>? loadedTrips = null)
@@ -3668,24 +3796,33 @@ public sealed partial class RailLogDatabase
             totalUsers = Convert.ToInt32(await command.ExecuteScalarAsync());
         }
 
-        var trips = loadedTrips is null
-            ? await GetAchievementTripsAsync(connection, userId)
-            : loadedTrips
-                .Where(trip => trip.IsRailTrip)
-                .OrderBy(trip => trip.DepartureTime)
-                .ThenBy(trip => trip.TicketId)
-                .ToList();
-        var reviews = await GetAchievementReviewsAsync(connection, userId);
-        var reactions = await GetAchievementReactionsAsync(connection, userId);
-        var totalExperience = await GetAchievementExperienceAsync(connection, userId);
-        var totalReviewReactions = await GetAchievementReviewReactionCountAsync(
-            connection,
-            userId);
-        var definitions = AchievementEngine.Evaluate(
+        IReadOnlyList<AchievementEvaluation>? evaluations = null;
+        if (!_achievementEvaluationCache.TryGetValue(
+                AchievementEvaluationCacheKey(userId),
+                out evaluations) ||
+            evaluations is null)
+        {
+            var trips = loadedTrips is null
+                ? await GetAchievementTripsAsync(connection, userId)
+                : loadedTrips
+                    .Where(trip => trip.IsRailTrip)
+                    .OrderBy(trip => trip.DepartureTime)
+                    .ThenBy(trip => trip.TicketId)
+                    .ToList();
+            var reviews = await GetAchievementReviewsAsync(connection, userId);
+            var reactions = await GetAchievementReactionsAsync(connection, userId);
+            var totalExperience = await GetAchievementExperienceAsync(connection, userId);
+            var totalReviewReactions = await GetAchievementReviewReactionCountAsync(
+                connection,
+                userId);
+            evaluations = AchievementEngine.Evaluate(
                 trips,
                 reviews,
                 new AchievementContext(totalExperience, totalReviewReactions),
-                sourceReactions: reactions)
+                sourceReactions: reactions);
+            CacheAchievementEvaluations(userId, evaluations);
+        }
+        var definitions = evaluations
             .Where(item => !(AchievementEngine.IsHiddenWhenLocked(item.Id) &&
                 triggers.GetValueOrDefault(item.Id) == 0))
             .ToList();
@@ -3702,12 +3839,13 @@ public sealed partial class RailLogDatabase
             {
                 var unlocked = item.Trigger != 0;
                 var hiddenLocked = item.Definition.Hidden && !unlocked;
+                var title = hiddenLocked ? "？？？" : item.Definition.Title;
                 return new AchievementResponse(
                     item.Definition.Id,
                     item.Definition.Category,
                     item.Definition.CategoryTag,
                     hiddenLocked ? "help_outline" : item.Definition.Icon,
-                    hiddenLocked ? "？？？" : item.Definition.Title,
+                    title,
                     hiddenLocked ? "隐藏成就，取得后显示" : item.Definition.Description,
                     unlocked ? "unlocked" : "locked",
                     unlocked ? item.Trigger : null,
@@ -3739,10 +3877,19 @@ public sealed partial class RailLogDatabase
                             .Select(highlight => new AchievementTripHighlightResponse(
                                 highlight.Label,
                                 ToSummary(highlight.Trip)))
-                            .ToList());
+                            .ToList(),
+                    AchievementTitlePinyin(title));
             })
             .ToList();
         return new AchievementsResponse(totalUsers, items);
+    }
+
+    private static string? AchievementTitlePinyin(string title)
+    {
+        var pinyin = NPinyin.Pinyin.GetPinyin(title ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(pinyin)) return null;
+        var compact = new string(pinyin.Where(c => !char.IsWhiteSpace(c)).ToArray());
+        return compact.Length == 0 ? null : compact.ToLowerInvariant();
     }
 
     private static async Task<int> GetAchievementExperienceAsync(

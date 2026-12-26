@@ -47,6 +47,7 @@ import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/public_owner_info.dart';
 import 'package:raillog/src/widgets/trip_map_background.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 const _dashboardPreviewLimit = 6;
 
@@ -519,16 +520,15 @@ class _HomePageState extends State<HomePage> {
     final minSize = (collapsedExtent / constraints.maxHeight)
         .clamp(0.18, 0.5)
         .toDouble();
-    final topClearance = floatingTopBarClearance(
-      rows: _advertisementVisible ? 2 : 1,
-    );
+    final topClearance = _advertisementVisible
+        ? kFloatingTopBarBannerClearance
+        : floatingTopBarClearance(context);
     final maxSheetHeight = constraints.maxHeight > topClearance
         ? constraints.maxHeight - topClearance
         : 0.0;
     final maxSize = (maxSheetHeight / constraints.maxHeight)
         .clamp(minSize, kMapSheetMaxSize)
         .toDouble();
-    final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
 
     return MapSheetLayout(
       map: isFirstRun
@@ -539,7 +539,7 @@ class _HomePageState extends State<HomePage> {
           : TripMapBackground(
               tripsFuture: _mapTripsFuture,
               fitPadding: [
-                (floatingTopBarClearance() + 8).round(),
+                (floatingTopBarClearance(context) + 8).round(),
                 collapsedExtent.round() + 8,
                 48,
                 48,
@@ -590,7 +590,7 @@ class _HomePageState extends State<HomePage> {
       initialSize: minSize,
       minSize: minSize,
       maxSize: maxSize,
-      snapSizes: [minSize, midSize, maxSize],
+      snapSizes: [minSize, maxSize],
       builder: (context, controller) => _HomeDashboard(
         stats: stats,
         signedIn: signedIn,
@@ -1446,6 +1446,25 @@ class _PartnerAdvertisementLoaderState
   }
 }
 
+Future<void> _openAnnouncementLink(BuildContext context, String url) async {
+  final uri = Uri.tryParse(url);
+  var opened = false;
+  if (uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      uri.host.isNotEmpty) {
+    try {
+      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      opened = false;
+    }
+  }
+  if (!opened && context.mounted) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('无法打开公告链接')));
+  }
+}
+
 class _PartnerAdvertisementBanner extends StatelessWidget {
   const _PartnerAdvertisementBanner({
     required this.advertisement,
@@ -1462,6 +1481,14 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final isAnnouncement = advertisement.isAnnouncement;
+    final link = advertisement.url?.trim() ?? '';
+    final VoidCallback? onTap = isAnnouncement
+        ? (link.isEmpty
+            ? null
+            : () => _openAnnouncementLink(context, link))
+        : () => Navigator.of(context).push(
+            m3PageRoute(builder: (_) => const PartnerApplicationsPage()),
+          );
     if (floating) {
       final row = Row(
         children: [
@@ -1483,7 +1510,7 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
               ),
             ),
           ),
-          if (!isAnnouncement)
+          if (onTap != null)
             Icon(Icons.chevron_right, size: 18, color: colors.onSurfaceVariant),
           const SizedBox(width: 4),
           IconButton(
@@ -1513,16 +1540,7 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: SizedBox(
           height: kFloatingTopBarHeight,
-          child: isAnnouncement
-              ? row
-              : InkWell(
-                  onTap: () => Navigator.of(context).push(
-                    m3PageRoute(
-                      builder: (_) => const PartnerApplicationsPage(),
-                    ),
-                  ),
-                  child: row,
-                ),
+          child: onTap == null ? row : InkWell(onTap: onTap, child: row),
         ),
       );
     }
@@ -1575,7 +1593,7 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
               ],
             ),
           ),
-          if (!isAnnouncement) ...[
+          if (onTap != null) ...[
             const SizedBox(width: 6),
             Icon(Icons.chevron_right, size: 18, color: colors.onSurfaceVariant),
           ],
@@ -1588,16 +1606,9 @@ class _PartnerAdvertisementBanner extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: isAnnouncement
+            child: onTap == null
                 ? content
-                : InkWell(
-                    onTap: () => Navigator.of(context).push(
-                      m3PageRoute(
-                        builder: (_) => const PartnerApplicationsPage(),
-                      ),
-                    ),
-                    child: content,
-                  ),
+                : InkWell(onTap: onTap, child: content),
           ),
           IconButton(
             onPressed: onClose,
@@ -1755,13 +1766,18 @@ class _PublicUserPageState extends State<PublicUserPage> {
     final minSize = (collapsedExtent / constraints.maxHeight)
         .clamp(0.18, 0.5)
         .toDouble();
-    final maxSheetHeight = constraints.maxHeight > floatingTopBarClearance()
-        ? constraints.maxHeight - floatingTopBarClearance()
+    final wrapsOwnerGroup =
+        !isEmpty && constraints.maxWidth < kFloatingTopBarTwoRowBreakpoint;
+    final topClearance = floatingTopBarClearance(
+      context,
+      rows: wrapsOwnerGroup ? 2 : 1,
+    );
+    final maxSheetHeight = constraints.maxHeight > topClearance
+        ? constraints.maxHeight - topClearance
         : 0.0;
     final maxSize = (maxSheetHeight / constraints.maxHeight)
         .clamp(minSize, kMapSheetMaxSize)
         .toDouble();
-    final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
     return MapSheetLayout(
       map: isEmpty
           ? _HomeMapEmpty(
@@ -1772,7 +1788,7 @@ class _PublicUserPageState extends State<PublicUserPage> {
           : TripMapBackground(
               tripsFuture: _mapTripsFuture!,
               fitPadding: [
-                (floatingTopBarClearance() + 8).round(),
+                (topClearance + 8).round(),
                 collapsedExtent.round() + 8,
                 48,
                 48,
@@ -1789,20 +1805,22 @@ class _PublicUserPageState extends State<PublicUserPage> {
             context,
             dashboard,
             allowFullscreen: !isEmpty,
+            showTripActions: !isEmpty,
+            wrapsOwnerGroup: wrapsOwnerGroup,
           ),
         ),
       ],
       initialSize: minSize,
       minSize: minSize,
       maxSize: maxSize,
-      snapSizes: [minSize, midSize, maxSize],
+      snapSizes: [minSize, maxSize],
       builder: (context, controller) => _PublicDashboardBody(
         dashboard: dashboard,
         openTrip: openTrip,
         openMapTrip: _openTripFromMap,
         onRefresh: _refresh,
         includeOwner: false,
-        showOverviewCard: false,
+        showOverview: false,
         scrollController: controller,
         physics: const ClampingScrollPhysics(),
         padding: EdgeInsets.fromLTRB(16, 8, 16, 32 + bottomInset),
@@ -1864,7 +1882,7 @@ class _PublicUserPageState extends State<PublicUserPage> {
                 openMapTrip: _openTripFromMap,
                 onRefresh: _refresh,
                 includeOwner: true,
-                showOverviewCard: true,
+                showOverview: true,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(16, 20, 16, 32 + bottomInset),
               ),
@@ -1912,45 +1930,109 @@ class _PublicUserPageState extends State<PublicUserPage> {
     );
   }
 
+  Future<void> _openAllTrips(PublicUserDashboard dashboard) async {
+    await Navigator.of(context).push<void>(
+      m3PageRoute(
+        builder: (_) => AllTripsPage(
+          trips: dashboard.stats.allTrips,
+          openTrip: (context, entry) => _openTrip(context, dashboard, entry),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openTrend(PublicUserDashboard dashboard) async {
+    await Navigator.of(context).push<void>(
+      m3PageRoute(
+        builder: (_) => TripChartPage(
+          trips: dashboard.stats.allTrips,
+          openTrip: (context, entry) => _openTrip(context, dashboard, entry),
+        ),
+      ),
+    );
+  }
+
   Widget _buildFloatingTopBar(
     BuildContext context,
     PublicUserDashboard dashboard, {
     required bool allowFullscreen,
+    required bool showTripActions,
+    required bool wrapsOwnerGroup,
   }) {
     final user = dashboard.user;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, kFloatingTopBarTop, 12, 0),
-      child: Row(
-        children: [
+    final leading = <Widget>[
+      FloatingPillButton(
+        icon: Icons.arrow_back,
+        tooltip: '返回',
+        onPressed: () => Navigator.of(context).maybePop(),
+      ),
+      const SizedBox(width: kFloatingTopBarGap),
+      const FloatingTitlePill(title: '用户主页'),
+      if (allowFullscreen) ...[
+        const SizedBox(width: kFloatingTopBarGap),
+        FloatingPillButton(
+          icon: Icons.fullscreen,
+          tooltip: '全屏地图',
+          onPressed: () => _openFullMap(dashboard),
+        ),
+      ],
+    ];
+    final ownerGroup = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: kFloatingTopBarGap,
+      children: [
+        if (showTripActions) ...[
           FloatingPillButton(
-            icon: Icons.arrow_back,
-            tooltip: '返回',
-            onPressed: () => Navigator.of(context).maybePop(),
+            icon: Icons.format_list_bulleted,
+            tooltip: '全部行程',
+            onPressed: () => _openAllTrips(dashboard),
           ),
-          const SizedBox(width: 8),
-          const FloatingTitlePill(title: '用户主页'),
-          if (allowFullscreen) ...[
-            const SizedBox(width: 8),
-            FloatingPillButton(
-              icon: Icons.fullscreen,
-              tooltip: '全屏地图',
-              onPressed: () => _openFullMap(dashboard),
-            ),
-          ],
-          const SizedBox(width: 8),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: FloatingOwnerChip(
-                name: user.displayName,
-                avatarUrl: user.avatarUrl,
-                bio: user.bio,
-                achievementExperience: user.achievementExperience,
-              ),
-            ),
+          FloatingPillButton(
+            icon: Icons.show_chart,
+            tooltip: '里程趋势',
+            onPressed: () => _openTrend(dashboard),
           ),
         ],
+        Flexible(
+          child: FloatingOwnerChip(
+            name: user.displayName,
+            avatarUrl: user.avatarUrl,
+            bio: user.bio,
+            achievementExperience: user.achievementExperience,
+          ),
+        ),
+      ],
+    );
+    final content = wrapsOwnerGroup
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: leading),
+              const SizedBox(height: kFloatingTopBarGap),
+              ownerGroup,
+            ],
+          )
+        : Row(
+            children: [
+              ...leading,
+              const SizedBox(width: kFloatingTopBarGap),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: ownerGroup,
+                ),
+              ),
+            ],
+          );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        12,
+        kFloatingTopBarTop,
+        12,
+        0,
       ),
+      child: content,
     );
   }
 
@@ -2002,7 +2084,7 @@ class _PublicDashboardBody extends StatelessWidget {
     required this.openMapTrip,
     required this.onRefresh,
     required this.includeOwner,
-    required this.showOverviewCard,
+    required this.showOverview,
     this.scrollController,
     this.physics,
     this.padding = EdgeInsets.zero,
@@ -2014,7 +2096,7 @@ class _PublicDashboardBody extends StatelessWidget {
   final TripMapTripOpener openMapTrip;
   final Future<void> Function() onRefresh;
   final bool includeOwner;
-  final bool showOverviewCard;
+  final bool showOverview;
   final ScrollController? scrollController;
   final ScrollPhysics? physics;
   final EdgeInsetsGeometry padding;
@@ -2042,19 +2124,26 @@ class _PublicDashboardBody extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
               ],
-              _OverviewSection(
+              if (showOverview) ...[
+                _OverviewSection(
+                  stats: stats,
+                  onChanged: onRefresh,
+                  openTrip: openTrip,
+                  openMapTrip: openMapTrip,
+                  mapTrips: dashboard.trips,
+                  subject: 'TA',
+                  enableTripManagement: false,
+                  showMapAction: false,
+                  showCard: true,
+                ),
+                const SizedBox(height: 24),
+              ],
+              _StatsGrid(
                 stats: stats,
                 onChanged: onRefresh,
                 openTrip: openTrip,
-                openMapTrip: openMapTrip,
                 mapTrips: dashboard.trips,
-                subject: 'TA',
-                enableTripManagement: false,
-                showMapAction: false,
-                showCard: showOverviewCard,
               ),
-              const SizedBox(height: 24),
-              _StatsGrid(stats: stats, onChanged: onRefresh, openTrip: openTrip),
               const SizedBox(height: 24),
               _AchievementsSection(
                 achievements: dashboard.achievements,
@@ -2829,10 +2918,12 @@ class _StatsGrid extends StatelessWidget {
     required this.stats,
     required this.onChanged,
     this.openTrip,
+    this.mapTrips,
   });
   final TripDashboardStats stats;
   final Future<void> Function() onChanged;
   final TripEntryOpener? openTrip;
+  final List<TripRecord>? mapTrips;
 
   @override
   Widget build(BuildContext context) {
@@ -3005,6 +3096,7 @@ class _StatsGrid extends StatelessWidget {
       progressCatalog: progressCatalog,
       showTrainNumber: showTrainNumber,
       openTrip: openTrip,
+      trips: mapTrips,
       entityType: entityType,
       primaryViewLabel: primaryViewLabel,
       otherViews: otherViews,
@@ -3398,6 +3490,7 @@ Future<bool?> _openUnlocks(
   Future<List<String>>? progressCatalog,
   bool showTrainNumber = true,
   TripEntryOpener? openTrip,
+  List<TripRecord>? trips,
   EntityType? entityType,
   String? primaryViewLabel,
   List<DashboardUnlockView> otherViews = const [],
@@ -3412,6 +3505,7 @@ Future<bool?> _openUnlocks(
         progressCatalog: progressCatalog,
         showTrainNumber: showTrainNumber,
         openTrip: openTrip,
+        trips: trips,
         entityType: entityType,
         primaryViewLabel: primaryViewLabel,
         otherViews: otherViews,

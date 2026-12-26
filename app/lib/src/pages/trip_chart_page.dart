@@ -446,6 +446,7 @@ class _MetricSelector extends StatelessWidget {
           ButtonSegment(value: TripChartMetric.spending, label: Text('花费')),
         ],
         selected: {value},
+        showSelectedIcon: false,
         onSelectionChanged: (selection) => onChanged(selection.first),
       ),
     );
@@ -477,6 +478,7 @@ class _ChartStyleToggle extends StatelessWidget {
         ),
       ],
       selected: {value},
+      showSelectedIcon: false,
       onSelectionChanged: (selection) => onChanged(selection.first),
     );
   }
@@ -655,6 +657,7 @@ class _ChartFilterSheetState extends State<_ChartFilterSheet> {
                     ),
                   ],
                   selected: {_railFilter},
+                  showSelectedIcon: false,
                   onSelectionChanged: (selection) =>
                       setState(() => _railFilter = selection.first),
                 ),
@@ -677,6 +680,7 @@ class _ChartFilterSheetState extends State<_ChartFilterSheet> {
                     ),
                   ],
                   selected: {_interval},
+                  showSelectedIcon: false,
                   onSelectionChanged: (selection) => setState(() {
                     _interval = selection.first;
                     _intervalManual = true;

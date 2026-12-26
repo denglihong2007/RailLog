@@ -5,11 +5,13 @@ import 'package:raillog/src/utils/date_time_format.dart';
 import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/models/ticket_12306_order.dart';
 import 'package:raillog/src/pages/settings/ticket_12306_settings_page.dart';
+import 'package:raillog/src/services/engagement_prompt_service.dart';
 import 'package:raillog/src/services/ticket_12306_auth_settings.dart';
 import 'package:raillog/src/services/ticket_12306_service.dart';
 import 'package:raillog/src/services/ticket_order_confirmation.dart';
 import 'package:raillog/src/services/trip_import_dedup_service.dart';
 import 'package:raillog/src/widgets/app_card.dart';
+import 'package:raillog/src/widgets/engagement_prompt.dart';
 import 'package:raillog/src/widgets/motion/m3_motion.dart';
 import 'package:raillog/src/widgets/ticket_order_selection.dart';
 
@@ -285,6 +287,11 @@ class _Import12306PageState extends State<Import12306Page> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(ticketImportOutcomeMessage(result))),
         );
+        await maybeShowEngagementPrompt(
+          context,
+          EngagementPromptEvent.ticket12306Imported,
+        );
+        if (!mounted) return;
         Navigator.of(context).pop(true);
         return;
       }
@@ -292,6 +299,12 @@ class _Import12306PageState extends State<Import12306Page> {
         _messageIsError = false;
         _message = ticketImportOutcomeMessage(result);
       });
+      if (result.importedCount > 0) {
+        await maybeShowEngagementPrompt(
+          context,
+          EngagementPromptEvent.ticket12306Imported,
+        );
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {

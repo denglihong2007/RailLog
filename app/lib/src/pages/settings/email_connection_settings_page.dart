@@ -255,6 +255,7 @@ class _EmailConnectionSettingsPageState
                               ),
                           ],
                           selected: {_protocol},
+                          showSelectedIcon: false,
                           onSelectionChanged: (values) =>
                               _onProtocolChanged(values.first),
                         ),

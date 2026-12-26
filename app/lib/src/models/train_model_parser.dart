@@ -7,6 +7,7 @@ class TrainModelParseResult {
     required this.prefix,
     required this.model,
     required this.numbers,
+    this.segmentCount = 1,
   });
 
   final String rawSegment;
@@ -14,6 +15,9 @@ class TrainModelParseResult {
   final String prefix;
   final String model;
   final List<String> numbers;
+
+  /// 同一编组内该车型被写了多少段（CRH3C+CRH3C 为 2，车号可省略）。
+  final int segmentCount;
 
   String get modelCode => '$prefix$model';
 
@@ -48,6 +52,8 @@ class TrainModelParser {
     'YW',
     'RZ',
     'RW',
+    'XL',
+    'UZ',
     'KD',
     'WX',
     'CA',
@@ -148,6 +154,7 @@ class TrainModelParser {
         prefix: existing.prefix,
         model: existing.model,
         numbers: List.unmodifiable(mergedNumbers),
+        segmentCount: existing.segmentCount + 1,
       );
     }
     return List.unmodifiable(orderedKeys.map((key) => resultsByKey[key]!));

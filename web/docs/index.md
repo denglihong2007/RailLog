@@ -40,6 +40,7 @@
 | `GET /api/entities/{type}/{key}/reviews` | 获取某个实体的公开评价 |
 | `GET /api/entities/{type}/{key}/count` | 获取某个实体的关联行程数 |
 | `GET /api/users/{userId}` | 获取公开用户资料、全部行程与成就信息 |
+| `GET /api/annual-report/shared/{year}/{userId}` | 获取公开分享的年度出行报告（隐藏花费） |
 | `GET /api/user-levels` | 获取用户等级的经验门槛 |
 
 ## 快速开始
@@ -59,4 +60,5 @@ curl "https://api.raillog.top/api/train-timetables?trainNumber=G1&version=2026.1
 - [评价](./reviews.md)：实体评价、行程评价与关联行程数
 - [行程详情](./trips.md)：单条公开行程、所属用户与行程评价
 - [用户信息](./users.md)：用户公开资料、出行记录、成就与等级门槛
+- [年度出行报告](./annual-report.md)：个人年度报告、分享页、追问与互动埋点
 - [格式与错误](./errors.md)：字段命名、时间格式与 HTTP 状态码

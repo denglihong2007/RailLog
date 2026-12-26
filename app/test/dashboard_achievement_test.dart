@@ -18,6 +18,7 @@ void main() {
         'categoryTag': '车次席位',
         'icon': 'checklist_outlined',
         'title': '我全都要',
+        'titlePinyin': 'woquandouyao',
         'description': '分别乘坐全部常规席别',
         'status': 'locked',
         'triggerTripId': null,
@@ -75,6 +76,7 @@ void main() {
     );
 
     expect(achievement.categoryTag, '车次席位');
+    expect(achievement.pinyin, 'woquandouyao');
     expect(achievement.hasRequirements, isTrue);
     expect(achievement.hasHighlights, isTrue);
     expect(achievement.highlights.single.label, '第 1 站 · 北京南');
@@ -105,6 +107,49 @@ void main() {
       '未解锁 A',
       '未解锁 B',
     ]);
+  });
+
+  test('achievement sort options keep default, pinyin and base experience', () {
+    DashboardAchievement make(
+      String id,
+      String title,
+      String? pinyin,
+      int? baseExperience,
+    ) => DashboardAchievement(
+      id: id,
+      category: AchievementCategory.milestones,
+      iconKey: 'flag_outlined',
+      title: title,
+      pinyin: pinyin,
+      requirement: '达成要求',
+      unlocked: false,
+      triggerTripId: null,
+      unlockedUserCount: 1,
+      totalUserCount: 10,
+      experience: 40,
+      baseExperience: baseExperience,
+      hidden: false,
+      narrativeNote: null,
+    );
+    final items = [
+      make('a', '乙', 'yi', 10),
+      make('b', '甲', 'jia', 30),
+      make('c', '丙', 'bing', 20),
+      make('d', '丁', null, 20),
+    ];
+
+    expect(
+      sortAchievements(items, AchievementSortOrder.defaultOrder).map((e) => e.id),
+      ['a', 'b', 'c', 'd'],
+    );
+    expect(
+      sortAchievements(items, AchievementSortOrder.pinyin).map((e) => e.id),
+      ['c', 'b', 'a', 'd'],
+    );
+    expect(
+      sortAchievements(items, AchievementSortOrder.baseExperience).map((e) => e.id),
+      ['b', 'c', 'd', 'a'],
+    );
   });
 
   testWidgets('achievement card has one tap target and shows a chevron', (

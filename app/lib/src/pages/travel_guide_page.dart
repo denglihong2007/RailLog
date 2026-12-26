@@ -144,6 +144,7 @@ class _TravelGuidePageState extends State<TravelGuidePage> {
                         ),
                     ],
                     selected: {_mode},
+                    showSelectedIcon: false,
                     onSelectionChanged: (selection) =>
                         _changeMode(selection.first),
                   ),

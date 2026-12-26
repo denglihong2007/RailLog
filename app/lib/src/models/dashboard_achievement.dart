@@ -40,6 +40,7 @@ class DashboardAchievement {
     this.maxProgressTarget,
     this.maxExperienceReached = false,
     this.note,
+    this.pinyin,
     this.unlockedBy,
     this.requirements = const [],
     this.highlights = const [],
@@ -57,6 +58,7 @@ class DashboardAchievement {
       categoryTag: json['categoryTag'] as String? ?? '',
       iconKey: json['icon'] as String,
       title: json['title'] as String,
+      pinyin: json['titlePinyin'] as String?,
       requirement: json['description'] as String,
       unlocked: json['status'] == 'unlocked',
       triggerTripId: triggerTripId,
@@ -116,6 +118,9 @@ class DashboardAchievement {
   /// 已解锁且经验触顶；没有进度条但有加成机制的成就也靠它显示满分装饰。
   final bool maxExperienceReached;
   final String? note;
+
+  /// 标题拼音（无声调小写），供成就页按拼音排序；旧接口没有该字段时为 null。
+  final String? pinyin;
   final DashboardTripEntry? unlockedBy;
   final List<DashboardAchievementRequirement> requirements;
 
@@ -268,6 +273,37 @@ class AchievementRequirementTrip {
   final bool isRailTrip;
 
   DateTime get occurredAt => departureTime ?? createdAt;
+}
+
+enum AchievementSortOrder {
+  defaultOrder('默认'),
+  pinyin('按拼音'),
+  baseExperience('按初始经验');
+
+  const AchievementSortOrder(this.label);
+
+  final String label;
+}
+
+/// 成就页排序：默认保持服务端顺序；拼音按标题拼音升序；初始经验从高到低。
+/// 同值时保持原有相对顺序。
+List<DashboardAchievement> sortAchievements(
+  List<DashboardAchievement> achievements,
+  AchievementSortOrder order,
+) {
+  if (order == AchievementSortOrder.defaultOrder) return achievements;
+  final entries = achievements.indexed.toList(growable: false);
+  entries.sort((first, second) {
+    final comparison = switch (order) {
+      AchievementSortOrder.pinyin => (first.$2.pinyin ?? first.$2.title)
+          .compareTo(second.$2.pinyin ?? second.$2.title),
+      AchievementSortOrder.baseExperience => second.$2.experienceTierValue
+          .compareTo(first.$2.experienceTierValue),
+      AchievementSortOrder.defaultOrder => 0,
+    };
+    return comparison != 0 ? comparison : first.$1.compareTo(second.$1);
+  });
+  return [for (final entry in entries) entry.$2];
 }
 
 /// 按「最新解锁」重排：解锁时间取触发行程的发生时间，与解锁行程页同一口径；

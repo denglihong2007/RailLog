@@ -134,7 +134,9 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     final route = ModalRoute.of(context);
     // 键盘只在本来就在最上层的 Tab 页面里生效。被别的路由盖住时，外壳
     // 不做任何键盘避让，免得把后面的地图 WebView 逐帧 resize。
-    final keyboardInset = route == null || route.isCurrent
+    // 主页没有文本输入，也不跟随键盘 inset：键盘的收放动画会让地图 WebView
+    // 改变高度，触发地图重新取景缩放。
+    final keyboardInset = (route == null || route.isCurrent) && _currentIdx != 0
         ? MediaQuery.viewInsetsOf(context).bottom
         : 0.0;
     return _AdaptiveNavigationScaffold(

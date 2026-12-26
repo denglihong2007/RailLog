@@ -38,6 +38,7 @@ export interface AdminSession {
 export interface AdminAnnouncement {
   id: string
   text: string
+  url: string | null
   weight: number
   isActive: boolean
   sortOrder: number
@@ -48,6 +49,7 @@ export interface AdminAnnouncement {
 export interface AnnouncementInput {
   id?: string | null
   text: string
+  url?: string | null
   weight: number
   isActive: boolean
   sortOrder: number

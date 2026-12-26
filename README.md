@@ -373,6 +373,23 @@ GUID 在比较前会做归一化，带连字符和 32 位无连字符的写法�
 
 </details>
 
+<details>
+<summary><b>年度出行报告</b></summary>
+
+官网年度报告（<code>/year</code>）的事实层由 API 按年份生成并缓存全站快照；AI 文案与“问问这一年”追问走 OpenCode Go 的 Anthropic Messages 兼容接口，默认基址为 <code>https://opencode.ai/zen/go</code>（请求路径为 <code>/v1/messages</code>，也兼容 OpenAI Chat Completions 基址），模型默认 <code>deepseek-v4.1-flash</code>。AI 默认关闭，启用时用 User Secrets 或环境变量提供 Key，不要提交进仓库：
+
+~~~powershell
+cd api
+dotnet user-secrets set "AnnualReport:Ai:Enabled" "true"
+dotnet user-secrets set "AnnualReport:Ai:BaseUrl" "https://opencode.ai/zen/go"
+dotnet user-secrets set "AnnualReport:Ai:ApiKey" "<opencode-go-key>"
+dotnet user-secrets set "AnnualReport:Ai:Model" "deepseek-v4.1-flash"
+~~~
+
+AI 未启用时报告接口返回 <code>script = null</code>，官网按模板渲染；启用后遇到超时、限流或校验不通过，会逐槽或整体回退模板并记录失败。默认响应预算为 65536 tokens、超时 180 秒（追问 4096）：<code>deepseek-v4.1-flash</code> 会先输出 thinking 内容，预算过小会导致 JSON 截断或正文为空并回退模板；首次生成整份报告约需 60–100 秒，之后按 FactsHash 复用缓存。人格原型按全站分位动态标定为 11 类；中/高档报告还会由 AI 基于 `facts.travel`、`facts.day` 与行程表推测地理结构、出行目的、节奏特征与行程形态（写入 `script.inferences`，官网在「行迹解读」屏标注仅供参照并展示细节洞察，推测措辞不合规或字段无效时回退模板）。1 月批量预生成默认关闭，可通过 <code>AnnualReport:Batch</code> 配置 <code>Enabled</code>、<code>RunOnStartup</code>、<code>Hour</code>、<code>Minute</code>、<code>ReportYear</code>、<code>Notify</code> 与 <code>Concurrency</code>；预生成完成后向当年有行程的用户发送站内通知（幂等）。接口与字段说明见 <code>web/docs/annual-report.md</code>。
+
+</details>
+
 ### 发布流程
 
 推送到 <code>master</code> 且 <code>app/pubspec.yaml</code> 的版本号变化时，GitHub Actions 会构建 Android（按 ABI 拆分）、Linux、Windows、macOS 与 iOS 产物，同时发布 API 与 Web，并把 Windows 包提交到 Microsoft Store。Release 说明取自修改版本号那次提交所在 PR 的正文。

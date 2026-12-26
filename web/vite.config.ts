@@ -5,7 +5,8 @@ import plugin from '@vitejs/plugin-vue';
 
 // 开发/预览服务器里 /admin 不会自动解析到 admin/index.html，
 // 会被 SPA 回退兜底成官网首页；补一个结尾斜杠后再交给 Vite 处理。
-function adminTrailingSlash(): Plugin {
+// /year/ 与 /year/<年份> 统一落到 year/index.html，前端再按路径解析年份。
+function multiPageRoutes(): Plugin {
     const middleware = (
         req: IncomingMessage,
         _res: ServerResponse,
@@ -14,11 +15,15 @@ function adminTrailingSlash(): Plugin {
         const url = req.url ?? '';
         if (url === '/admin' || url.startsWith('/admin?')) {
             req.url = url.replace(/^\/admin/, '/admin/');
+        } else if (/^\/year(?:[/?]|$)/.test(url)) {
+            const queryIndex = url.indexOf('?');
+            const query = queryIndex >= 0 ? url.slice(queryIndex) : '';
+            req.url = `/year/index.html${query}`;
         }
         next();
     };
     return {
-        name: 'raillog-admin-trailing-slash',
+        name: 'raillog-multipage-routes',
         configureServer(server) {
             server.middlewares.use(middleware);
         },
@@ -30,7 +35,7 @@ function adminTrailingSlash(): Plugin {
 
 // https://vitejs.dev/config/
 export default defineConfig({
-    plugins: [plugin(), adminTrailingSlash()],
+    plugins: [plugin(), multiPageRoutes()],
     server: {
         port: 55634,
         proxy: {
@@ -54,6 +59,7 @@ export default defineConfig({
                 main: fileURLToPath(new URL('./index.html', import.meta.url)),
                 admin: fileURLToPath(new URL('./admin/index.html', import.meta.url)),
                 oauth: fileURLToPath(new URL('./oauth/index.html', import.meta.url)),
+                year: fileURLToPath(new URL('./year/index.html', import.meta.url)),
             },
         },
     },

@@ -103,10 +103,9 @@ class TripViaRouteMap extends StatefulWidget {
 
 class _TripViaRouteMapState extends State<TripViaRouteMap> {
   String? _cachedKey;
-  String? _cachedHtml;
-  TripRecord? _cachedTrip;
-  TripViaRouteMapBuild? _cachedBuild;
-  TripScheduleOverlay? _cachedOverlay;
+  String? _cachedStateScript;
+  List<TripMapRoute>? _cachedRoutes;
+  TripAnimationPlan? _cachedAnimation;
 
   @override
   void initState() {
@@ -132,6 +131,9 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
         .join(',');
     final padding = (widget.fitPadding ?? const <int>[]).join(',');
     return [
+      identityHashCode(widget.trip),
+      identityHashCode(widget.mapBuild),
+      identityHashCode(widget.overlay),
       theme.brightness.name,
       theme.colorScheme.surface.toARGB32(),
       theme.colorScheme.primary.toARGB32(),
@@ -170,24 +172,25 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
     }
     final settings = MapSettings.instance;
     final cacheKey = _cacheKey(theme);
-    final cachedHtml = _cachedHtml;
+    final animated = settings.displayMode == MapDisplayMode.animated;
+    final dark = theme.brightness == Brightness.dark;
+    final surface = _cssColor(theme.colorScheme.surface);
+    final List<TripMapRoute> routes;
+    final TripAnimationPlan? animation;
+    final String stateScript;
     // 详情页里时刻加载完成、车票设置变化等都会让整页重建，而地图输入往往没变。
-    // 重算时间轴与生成数 MB 的 HTML 都放在缓存判断之后；命中原字符串还能让
-    // WebView 跳过整页重载（缩放状态与已加载的 SDK 都不会丢）。
-    final String html;
-    if (cachedHtml != null &&
-        cacheKey == _cachedKey &&
-        identical(widget.trip, _cachedTrip) &&
-        identical(build, _cachedBuild) &&
-        identical(widget.overlay, _cachedOverlay)) {
-      html = cachedHtml;
+    // 状态脚本按输入缓存；整份 HTML 只在会话首次装载页面壳时生成。
+    if (_cachedStateScript != null && cacheKey == _cachedKey) {
+      routes = _cachedRoutes!;
+      animation = _cachedAnimation;
+      stateScript = _cachedStateScript!;
     } else {
       // 线路名对不上（例如整条经由都没记线路名）时退回第一条线路的
       // 颜色：地图至少和简图的第一条线同色，不会另起一种配色。
       final fallbackColor = widget.lineStyles.isNotEmpty
           ? widget.lineStyles.first.color
           : theme.colorScheme.primary;
-      final routes = [
+      routes = [
         for (final route in data.routes)
           route.withColor(
             _cssColor(
@@ -199,7 +202,7 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
       final fallbackCss = _cssColor(fallbackColor);
       // 按当前 overlay 重算一次：改了时刻，播放条也能立刻跟着变，
       // 不需要重新读地图数据。
-      final animation = TripAnimationService.build(
+      animation = TripAnimationService.build(
         trip: widget.trip,
         stationNames: build.stationNames,
         legRouteNames: build.legRouteNames,
@@ -213,22 +216,54 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
         },
         fallbackColor: fallbackCss,
       );
-      // 静态地图只画站点与线路，不带播放器和列车图标；站点数据仍然用
-      // 同一份时间轴，所以切换模式不会丢行程、也不会重新读库。
-      final animated = settings.displayMode == MapDisplayMode.animated;
-      html = buildAmapHtml(
-        routes,
-        darkMode: theme.brightness == Brightness.dark,
-        backgroundColor: _cssColor(theme.colorScheme.surface),
+      stateScript = buildAmapStateScript(
+        routes: routes,
+        endpoints: data.endpoints,
+        darkMode: dark,
+        backgroundColor: surface,
         // 站点圆点统一由动画脚本画（含起终点标签），再用底图图钉
         // 就会叠出两套标记。
         showStationMarkers: animation == null,
-        // 单趟行程按线路着色，左上角留给全屏按钮；线路图例在信息区简图下方。
+        showLegend: false,
+        colorByRoute: true,
+        // 已经在这趟行程的详情里，弹窗里的车次再点一次没有去处。
+        tripLinks: false,
+        entityLinks: false,
+        detailLevel: settings.detailLevel,
+        fitPadding: widget.fitPadding,
+        playbackBottomInset: widget.playbackBottomInset,
+        animation: animation,
+        playback: animated,
+        nonStopDisplay: settings.nonStopDisplay,
+        followMode: settings.followMode,
+        autoZoom: settings.autoZoom,
+        initialZoom: settings.initialZoom,
+        originZoom: settings.originZoom,
+        terminalZoom: settings.terminalZoom,
+        junctionZoom: settings.junctionZoom,
+        stopZoom: settings.stopZoom,
+        zoomTransitionMs: settings.zoomTransitionMs,
+        zoomCooldownMs: settings.zoomCooldownMs,
+      );
+      _cachedKey = cacheKey;
+      _cachedStateScript = stateScript;
+      _cachedRoutes = routes;
+      _cachedAnimation = animation;
+    }
+    final shellId = animation == null ? 'trip-static' : 'trip-animation';
+    final map = TripMapWebView(
+      sessionKey: 'trip-map',
+      shellId: shellId,
+      stateScript: stateScript,
+      htmlBuilder: () => buildAmapHtml(
+        routes,
+        darkMode: dark,
+        backgroundColor: surface,
+        showStationMarkers: animation == null,
         showLegend: false,
         endpoints: data.endpoints,
         detailLevel: settings.detailLevel,
         colorByRoute: true,
-        // 已经在这趟行程的详情里，弹窗里的车次再点一次没有去处。
         tripLinks: false,
         animation: animation,
         playback: animated,
@@ -244,16 +279,8 @@ class _TripViaRouteMapState extends State<TripViaRouteMap> {
         zoomCooldownMs: settings.zoomCooldownMs,
         fitPadding: widget.fitPadding,
         playbackBottomInset: widget.playbackBottomInset,
-      );
-      _cachedKey = cacheKey;
-      _cachedHtml = html;
-      _cachedTrip = widget.trip;
-      _cachedBuild = build;
-      _cachedOverlay = widget.overlay;
-    }
-    final map = TripMapWebView(
+      ),
       backgroundColor: theme.colorScheme.surface,
-      html: html,
     );
     final onOpenFullscreen = widget.onOpenFullscreen;
     if (onOpenFullscreen == null) return SizedBox.expand(child: map);

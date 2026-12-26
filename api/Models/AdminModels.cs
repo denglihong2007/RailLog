@@ -11,6 +11,7 @@ public sealed record AdminSessionResponse(
 public sealed record AdminAnnouncementRequest(
     string? Id,
     string Text,
+    string? Url,
     int Weight,
     bool IsActive,
     int SortOrder);
@@ -18,6 +19,7 @@ public sealed record AdminAnnouncementRequest(
 public sealed record AdminAnnouncement(
     string Id,
     string Text,
+    string? Url,
     int Weight,
     bool IsActive,
     int SortOrder,

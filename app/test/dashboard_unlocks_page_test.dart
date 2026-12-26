@@ -1,20 +1,26 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/dashboard_unlock_entry.dart';
+import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/dashboard_unlocks_page.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/theme/app_theme.dart';
+import 'package:raillog/src/widgets/floating_top_bar.dart';
+import 'package:raillog/src/widgets/map_sheet_layout.dart';
+import 'package:raillog/src/widgets/trip_map_background.dart';
 
-DashboardUnlockEntry _entry(String name) => DashboardUnlockEntry(
-  name: name,
-  trainNumber: 'G1',
-  unlockTime: DateTime(2026, 1, 1),
-  action: DashboardUnlockAction.ride,
-  fromStation: '北京南',
-  toStation: '上海虹桥',
-  tripIds: const [1],
-);
+DashboardUnlockEntry _entry(String name, {List<int> tripIds = const [1]}) =>
+    DashboardUnlockEntry(
+      name: name,
+      trainNumber: 'G1',
+      unlockTime: DateTime(2026, 1, 1),
+      action: DashboardUnlockAction.ride,
+      fromStation: '北京南',
+      toStation: '上海虹桥',
+      tripIds: tripIds,
+    );
 
 final _trip = DashboardTripEntry(
   id: 1,
@@ -33,6 +39,8 @@ final _trip = DashboardTripEntry(
 Future<void> _pumpPage(
   WidgetTester tester, {
   Size size = const Size(360, 800),
+  List<DashboardUnlockEntry>? entries,
+  List<TripRecord>? trips,
   String? primaryViewLabel,
   List<DashboardUnlockView> otherViews = const [],
   Future<bool?> Function(BuildContext, DashboardTripEntry)? openTrip,
@@ -48,8 +56,9 @@ Future<void> _pumpPage(
       home: DashboardUnlocksPage(
         title: '车型种类',
         icon: Icons.train_outlined,
-        entries: [_entry('CR400AF')],
+        entries: entries ?? [_entry('CR400AF')],
         allTrips: [_trip],
+        trips: trips,
         entityType: EntityType.rollingStock,
         primaryViewLabel: primaryViewLabel,
         otherViews: otherViews,
@@ -134,6 +143,83 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('窄屏两行浮动顶栏时最高档面板与第二行保留间距', (tester) async {
+    await _pumpPage(
+      tester,
+      size: const Size(360, 800),
+      primaryViewLabel: '车型',
+      otherViews: [
+        DashboardUnlockView(label: '车号', entries: [_entry('CR400AF-2011')]),
+      ],
+    );
+    final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
+    final secondRowBottom = tester.getRect(find.byTooltip('排序方式')).bottom;
+    final rowExtent = floatingTopBarRowExtent(
+      tester.element(find.byType(MapSheetLayout)),
+    );
+    final visualBottom =
+        secondRowBottom - (rowExtent - kFloatingTopBarHeight) / 2;
+    final sheetTop = (1 - layout.maxSize) * 800;
+    expect(sheetTop - visualBottom, closeTo(12, 0.01));
+  });
+
+  testWidgets('桌面端窄屏两行顶栏按实际按钮高度为最高档让位', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await _pumpPage(
+      tester,
+      size: const Size(360, 800),
+      primaryViewLabel: '车型',
+      otherViews: [
+        DashboardUnlockView(label: '车号', entries: [_entry('CR400AF-2011')]),
+      ],
+    );
+    final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
+    final secondRowBottom = tester.getRect(find.byTooltip('排序方式')).bottom;
+    final rowExtent = floatingTopBarRowExtent(
+      tester.element(find.byType(MapSheetLayout)),
+    );
+    expect(rowExtent, kFloatingTopBarHeight);
+    final visualBottom =
+        secondRowBottom - (rowExtent - kFloatingTopBarHeight) / 2;
+    final sheetTop = (1 - layout.maxSize) * 800;
+    expect(sheetTop - visualBottom, closeTo(12, 0.01));
+  });
+
+  testWidgets('汇总头与下方列表之间不留下大片空隙', (tester) async {
+    await _pumpPage(tester);
+    final header = tester.getRect(find.textContaining('项 · '));
+    final firstTile = tester.getRect(find.byType(ListTile).first);
+    expect(firstTile.top - header.bottom, lessThanOrEqualTo(16));
+  });
+
+  testWidgets('聚焦后自动收起面板到较低档', (tester) async {
+    await _pumpPage(tester);
+    final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
+    final controller = layout.controller!;
+    controller.animateTo(
+      layout.maxSize,
+      duration: const Duration(milliseconds: 1),
+      curve: Curves.linear,
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('聚焦'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('取消聚焦'), findsOneWidget);
+    expect(controller.size, closeTo(layout.minSize, 0.001));
+
+    controller.animateTo(
+      layout.maxSize,
+      duration: const Duration(milliseconds: 1),
+      curve: Curves.linear,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('取消聚焦'));
+    await tester.pumpAndSettle();
+    expect(controller.size, closeTo(layout.maxSize, 0.001));
+  });
+
   testWidgets('宽屏下信息区与地图并排且不溢出', (tester) async {
     await _pumpPage(
       tester,
@@ -147,5 +233,35 @@ void main() {
     expect(find.text('车型种类'), findsOneWidget);
     expect(find.text('车号'), findsOneWidget);
     expect(find.byIcon(Icons.sort), findsOneWidget);
+  });
+
+  testWidgets('传入外部行程后地图背景使用这些行程并沿用其聚焦 ID', (tester) async {
+    final publicTrip = TripRecord(
+      id: -7,
+      ticketId: 7,
+      trainNumber: 'G2',
+      fromStation: '北京南',
+      toStation: '上海虹桥',
+      departureTime: DateTime(2026, 1, 2),
+      viaRouteSegments: const [],
+    );
+    await _pumpPage(
+      tester,
+      entries: [_entry('CR400AF', tripIds: [-7])],
+      trips: [publicTrip],
+    );
+
+    final background = tester.widget<TripMapBackground>(
+      find.byType(TripMapBackground),
+    );
+    expect(background.tripsFuture, isNotNull);
+    expect(await background.tripsFuture!, [publicTrip]);
+
+    await tester.tap(find.byTooltip('聚焦'));
+    await tester.pumpAndSettle();
+    final focused = tester.widget<TripMapBackground>(
+      find.byType(TripMapBackground),
+    );
+    expect(focused.focusedTripIds, {-7});
   });
 }

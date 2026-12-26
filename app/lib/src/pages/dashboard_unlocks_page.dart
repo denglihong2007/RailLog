@@ -6,6 +6,7 @@ import 'package:raillog/src/widgets/app_feedback.dart';
 import 'package:raillog/src/widgets/app_sheet.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/dashboard_unlock_entry.dart';
+import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
 import 'package:raillog/src/pages/trip_map_page.dart';
 import 'package:raillog/src/pages/trip_record_details_page.dart';
@@ -21,7 +22,8 @@ import 'package:raillog/src/widgets/trip_map_background.dart';
 enum _UnlockSortField { unlockTime, tripCount }
 
 const _unlockProgressHeaderExtent = 96.0;
-const _unlockSummaryHeaderExtent = 72.0;
+// 汇总头只有一行「N 项 · 排序」，按内容高度收紧，避免下方列表前留出大片空白。
+const _unlockSummaryHeaderExtent = 40.0;
 
 /// 统计页可切换的另一种口径。切换后不再对应单个实体，条目只能列出行程。
 class DashboardUnlockView {
@@ -46,6 +48,7 @@ class DashboardUnlocksPage extends StatefulWidget {
     this.progressCatalog,
     this.showTrainNumber = true,
     this.openTrip,
+    this.trips,
     this.entityType,
     this.primaryViewLabel,
     this.otherViews = const [],
@@ -58,6 +61,10 @@ class DashboardUnlocksPage extends StatefulWidget {
   final Future<List<String>>? progressCatalog;
   final bool showTrainNumber;
   final TripEntryOpener? openTrip;
+
+  /// 为空时地图从本地数据库读取自己的全部行程。他人主页要传入 TA 的公开
+  /// 行程，否则地图会画出自己的轨迹，聚焦的行程 ID 也对不上。
+  final List<TripRecord>? trips;
   final EntityType? entityType;
 
   /// 主口径在右上角切换里的标签；为空时不显示口径切换。
@@ -80,10 +87,13 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
       DraggableScrollableController();
   double _sheetMinSize = 0.08;
   double _sheetMaxSize = 0.94;
+  late final Future<List<TripRecord>>? _tripsFuture;
 
   @override
   void initState() {
     super.initState();
+    final trips = widget.trips;
+    _tripsFuture = trips == null ? null : Future.value(trips);
     _loadMinPercent();
   }
 
@@ -140,18 +150,37 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
   }
 
   void _toggleFocus(DashboardUnlockEntry entry) {
+    final focusing = _focusedName != entry.name;
     setState(() {
-      _focusedName = _focusedName == entry.name ? null : entry.name;
+      _focusedName = focusing ? entry.name : null;
     });
+    if (focusing) _collapseSheetForFocus();
   }
 
   void _handlePieFocus(String? name) {
+    var focusing = false;
     setState(() {
       if (name == null) {
         _focusedName = null;
       } else {
-        _focusedName = _focusedName == name ? null : name;
+        focusing = _focusedName != name;
+        _focusedName = focusing ? name : null;
       }
+    });
+    if (focusing) _collapseSheetForFocus();
+  }
+
+  /// 聚焦后把面板收回到较低档，让地图尽量露出来。
+  void _collapseSheetForFocus() {
+    if (!_sheetController.isAttached) return;
+    if (_sheetController.size <= _sheetMinSize + 0.001) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_sheetController.isAttached) return;
+      _sheetController.animateTo(
+        _sheetMinSize,
+        duration: m3MotionDuration,
+        curve: Easing.standard,
+      );
     });
   }
 
@@ -217,6 +246,7 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
                         ),
                       ],
                       selected: {descending},
+                      showSelectedIcon: false,
                       onSelectionChanged: (selection) {
                         setSheetState(() => descending = selection.first);
                       },
@@ -276,12 +306,14 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
       widget.primaryViewLabel != null && widget.otherViews.isNotEmpty;
 
   /// 口径切换胶囊紧挨在圆环切换左侧；放不下时整组操作换到第二行。
-  bool _twoRowFloatingBar(double width) => _showViewSwitch && width < 460;
+  bool _twoRowFloatingBar(double width) =>
+      _showViewSwitch && width < kFloatingTopBarTwoRowBreakpoint;
 
   Future<void> _openFullMap() async {
     await Navigator.of(context).push<void>(
       m3PageRoute(
         builder: (_) => TripMapPage(
+          trips: widget.trips,
           focusedTripIds: _focusedTripIds,
           focusedLineName: _focusedLineName,
           openTrip: _openMapTrip,
@@ -437,6 +469,7 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
               ),
           ],
           selected: {_viewIndex},
+          showSelectedIcon: false,
           onSelectionChanged: (selection) => setState(() {
             _viewIndex = selection.first;
             _focusedName = null;
@@ -561,6 +594,7 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
 
   Widget _buildMapBackground({required List<int> fitPadding}) {
     return TripMapBackground(
+      tripsFuture: _tripsFuture,
       fitPadding: fitPadding,
       focusedTripIds: _focusedTripIds,
       focusedLineName: _focusedLineName,
@@ -590,6 +624,7 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
     final colors = Theme.of(context).colorScheme;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final topClearance = floatingTopBarClearance(
+      context,
       rows: _twoRowFloatingBar(constraints.maxWidth) ? 2 : 1,
     );
     final hasProgress = progressCatalog != null && !_showPieView;
@@ -598,21 +633,31 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
         : _unlockSheetHeaderExtent(context, hasProgress);
     final headerExtent = _showPieView ? 0.0 : headerContentExtent + bottomInset;
     final collapsedExtent = kMapSheetHandleExtent + headerExtent;
-    final minSize = (collapsedExtent / constraints.maxHeight)
+    final collapsedSize = (collapsedExtent / constraints.maxHeight)
         .clamp(0.03, 0.5)
         .toDouble();
-    final maxSheetHeight = math.max(0.0, constraints.maxHeight - topClearance);
+    final maxSheetHeight = math.max(
+      0.0,
+      constraints.maxHeight - topClearance,
+    );
     final maxSize = (maxSheetHeight / constraints.maxHeight)
-        .clamp(minSize, kMapSheetMaxSize)
+        .clamp(collapsedSize, kMapSheetMaxSize)
         .toDouble();
-    final midSize = mapSheetMidSize(minSize, maxSize: maxSize);
-    _sheetMinSize = minSize;
+    final lowerSize = mapSheetMidSize(collapsedSize, maxSize: maxSize);
+    _sheetMinSize = lowerSize;
     _sheetMaxSize = maxSize;
     // 切换圆环视图只改变面板内容，地图的镜头留白保持不变，避免 WebView 重载。
-    final mapBottomExtent =
-        kMapSheetHandleExtent +
+    // 留白按列表视图的较低档面板高度计算，初始取景不会被面板盖住。
+    final listHeaderExtent =
         _unlockSheetHeaderExtent(context, progressCatalog != null) +
         bottomInset;
+    final listCollapsedSize =
+        ((kMapSheetHandleExtent + listHeaderExtent) / constraints.maxHeight)
+            .clamp(0.03, 0.5)
+            .toDouble();
+    final mapBottomExtent =
+        mapSheetMidSize(listCollapsedSize, maxSize: maxSize) *
+        constraints.maxHeight;
 
     return MapSheetLayout(
       map: _buildMapBackground(
@@ -632,10 +677,10 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
         ),
       ],
       controller: _sheetController,
-      initialSize: midSize,
-      minSize: minSize,
+      initialSize: lowerSize,
+      minSize: lowerSize,
       maxSize: maxSize,
-      snapSizes: [minSize, midSize, maxSize],
+      snapSizes: [lowerSize, maxSize],
       builder: (context, controller) => CustomScrollView(
         controller: controller,
         physics: const ClampingScrollPhysics(),

@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import {
   ArrowDown,
   ArrowUp,
+  ExternalLink,
   Eye,
   EyeOff,
   Inbox,
@@ -31,6 +32,7 @@ const editingId = ref<string | null>(null)
 
 const form = reactive({
   text: '',
+  url: '',
   weight: 10,
   isActive: true,
   sortOrder: 0,
@@ -41,6 +43,7 @@ const canMove = computed(() => items.value.length > 1)
 
 function resetForm(): void {
   form.text = ''
+  form.url = ''
   form.weight = 10
   form.isActive = true
   form.sortOrder = items.value.length > 0
@@ -69,6 +72,7 @@ function openCreate(): void {
 function openEdit(item: AdminAnnouncement): void {
   editingId.value = item.id
   form.text = item.text
+  form.url = item.url ?? ''
   form.weight = item.weight
   form.isActive = item.isActive
   form.sortOrder = item.sortOrder
@@ -86,11 +90,17 @@ async function save(): Promise<void> {
     toast('公告内容不能为空', 'error')
     return
   }
+  const url = form.url.trim()
+  if (url && !/^https?:\/\//i.test(url)) {
+    toast('跳转链接需为 http:// 或 https:// 地址', 'error')
+    return
+  }
   saving.value = true
   try {
     await api.saveAnnouncement({
       id: editingId.value,
       text: form.text.trim(),
+      url: url || null,
       weight: form.weight,
       isActive: form.isActive,
       sortOrder: form.sortOrder,
@@ -110,6 +120,7 @@ async function toggle(item: AdminAnnouncement): Promise<void> {
     const updated = await api.saveAnnouncement({
       id: item.id,
       text: item.text,
+      url: item.url,
       weight: item.weight,
       isActive: !item.isActive,
       sortOrder: item.sortOrder,
@@ -160,6 +171,7 @@ async function move(index: number, direction: -1 | 1): Promise<void> {
       const updated = await api.saveAnnouncement({
         id: entry.id,
         text: entry.text,
+        url: entry.url,
         weight: entry.weight,
         isActive: entry.isActive,
         sortOrder,
@@ -249,6 +261,10 @@ onMounted(load)
               </td>
               <td>
                 <p class="announcement-text">{{ item.text }}</p>
+                <p v-if="item.url" class="announcement-url">
+                  <ExternalLink :size="13" />
+                  <a :href="item.url" target="_blank" rel="noopener noreferrer">{{ item.url }}</a>
+                </p>
                 <p class="announcement-preview">
                   <Megaphone :size="14" /> 主页横幅预览
                 </p>
@@ -322,6 +338,17 @@ onMounted(load)
               <span class="field-hint">{{ form.text.length }} / 256</span>
             </label>
 
+            <label class="field">
+              <span class="field-label">跳转链接</span>
+              <input
+                v-model="form.url"
+                type="url"
+                maxlength="512"
+                placeholder="https://example.com/news"
+              />
+              <span class="field-hint">用户点击公告时用默认浏览器打开；留空则公告不可点击</span>
+            </label>
+
             <div class="field-row">
               <label class="field">
                 <span class="field-label">权重</span>
@@ -347,6 +374,9 @@ onMounted(load)
               <Megaphone :size="18" />
               <span>{{ form.text.trim() || '公告预览将在这里显示' }}</span>
             </div>
+            <p v-if="form.url.trim()" class="announcement-preview">
+              <ExternalLink :size="14" /> 点击横幅将打开：{{ form.url.trim() }}
+            </p>
           </div>
 
           <footer class="modal-foot">
