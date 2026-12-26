@@ -64,6 +64,13 @@ public sealed partial class RailLogDatabase
     // 循环期间到来的新变更只置 Dirty，由当前循环再跑一轮。
     private readonly ConcurrentDictionary<string, RecomputeState> _recomputeStates = new();
 
+    // 每个用户最近一次成就求值结果。大账号单次求值可达十余秒，而他人主页每次请求
+    // 都要读取进度与明细；短时缓存后重复打开不再重跑整个引擎。
+    private static readonly TimeSpan AchievementEvaluationCacheLifetime =
+        TimeSpan.FromMinutes(15);
+    private readonly MemoryCache _achievementEvaluationCache = new(
+        new MemoryCacheOptions { SizeLimit = 500_000 });
+
     // 重算是 CPU 密集的（8 轮引擎评估），必须限制同时在跑的用户数，
     // 否则一批用户同时同步会开无上限的读连接并把线程池打满。
     private readonly SemaphoreSlim _recomputeSlots =
@@ -3485,6 +3492,26 @@ public sealed partial class RailLogDatabase
         return trips;
     }
 
+    private static string AchievementEvaluationCacheKey(string userId) =>
+        $"achievement-evaluations:{userId}";
+
+    private void CacheAchievementEvaluations(
+        string userId,
+        IReadOnlyList<AchievementEvaluation> evaluations)
+    {
+        long size = 1;
+        foreach (var item in evaluations)
+            size += (item.Highlights?.Count ?? 0) + (item.Requirements?.Count ?? 0);
+        _achievementEvaluationCache.Set(
+            AchievementEvaluationCacheKey(userId),
+            evaluations,
+            new MemoryCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = AchievementEvaluationCacheLifetime,
+                Size = size,
+            });
+    }
+
     /// <summary>
     /// 标记某个用户的成就待重算。同一用户任何时刻只有一个重算循环在跑；
     /// 循环期间的重复标记只置 Dirty，由当前循环结束后再补跑一轮。
@@ -3496,6 +3523,8 @@ public sealed partial class RailLogDatabase
     /// </remarks>
     private void EnqueueAchievementRecompute(string userId)
     {
+        // 求值明细随行程/评价输入变化，先失效；新结果会在重算落库后回填。
+        _achievementEvaluationCache.Remove(AchievementEvaluationCacheKey(userId));
         var state = _recomputeStates.GetOrAdd(userId, _ => new RecomputeState());
         lock (state.Gate)
         {
@@ -3541,15 +3570,16 @@ public sealed partial class RailLogDatabase
                 try
                 {
                     var computeStart = Stopwatch.GetTimestamp();
-                    var unlocked = await ComputeAchievementsAsync(userId);
+                    var result = await ComputeAchievementsAsync(userId);
                     var computeMs = ElapsedMs(computeStart);
-                    await PersistAchievementsAsync(userId, unlocked);
+                    await PersistAchievementsAsync(userId, result.Unlocked);
+                    CacheAchievementEvaluations(userId, result.Evaluations);
                     if (_logger is not null && computeMs >= _slowSyncMs)
                     {
                         _logger.LogInformation(
                             "Achievement recompute user={UserId} unlocked={Unlocked} computeMs={ComputeMs:F1}",
                             userId,
-                            unlocked.Count,
+                            result.Unlocked.Count,
                             computeMs);
                     }
                 }
@@ -3574,11 +3604,15 @@ public sealed partial class RailLogDatabase
         }
     }
 
+    private sealed record AchievementComputeResult(
+        IReadOnlyList<AchievementEvaluation> Unlocked,
+        IReadOnlyList<AchievementEvaluation> Evaluations);
+
     /// <summary>
     /// 只读计算，不持任何锁。三个输入查询共用同一个读事务，避免并发写落在两次查询
     /// 之间而产生混合快照。
     /// </summary>
-    private async Task<IReadOnlyList<AchievementEvaluation>> ComputeAchievementsAsync(
+    private async Task<AchievementComputeResult> ComputeAchievementsAsync(
         string userId)
     {
         await using var connection = OpenConnection();
@@ -3595,20 +3629,23 @@ public sealed partial class RailLogDatabase
         await transaction.CommitAsync();
 
         var unlocked = new List<AchievementEvaluation>();
+        IReadOnlyList<AchievementEvaluation> evaluations = [];
         var totalExperience = 0;
         for (var pass = 0; pass < 8; pass++)
         {
             var context = new AchievementContext(totalExperience, totalReviewReactions);
             // 最高分行程要做前缀二分，代价比普通求值高，只在最后一轮算。
-            unlocked = AchievementEngine.Evaluate(
-                    trips, reviews, context,
-                    computePeakTrip: pass == 7,
-                    sourceReactions: reactions)
+            var evaluated = AchievementEngine.Evaluate(
+                trips, reviews, context,
+                computePeakTrip: pass == 7,
+                sourceReactions: reactions);
+            if (pass == 7) evaluations = evaluated;
+            unlocked = evaluated
                 .Where(item => item.TriggerTripId.HasValue)
                 .ToList();
             totalExperience = unlocked.Sum(item => item.Experience);
         }
-        return unlocked;
+        return new AchievementComputeResult(unlocked, evaluations);
     }
 
     /// <summary>
@@ -3724,7 +3761,7 @@ public sealed partial class RailLogDatabase
         }
     }
 
-    private static async Task<AchievementsResponse> GetAchievementsAsync(
+    private async Task<AchievementsResponse> GetAchievementsAsync(
         SqliteConnection connection,
         string userId,
         IReadOnlyList<PublicTrip>? loadedTrips = null)
@@ -3759,24 +3796,33 @@ public sealed partial class RailLogDatabase
             totalUsers = Convert.ToInt32(await command.ExecuteScalarAsync());
         }
 
-        var trips = loadedTrips is null
-            ? await GetAchievementTripsAsync(connection, userId)
-            : loadedTrips
-                .Where(trip => trip.IsRailTrip)
-                .OrderBy(trip => trip.DepartureTime)
-                .ThenBy(trip => trip.TicketId)
-                .ToList();
-        var reviews = await GetAchievementReviewsAsync(connection, userId);
-        var reactions = await GetAchievementReactionsAsync(connection, userId);
-        var totalExperience = await GetAchievementExperienceAsync(connection, userId);
-        var totalReviewReactions = await GetAchievementReviewReactionCountAsync(
-            connection,
-            userId);
-        var definitions = AchievementEngine.Evaluate(
+        IReadOnlyList<AchievementEvaluation>? evaluations = null;
+        if (!_achievementEvaluationCache.TryGetValue(
+                AchievementEvaluationCacheKey(userId),
+                out evaluations) ||
+            evaluations is null)
+        {
+            var trips = loadedTrips is null
+                ? await GetAchievementTripsAsync(connection, userId)
+                : loadedTrips
+                    .Where(trip => trip.IsRailTrip)
+                    .OrderBy(trip => trip.DepartureTime)
+                    .ThenBy(trip => trip.TicketId)
+                    .ToList();
+            var reviews = await GetAchievementReviewsAsync(connection, userId);
+            var reactions = await GetAchievementReactionsAsync(connection, userId);
+            var totalExperience = await GetAchievementExperienceAsync(connection, userId);
+            var totalReviewReactions = await GetAchievementReviewReactionCountAsync(
+                connection,
+                userId);
+            evaluations = AchievementEngine.Evaluate(
                 trips,
                 reviews,
                 new AchievementContext(totalExperience, totalReviewReactions),
-                sourceReactions: reactions)
+                sourceReactions: reactions);
+            CacheAchievementEvaluations(userId, evaluations);
+        }
+        var definitions = evaluations
             .Where(item => !(AchievementEngine.IsHiddenWhenLocked(item.Id) &&
                 triggers.GetValueOrDefault(item.Id) == 0))
             .ToList();
