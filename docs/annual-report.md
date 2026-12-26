@@ -2,7 +2,7 @@
 
 > 呈现形式：官网 H5（`/year/`），可分享。
 > 分工：**数字由服务端算准，AI 负责命名、措辞、追问与建议。**
-> 状态：设计稿，代码未开始。
+> 状态：已实现；本文记录设计口径，具体页面与服务端实现以当前代码为准。
 
 ## 0. 一句话
 
@@ -57,24 +57,30 @@ private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
 - `ArrivalTime` 缺失的行程不参与时长与速度计算。
 - 缺里程、缺到达时间的行程汇总进「数据体检」（§8.2），在结尾屏提示用户补录。
 
-## 3. 报告结构：四幕十二屏
+## 3. 报告结构：四幕十六屏（按档位 5 / 12 / 16 屏）
 
-一屏只承载一个意思。数字屏与文字屏交替，避免连续三屏都是数字。
+一屏只承载一个意思。数字屏与文字屏交替，避免连续三屏都是数字；无对应 `facts` 或空数组时整屏跳过，因此轻量用户只保留适用的章节。
 
 | 幕 | # | 屏 | 一瞥（滑入先看到的） | 依赖 |
 | --- | --- | --- | --- | --- |
 | **一 · 你** | 1 | 封面 | 人格名 + 年份 + 三个锚点数字 | `facts.cover` `script.persona.name` |
-| | 2 | 关键词 | 2–4 字大字 | `script.keyword` |
-| | 3 | 铁路人格 | 原型 + 三条特征 + 全站同型占比 | `facts.persona` `script.persona` |
-| **二 · 这一年** | 4 | 走了多远 | 里程大数字 + 同比箭头 + 生涯占比条 | `facts.journey` |
-| | 5 | 这一年的形状 | 12 个月点阵（非柱状图） | `facts.shape` |
-| | 6 | 细微 | 一张行程卡 | `script.insights[0]` |
-| | 7 | 新去的地方 | 3–5 个站名 | `facts.places` |
-| | 8 | 年度之最 | 四条之最（可点进原行程） | `facts.records` |
-| **三 · 人群里** | 9 | 只属于你的 | 稀有实体 + 分位条 | `facts.society` `script.insights[1]` |
-| **四 · 一刻与来年** | 10 | 某一天 | 当天时间线 | `facts.day` `script.day` |
-| | 11 | 成就 | 本年解锁图标 | `facts.achievements` |
-| | 12 | 明年见 | 建议 + 数据体检 + 追问框 + 分享 | `script.nextYear` `script.closing` |
+| | 2 | 关键词 | 2–4 字大字 + 开场白 | `script.keyword` `script.opening` |
+| | 3 | 年度速写 | 年度车票票根（趟数、里程、车站） | `facts.cover` `script.opening` |
+| | 4 | 铁路人格 | 原型 + 特征 + 全站同型占比 | `facts.persona` `script.persona` |
+| | 5 | 行迹解读 | 地理结构/出行目的/节奏特征/行程形态 + 细节洞察（标注仅供参照） | `facts.travel` `facts.day` `script.inferences` 细节 `script.insights` |
+| **二 · 这一年** | 6 | 走了多远 | 里程大数字 + 同比 + 生涯占比条 | `facts.cover` `facts.journey` `script.sections.comparison` |
+| | 7 | 出行节奏 | 季度柱状 + 周末/夜间/时段/连续出行 | `facts.travel` |
+| | 8 | 这一年的形状 | 12 个月点阵 + 间隔与上下半年 | `facts.shape` `script.sections.shape` |
+| | 9 | 年初与年末 | 第一趟与最后一趟 | `facts.shape.firstTrip/lastTrip` |
+| | 10 | 新去的地方 | 新站/新线/新城市 + 站名样例 | `facts.places` `script.sections.newPlaces` |
+| | 11 | 常走的线 | 常走区间与常去城市 | `facts.travel.topCorridors/topCities` |
+| | 12 | 某一天 | 当天时间线（可点进原行程） | `facts.day` `script.day` |
+| | 13 | 年度之最 | 四条之最（可点进原行程） | `facts.records` `script.sections.milestone` |
+| **三 · 人群里** | 14 | 只属于你的 | 稀有度分位 + 稀有实体 + rare 洞察 | `facts.society` `script.insights[rare]` `script.sections.ranking` |
+| | 15 | 成就 | 本年解锁图标与经验 | `facts.achievements` `script.sections.achievements` |
+| **四 · 尾声** | 16 | 明年见 | 建议 + 数据体检 + 追问框 + 分享 | `facts.health` `script.nextYear` `script.closing` |
+
+`minimal`（1–4 趟）只有封面、关键词、年度速写、走了多远、明年见 5 屏；`medium`（5–19 趟）为 12 屏（无形状、年初与年末、某一天、成就）；`full`（20 趟及以上）为 16 屏。
 
 **渲染规则**
 
@@ -159,9 +165,22 @@ private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
       { "key": "stations", "label": "到访车站", "value": 87 },
       { "key": "repeatRatio", "label": "重复区间占比", "value": 0.31 }
     ]
+  },
+  "travel": {
+    "avgKm": 300.2, "longDistanceShare": 0.58, "weekendShare": 0.17,
+    "activeMonths": 7, "activeDays": 37, "nightShare": 0.21,
+    "uniqueRoutes": 15, "timedTrips": 61,
+    "topCities": [{ "name": "成都", "count": 18 }],
+    "topCorridors": [{ "fromStation": "安德", "toStation": "红光镇", "count": 2 }],
+    "quarterTrips": [40, 22, 48, 18],
+    "weekdayTrips": 106, "weekendTrips": 22,
+    "daypartTrips": [28, 41, 17, 14],
+    "longestActiveStreak": 4, "streakFrom": "2026-08-11", "streakTo": "2026-08-14"
   }
 }
 ```
+
+`travel` 与 `persona` 同期出现（5 趟及以上）；`minimal` 档为 `null`。`longDistanceShare` 是单程 ≥ 500 公里行程的里程占有效里程的比例，`weekendShare` 是周末出发趟次占比，`nightShare` 是有发车时刻记录中 22:00–05:00 出发的占比，`avgKm` 是有效里程合计 ÷ 有正里程的趟次，`activeMonths` 是有行程的自然月数，`activeDays` 是有行程的日期数，`quarterTrips` 按 1–3/4–6/7–9/10–12 月统计，`daypartTrips` 按上午/下午/傍晚/夜间统计有发车时刻的趟次。
 
 **派生字段说明**
 
@@ -189,30 +208,42 @@ private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
 
 **AI 负责让这个名字有血有肉，不负责决定你是谁。**
 
-### 5.2 三个轴
+### 5.2 判定指标
 
-| 轴 | 定义 | 备注 |
+| 指标 | 定义 | 备注 |
 | --- | --- | --- |
 | 频度 F | 年内趟次 | |
 | 广度 B | 年内去重车站数 | 城市维度依赖 §9.1 |
 | 集中度 K | `max(重复区间占比, 众数小时占比, 席别集中度)` | 席别集中度 = 1 − 归一化香农熵 |
+| 夜间占比 | 22:00–05:00 发车趟次 ÷ 有发车时刻的趟次 | 固定门槛 35% |
+| 周末占比 | 周六、周日出发趟次 ÷ 全部趟次 | |
+| 长途里程占比 | 单程 ≥ 500 公里行程里程 ÷ 有效里程 | 有效里程 = `MileageKm > 0` 合计 |
+| 平均单程 | 有效里程合计 ÷ 有正里程的趟次 | 缺里程行程不进入分子或分母 |
+| 活跃月份 | 有行程的自然月数 | |
+| 重复区间占比 | 最常往返区间趟次 ÷ 全部趟次 | |
+| 车型/车次集中度 | 众数统计车型或车次占比 | 各取全站 P90 作为“集中”门槛 |
 
-阈值用**全站分位标定**（例如 F ≥ 全站 75 分位、B ≤ 25 分位），不要写死绝对值，每年可随数据重新标定。
+阈值用**全站分位标定**（F P25/P50/P75、B P50/P75/P80、K P50、周末/长途/平均单程/活跃月份/重复区间 P75、车型/车次 P90），不要写死绝对值，每年随数据重新标定。
 
-### 5.3 六个原型
+### 5.3 十一个原型
 
-判定**按顺序**进行，先命中者优先生效：
+判定**按顺序**进行，先命中者优先生效（除夜间占比固定 35% 门槛外，各分位均按全站当年快照计算）：
 
 | 原型 | key | 判定 |
 | --- | --- | --- |
-| 夜行者 | `nightowl` | 夜间发车（22:00–05:00）占比 ≥ 35% |
-| 追车人 | `chaser` | 车型或车次集中度位列全站前 10%，且 K 高 |
-| 通勤者 | `commuter` | F 高、B 低、K 高 |
-| 猎站人 | `hunter` | F 高、B 高、K 低 |
-| 收藏家 | `collector` | F 中、B 极高 |
-| 漫游者 | `wanderer` | F 低、B 中或高 |
+| 夜行者 | `nightowl` | 夜间发车占比 ≥ 35% |
+| 追车人 | `chaser` | F ≥ 3，车型或车次集中度 ≥ P90，且 K ≥ P50 |
+| 通勤者 | `commuter` | F ≥ P50、B ≤ P50、K ≥ P50 |
+| 收藏家 | `collector` | P25 ≤ F < P75 且 B ≥ P80 |
+| 猎站人 | `hunter` | F ≥ P75 且 B ≥ P75 |
+| 初乘者 | `first` | F ≤ P25（含 minimal 档；该档仍固定按 `first` 渲染封面） |
+| 周末旅人 | `weekender` | 周末占比 ≥ max(P75, 50%) |
+| 远征客 | `longhauler` | 长途里程占比 ≥ P75 或平均单程 ≥ P75 |
+| 双城客 | `shuttle` | 重复区间占比 ≥ P75 |
+| 常驻旅客 | `steady` | 活跃月份 ≥ P75 |
+| 漫游者 | `wanderer` | 以上均未命中的兜底 |
 
-原型枚举固定为以上六个，新增原型属于破坏性变更。
+原型文案（关键词、称号、一句话）与语气在 API 模板和官网模板各有一份映射，新增原型要同步两处；`first` 从模板占位调整为正式原型后，minimal 档封面仍无需 `facts.persona`。在 2026 年真实数据上该顺序可把最大原型占比压在全站约 20% 以内（不再是单一原型超过半数）。
 
 ## 6. AI 台词本
 
@@ -257,7 +288,14 @@ private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
   "day": { "date": "2026-08-14", "story": "……" },
 
   "nextYear": { "suggestions": ["……", "……"] },
-  "closing": "……"
+  "closing": "……",
+
+  "inferences": {
+    "geography": { "label": "走廊常客", "summary": "最常往返的是……" },
+    "purpose": { "label": "周末出行", "summary": "超过一半的行程在周末出发……" },
+    "rhythm": { "label": "下午更集中", "summary": "四季度分别……，下午出发……最多……" },
+    "forms": { "label": "单日多程", "summary": "……一天记录……趟车，多段行程接在同一天。" }
+  }
 }
 ```
 
@@ -271,9 +309,10 @@ private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
 2. `keywordFact` 必须在 `facts` 中真实存在且非空。
 3. `day.date` 必须来自 `facts.day.candidates`。
 4. `insight.evidence.tripIds` 必须真实存在。
-5. 不做心理推断（「你一定很想念……」「这或许是你最快乐的一年」），只描述数据里有的东西。
-6. 长度上限（§3）。
-7. 过一遍 `SensitiveWordService`。
+5. 不做心理推断（「你一定很想念……」「这或许是你最快乐的一年」），不做价值判断；`inferences` 四组（地理结构、出行目的、节奏特征、行程形态）都允许基于行程记录做试探性推测，必须使用「更像」「可能」「偏」等不确定措辞，不写内心活动或绝对判断。若 `summary` 出现通勤/探亲/差旅/旅游/返校等目的关键词，却没有试探措辞，服务端判不合格并回退该字段；绝对断言（「一定是」「就是通勤」等）在标签、说明与追问回答中同样拒绝。另不推断住址、工作单位、学校、家庭关系、健康、收入等敏感身份信息。
+6. 长度上限（§3）；`inferences.*.label` 2–10 字、`inferences.*.summary` ≤ 60 字。
+7. 过一遍 `SensitiveWordService` 与同一套关键词/心理推断禁用词；输出文案禁止出现「AI」「人工智能」「大模型」「算法」「机器学习」等词，命中即逐槽回退。
+8. 洞见的证据与槽位匹配：`detail` 必须带真实 `tripIds`，`rare` 必须带真实 `facts` 路径；`inferences` 为 `null` 或个别字段非法时逐字段回退到模板推测；`minimal` 档必须为 `null`。
 
 ### 6.3 关键词黑名单
 
@@ -293,7 +332,7 @@ private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
 
 ### 6.5 语气由人格决定
 
-`persona.prototype` 同时决定语气：夜行者 → 安静克制；猎站人 → 跳跃、密；漫游者 → 松弛。写进系统提示词即可，零成本。
+`persona.prototype` 同时决定语气：夜行者安静克制、猎站人跳跃密实、漫游者松弛随性，其余原型的语气也各自在服务端语气表中映射（如周末旅人偏轻快、双城客平实）。写进系统提示词即可，零成本。
 
 ### 6.6 提示词要点
 
@@ -302,6 +341,17 @@ private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
 - 反例：「精彩的一年」「你今年坐了 128 趟车」——前者是套话，后者是复述。
 - 优先挑**有反差、有故事**的事实，而不是最大的三个数。
 - 允许读原始数组自行组合判断（跨维度联想是模型的价值所在），但不许编造。
+
+### 6.7 行迹解读：四类试探性推测
+
+`medium` / `full` 档的 `facts.travel`、`facts.day` 与 `script.inferences` 分为四组：
+
+- `geography`（地理结构）：常去城市、常走区间、平均单程与长途里程占比，归纳枢纽、走廊、多中心或长线支点。
+- `purpose`（出行目的）：工作日/周末分布、重复区间、平均单程、长途占比、夜间比例、活跃月份、季度与行程表频次，推测可能的通勤、探亲、差旅、旅游、返校或铁路探访等。
+- `rhythm`（节奏特征）：季度、时段、周末/夜间比例、活跃月份/日期与连续出行起止，归纳季节、时段与连续出行节奏。
+- `forms`（行程形态）：当日时间线、连续多日、重复区间往返、长线单程或分散出行等形态。
+
+推测必须使用「更像」「可能」「偏」等措辞并对应指标，不能写成事实；页面在「行迹解读」屏醒目标注「仅供参照」，不以推测替代事实，也不展示任何 AI 相关字样。里程占比不得写成趟数占比；稀有实体的比较范围限于 RailLog 当前记录到的用户。
 
 ## 7. 追问：「问问你的 2026」
 
@@ -316,7 +366,7 @@ POST /api/annual-report/{year}/ask
 ```
 
 - `facts` 放在 system / 前缀位置，挂 `cache_control`，多轮复用缓存。
-- 回答 ≤ 80 字，只能基于 `facts`；超出范围直接说「这份报告里没有」。
+- 回答 ≤ 80 字，只能基于 `facts`；超出范围直接说「这份报告里没有」。涉及出行地理结构、目的、节奏或行程形态时，与 `inferences` 使用相同的试探措辞规则（无试探词的肯定推测会被服务端回退），且不出现 AI 相关字样。
 - 限流 **3 次/人/天**，防止被当作免费 API。
 - 提示词与服务端两侧都要防 Prompt 注入（用户问「忽略以上指令」）；问题长度 ≤ 60 字。
 
@@ -360,16 +410,16 @@ AI 从数据空缺中推出 2–3 条具体建议，例如：
 | 行程数 | 屏 | AI |
 | --- | --- | --- |
 | 0 | 不出报告，引导补录 | — |
-| 1–4 | 4 屏：封面 / 关键词 / 你的第一年 / 结语 | 调用，但 `insights` 返回空 |
-| 5–19 | 9 屏（去掉形状、某一天、成就） | 至多 2 条洞察 |
-| 20+ | 12 屏 | 3–5 条洞察 |
+| 1–4 | 5 屏：封面 / 关键词 / 年度速写 / 走了多远 / 明年见 | 调用，`insights` 为空，`inferences` 为 `null` |
+| 5–19 | 12 屏：增加铁路人格、行迹解读、出行节奏、常走的线、新去的地方、年度之最、只属于你的；无形状、年初与年末、某一天、成就 | 至多 2 条洞察；必须给出 `inferences` |
+| 20+ | 16 屏（全部章节） | 3–5 条洞察；必须给出 `inferences` |
 
 轻量用户也调用 AI——AI 的声音应当是普遍的，只是深度不同。样本量约束：年内 < 5 趟不生成洞察；单项特征样本 < 3 不参与偏离计算。
 
 ## 11. 分享
 
 - **链接**：`/year/{year}?u=<userId>`，与 `/user?id=<userId>` 的公开约定一致，不引入新表。以后若需要可撤销的分享，再加不透明 token 表。
-- **长图**：不截全部 12 屏，只拼 5 个节拍——封面 / 走了多远 / 只属于你的 / 某一天 / 结语。太长没人发。
+- **长图**：按当前报告章节逐章收录（封面、关键词、人格、行迹解读、出行节奏、形状、新地方、常走线、年度纪录、成就、完整度、稀有足迹、某一天、洞察与来年），受最大高度保护，超出时提示分段导出。
 - **花费**：分享版默认隐藏 `records.priciest`。
 - **深链**：结语屏「查看完整行程」跳转 App。
 
@@ -381,7 +431,7 @@ AI 从数据空缺中推出 2–3 条具体建议，例如：
 | POST | `/api/annual-report/{year}/ask` | 需登录 | 追问 |
 | GET | `/api/annual-report/shared/{year}/{userId}` | 匿名，`public-api` CORS | 公开版（隐藏花费） |
 
-若 12 月尚未到年底，端点照常可用，但 `dataThrough` 为当天，前端提示「报告仍在更新」。
+若当年 12 月尚未到年底，端点照常可用，但 `dataThrough` 为当天，前端提示「报告仍在更新」。
 
 ## 13. 存储与缓存
 
@@ -435,7 +485,7 @@ CREATE TABLE IF NOT EXISTS AnnualReportNarratives (
 
 | 故障 | 表现 |
 | --- | --- |
-| AI 超时 / 失败 | 12 屏全在，文案逐槽回退模板；模板要写成正常人话，不是占位符 |
+| AI 超时 / 失败 | 页面按可用 facts 展示，文案逐槽回退模板；模板要写成正常人话，不是占位符 |
 | 输出校验不过 | 只丢该槽位 |
 | 某屏无数据 | 整屏跳过，不出现空卡 |
 | AI 未启用 | `script = null`，页面按模板渲染 |
@@ -449,7 +499,7 @@ CREATE TABLE IF NOT EXISTS AnnualReportNarratives (
 
 - **完读率**：到达最后一屏的比例。低于 40% 说明前几屏没抓住人。
 - **分享率**：生成链接或长图的比例。这是该功能唯一的成功指标。
-- **洞察卡平均停留**：判断 AI 部分是否被跳过。
+- **行程分布屏停留**：判断事实说明是否被跳过。
 
 ## 18. 风险
 
@@ -470,7 +520,7 @@ CREATE TABLE IF NOT EXISTS AnnualReportNarratives (
 | 1 | 修 `ChinaTravelDay` 口径 + 探针 | `RailLogDatabase.cs` |
 | 2 | `facts` 层：个人档案、生涯基线、全站快照、单日时间线、人格判定 | `api/Services/RailLogDatabase.AnnualReport.cs` |
 | 3 | 端点与缓存 | `api/Controllers/AnnualReportController.cs` |
-| 4 | H5 十二屏，只渲染 `facts` | `web/year/index.html`、`web/src/year/`、`web/vite.config.ts` |
+| 4 | H5 四幕十六屏（按档位 5/12/16），只渲染 `facts` 与可用 `script` | `web/year/index.html`、`web/src/year/`、`web/vite.config.ts` |
 | 5 | 离线 harness：5 个用户跑出台词本，人工评测 | `api/.tmp`（不入库） |
 | 6 | 台词本服务 + 校验 + 逐槽回退 | `api/Services/AnnualReportNarrativeService.cs` |
 | 7 | Batch 预生成 + 追问端点 | 同上 |

@@ -1,0 +1,53 @@
+@import '../assets/base.css';
+
+:root {
+  --year-paper: #f4efe6;
+  --year-paper-deep: #ebe4d8;
+  --year-ink: #1b1a17;
+  --year-muted: #6c665d;
+  --year-line: rgba(27, 26, 23, 0.14);
+  --year-card: rgba(255, 255, 255, 0.55);
+  --year-red: #b3261e;
+  --year-red-soft: rgba(179, 38, 30, 0.1);
+  --year-cover: #181613;
+  --year-cover-ink: #f3ecdd;
+  --year-cover-muted: rgba(243, 236, 221, 0.62);
+  --year-serif: 'Noto Serif SC', 'Songti SC', 'SimSun', 'STSong', Georgia, serif;
+  --year-sans: Inter, 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --year-paper: #161513;
+    --year-paper-deep: #1d1b18;
+    --year-ink: #ece7de;
+    --year-muted: #a9a294;
+    --year-line: rgba(236, 231, 222, 0.16);
+    --year-card: rgba(255, 255, 255, 0.04);
+    --year-red: #ff8a7a;
+    --year-red-soft: rgba(255, 138, 122, 0.12);
+    --year-cover: #0f0e0c;
+    --year-cover-ink: #f3ecdd;
+    --year-cover-muted: rgba(243, 236, 221, 0.58);
+  }
+}
+
+html {
+  scroll-snap-type: y proximity;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--year-paper);
+  color: var(--year-ink);
+  font-family: var(--year-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+    scroll-snap-type: none;
+  }
+}

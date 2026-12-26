@@ -76,7 +76,12 @@ public sealed partial class RailLogDatabase
         double NightShare,
         double TrainConcentration,
         double ModelConcentration,
-        double Concentration);
+        double Concentration,
+        double WeekendShare,
+        double AvgKm,
+        double LongDistanceShare,
+        int ActiveMonths,
+        int ActiveDays);
 
     private sealed record AnnualUserAggregate(
         string UserId,
@@ -104,7 +109,13 @@ public sealed partial class RailLogDatabase
         double ConcentrationP50,
         double ConcentrationP75,
         double ModelConcentrationP90,
-        double TrainConcentrationP90);
+        double TrainConcentrationP90,
+        double TripsP50,
+        double RepeatRatioP75,
+        double WeekendP75,
+        double AvgKmP75,
+        double LongDistanceP75,
+        double MonthsP75);
 
     private sealed record AnnualSiteSnapshot(
         int Year,
@@ -187,12 +198,14 @@ public sealed partial class RailLogDatabase
         AnnualDayFacts? day = null;
         AnnualAchievementsFacts? achievements = null;
         AnnualPersonaFacts? persona = null;
+        AnnualTravelFacts? travel = null;
 
         if (tier != AnnualReportTier.Minimal)
         {
             places = BuildAnnualPlacesFacts(profile);
             records = BuildAnnualRecordsFacts(yearTrips);
             society = BuildAnnualSocietyFacts(snapshot, aggregate);
+            travel = BuildAnnualTravelFacts(aggregate);
             persona = new AnnualPersonaFacts(
                 aggregate.Prototype,
                 Round(snapshot.PrototypeShares.GetValueOrDefault(aggregate.Prototype), 3),
@@ -227,7 +240,8 @@ public sealed partial class RailLogDatabase
             day,
             achievements,
             persona,
-            health);
+            health,
+            travel);
         var narrativeFacts = facts with
         {
             Records = facts.Records is null
@@ -382,6 +396,16 @@ public sealed partial class RailLogDatabase
             SortedValues(aggregates.Select(item => item.Metrics.ModelConcentration));
         var trainConcentrationSorted =
             SortedValues(aggregates.Select(item => item.Metrics.TrainConcentration));
+        var repeatRatioSorted =
+            SortedValues(aggregates.Select(item => item.Metrics.RepeatRatio));
+        var weekendSorted =
+            SortedValues(aggregates.Select(item => item.Metrics.WeekendShare));
+        var avgKmSorted =
+            SortedValues(aggregates.Select(item => item.Metrics.AvgKm));
+        var longDistanceSorted =
+            SortedValues(aggregates.Select(item => item.Metrics.LongDistanceShare));
+        var monthsSorted =
+            SortedValues(aggregates.Select(item => (double)item.Metrics.ActiveMonths));
         var thresholds = new AnnualThresholds(
             PercentileValue(tripsSorted, 25),
             PercentileValue(tripsSorted, 75),
@@ -391,7 +415,13 @@ public sealed partial class RailLogDatabase
             PercentileValue(concentrationSorted, 50),
             PercentileValue(concentrationSorted, 75),
             PercentileValue(modelConcentrationSorted, 90),
-            PercentileValue(trainConcentrationSorted, 90));
+            PercentileValue(trainConcentrationSorted, 90),
+            PercentileValue(tripsSorted, 50),
+            PercentileValue(repeatRatioSorted, 75),
+            PercentileValue(weekendSorted, 75),
+            PercentileValue(avgKmSorted, 75),
+            PercentileValue(longDistanceSorted, 75),
+            PercentileValue(monthsSorted, 75));
 
         var stationUsers = new Dictionary<string, int>(StringComparer.Ordinal);
         var routeUsers = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -465,10 +495,24 @@ public sealed partial class RailLogDatabase
         var nightTrips = 0;
         var knownHourTrips = 0;
         var mileageKm = 0.0;
+        var mileageTripCount = 0;
+        var longMileageKm = 0.0;
+        var weekendTrips = 0;
+        var activeMonths = new HashSet<int>();
+        var activeDays = new HashSet<DateTime>();
 
         foreach (var trip in trips)
         {
-            if (trip.MileageKm > 0) mileageKm += trip.MileageKm;
+            if (trip.MileageKm > 0)
+            {
+                mileageKm += trip.MileageKm;
+                mileageTripCount++;
+                if (trip.MileageKm >= 500) longMileageKm += trip.MileageKm;
+            }
+            if (trip.LocalDay.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday)
+                weekendTrips++;
+            activeMonths.Add(trip.LocalDay.Year * 100 + trip.LocalDay.Month);
+            activeDays.Add(trip.LocalDay.Date);
             var from = RegisterAnnualStation(trip.FromStation, stations);
             var to = RegisterAnnualStation(trip.ToStation, stations);
             foreach (var route in trip.RouteNames)
@@ -552,6 +596,9 @@ public sealed partial class RailLogDatabase
         var concentration = Math.Max(
             repeatRatio,
             Math.Max(modeHourShare, seatConcentration));
+        var weekendShare = tripCount > 0 ? (double)weekendTrips / tripCount : 0;
+        var avgKm = mileageTripCount > 0 ? mileageKm / mileageTripCount : 0;
+        var longDistanceShare = mileageKm > 0 ? longMileageKm / mileageKm : 0;
         var metrics = new AnnualUserMetrics(
             tripCount,
             stations.Count,
@@ -562,7 +609,12 @@ public sealed partial class RailLogDatabase
             nightShare,
             trainConcentration,
             modelConcentration,
-            concentration);
+            concentration,
+            weekendShare,
+            avgKm,
+            longDistanceShare,
+            activeMonths.Count,
+            activeDays.Count);
         return new AnnualUserAggregate(
             userId,
             trips,
@@ -617,21 +669,133 @@ public sealed partial class RailLogDatabase
             metrics.TrainConcentration >= thresholds.TrainConcentrationP90;
         if (metrics.TripsCount >= 3 &&
             concentratedTraffic &&
-            metrics.Concentration >= thresholds.ConcentrationP75)
+            metrics.Concentration >= thresholds.ConcentrationP50)
             return "chaser";
-        if (metrics.TripsCount >= thresholds.TripsP75 &&
+        if (metrics.TripsCount >= thresholds.TripsP50 &&
             metrics.StationsCount <= thresholds.StationsP50 &&
             metrics.Concentration >= thresholds.ConcentrationP50)
             return "commuter";
-        if (metrics.TripsCount >= thresholds.TripsP75 &&
-            metrics.StationsCount >= thresholds.StationsP75 &&
-            metrics.Concentration <= thresholds.ConcentrationP50)
-            return "hunter";
         if (metrics.TripsCount >= thresholds.TripsP25 &&
             metrics.TripsCount < thresholds.TripsP75 &&
             metrics.StationsCount >= thresholds.StationsP80)
             return "collector";
+        if (metrics.TripsCount >= thresholds.TripsP75 &&
+            metrics.StationsCount >= thresholds.StationsP75)
+            return "hunter";
+        if (metrics.TripsCount <= thresholds.TripsP25)
+            return "first";
+        if (metrics.WeekendShare >= thresholds.WeekendP75 &&
+            metrics.WeekendShare >= 0.5)
+            return "weekender";
+        if (metrics.LongDistanceShare >= thresholds.LongDistanceP75 ||
+            metrics.AvgKm >= thresholds.AvgKmP75)
+            return "longhauler";
+        if (metrics.RepeatRatio >= thresholds.RepeatRatioP75)
+            return "shuttle";
+        if (metrics.ActiveMonths >= thresholds.MonthsP75)
+            return "steady";
         return "wanderer";
+    }
+
+    private AnnualTravelFacts? BuildAnnualTravelFacts(AnnualUserAggregate aggregate)
+    {
+        var trips = aggregate.Trips;
+        if (trips.Count == 0) return null;
+        var stationCities = _stationCities.Value;
+        var cityCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var cityDisplays = new Dictionary<string, string>(StringComparer.Ordinal);
+        var pairCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var pairDisplays = new Dictionary<string, (string From, string To)>(StringComparer.Ordinal);
+        var quarterTrips = new int[4];
+        var daypartTrips = new int[4];
+        var weekdayTrips = 0;
+        var weekendTrips = 0;
+        var timedTrips = 0;
+        foreach (var trip in trips)
+        {
+            quarterTrips[(trip.LocalDay.Month - 1) / 3]++;
+            if (trip.LocalDay.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) weekendTrips++;
+            else weekdayTrips++;
+            if (trip.DepartureTime is { } departure)
+            {
+                timedTrips++;
+                var hour = departure.Hour;
+                var daypart = hour < 6 || hour >= 22 ? 3 : hour < 12 ? 0 : hour < 18 ? 1 : 2;
+                daypartTrips[daypart]++;
+            }
+            var tripCities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in new[] { trip.FromStation, trip.ToStation })
+            {
+                var station = raw.Trim();
+                if (station.Length == 0) continue;
+                if (!TryLookupAnnualCity(stationCities, station, out var city)) continue;
+                var key = city.ToLowerInvariant();
+                if (!tripCities.Add(key)) continue;
+                cityCounts[key] = cityCounts.GetValueOrDefault(key) + 1;
+                cityDisplays.TryAdd(key, city);
+            }
+            var from = NormalizeStation(trip.FromStation);
+            var to = NormalizeStation(trip.ToStation);
+            if (from.Length == 0 || to.Length == 0) continue;
+            var pairKey = string.CompareOrdinal(from, to) <= 0
+                ? $"{from}\u001f{to}"
+                : $"{to}\u001f{from}";
+            pairCounts[pairKey] = pairCounts.GetValueOrDefault(pairKey) + 1;
+            pairDisplays.TryAdd(pairKey, (trip.FromStation.Trim(), trip.ToStation.Trim()));
+        }
+        var topCities = cityCounts
+            .OrderByDescending(item => item.Value)
+            .ThenBy(item => cityDisplays[item.Key], StringComparer.Ordinal)
+            .Take(5)
+            .Select(item => new AnnualCountedName(cityDisplays[item.Key], item.Value))
+            .ToList();
+        var topCorridors = pairCounts
+            .Where(item => item.Value >= 2)
+            .OrderByDescending(item => item.Value)
+            .ThenBy(item => pairDisplays[item.Key].From, StringComparer.Ordinal)
+            .ThenBy(item => pairDisplays[item.Key].To, StringComparer.Ordinal)
+            .Take(3)
+            .Select(item => new AnnualRepeatPair(
+                pairDisplays[item.Key].From,
+                pairDisplays[item.Key].To,
+                item.Value))
+            .ToList();
+        var activeDates = trips.Select(trip => trip.LocalDay.Date).Distinct().OrderBy(date => date).ToList();
+        var longestStreak = 0;
+        var bestStart = DateTime.MinValue;
+        var bestEnd = DateTime.MinValue;
+        for (var index = 0; index < activeDates.Count;)
+        {
+            var start = index;
+            while (index + 1 < activeDates.Count && (activeDates[index + 1] - activeDates[index]).Days == 1)
+                index++;
+            var length = index - start + 1;
+            if (length > longestStreak)
+            {
+                longestStreak = length;
+                bestStart = activeDates[start];
+                bestEnd = activeDates[index];
+            }
+            index++;
+        }
+        return new AnnualTravelFacts(
+            Round(aggregate.Metrics.AvgKm, 1),
+            Round(aggregate.Metrics.LongDistanceShare, 3),
+            Round(aggregate.Metrics.WeekendShare, 3),
+            aggregate.Metrics.ActiveMonths,
+            aggregate.Metrics.ActiveDays,
+            Round(aggregate.Metrics.NightShare, 3),
+            aggregate.Routes.Count,
+            topCities,
+            topCorridors,
+            quarterTrips,
+            weekdayTrips,
+            weekendTrips,
+            daypartTrips,
+            timedTrips,
+            longestStreak,
+            longestStreak > 0 ? FormatAnnualDate(bestStart) : null,
+            longestStreak > 0 ? FormatAnnualDate(bestEnd) : null);
     }
 
     private static double ComputeAnnualRarityScore(

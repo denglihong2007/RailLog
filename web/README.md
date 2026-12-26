@@ -37,6 +37,7 @@ npm run build
 
 - `/download` 能访问 `dist/download/index.html`
 - `/oauth/` 能访问 `dist/oauth/index.html`（第三方应用 OAuth 授权页）
+- `/year`、`/year/` 与 `/year/<年份>` 能访问 `dist/year/index.html`（年度出行报告；开发服务器已自动重写，生产静态部署需要配置同样的回退）
 - `/api-docs/` 能访问 `dist/api-docs/index.html`
 - `/api-docs/xxx.html` 这类文档深链能直接返回对应静态文件（文档启用了 `cleanUrls: false`，不依赖服务端重写；裸 `/api-docs` 由官网前端重定向到 `/api-docs/`）
 
@@ -58,6 +59,14 @@ npm run build
 - 数据备份：立即生成快照下载，下载已保留的历史备份文件，或输入文件名后删除某个备份
 - 审计日志：追加记录删除、资料修改、等级门槛、下载密码与请求 Key、备份下载/删除、手动时刻表同步等操作，并保存操作时的管理员名称
 - 历史时刻表同步：查看本地版本、上次/下次同步时间，手动触发同步并检查 GitHub Release 上缺失的版本
+
+## 年度出行报告
+
+年度报告与官网在同一个 Vite 工程内，入口是 `year/index.html`，源码位于 `src/year`，生产构建生成 `dist/year/index.html`。开发时访问 `http://localhost:55634/year`（或 `/year/2026`）。
+
+报告页按章节滚动：未登录时先进入登录页，用 RailLog 账号登录后请求 `GET /api/annual-report/{year}`；分享页使用 `/year/{year}?u=<userId>`，从 `GET /api/annual-report/shared/{year}/{userId}` 读取公开版本（不包含花费与追问）。页面还会调用追问接口、上报章节完成/分享/长图/停留埋点，并支持下载按当前章节汇总的长图（浏览器 canvas 本地生成）；「行迹解读」屏展示地理结构、出行目的、节奏特征、行程形态四类试探性推测（标注仅供参照）与细节洞察。
+
+报告页会循环播放背景音乐 `public/audio/year-bgm.mp3`（已裁掉开头约 24 秒环境音），右上角按钮可暂停或恢复；浏览器拦截自动播放时，会在用户首次交互后开始播放。页面切出（`visibilitychange`）或离开（`pagehide`）时记录当前进度并暂停，返回或重新载入（`pageshow` / 恢复）后从原进度继续，同时尊重用户手动暂停的状态。
 
 ## 下载地址
 

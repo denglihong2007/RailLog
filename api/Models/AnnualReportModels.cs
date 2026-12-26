@@ -19,7 +19,8 @@ public sealed record AnnualReportFacts(
     AnnualDayFacts? Day,
     AnnualAchievementsFacts? Achievements,
     AnnualPersonaFacts? Persona,
-    AnnualHealthFacts? Health);
+    AnnualHealthFacts? Health,
+    AnnualTravelFacts? Travel);
 
 public sealed record AnnualCoverFacts(
     int Trips,
@@ -134,6 +135,35 @@ public sealed record AnnualPersonaFacts(
 
 public sealed record AnnualHealthFacts(int MissingMileage, int MissingArrival, int AbnormalPrice);
 
+public sealed record AnnualCountedName(string Name, int Count);
+
+public sealed record AnnualTravelFacts(
+    double AvgKm,
+    double LongDistanceShare,
+    double WeekendShare,
+    int ActiveMonths,
+    int ActiveDays,
+    double NightShare,
+    int UniqueRoutes,
+    IReadOnlyList<AnnualCountedName> TopCities,
+    IReadOnlyList<AnnualRepeatPair> TopCorridors,
+    IReadOnlyList<int> QuarterTrips,
+    int WeekdayTrips,
+    int WeekendTrips,
+    IReadOnlyList<int> DaypartTrips,
+    int TimedTrips,
+    int LongestActiveStreak,
+    string? StreakFrom,
+    string? StreakTo);
+
+public sealed record AnnualScriptInference(string Label, string Summary);
+
+public sealed record AnnualScriptInferences(
+    AnnualScriptInference Geography,
+    AnnualScriptInference Purpose,
+    AnnualScriptInference Rhythm,
+    AnnualScriptInference Forms);
+
 public sealed record AnnualReportScript(
     string Title,
     string Subtitle,
@@ -145,7 +175,8 @@ public sealed record AnnualReportScript(
     IReadOnlyList<AnnualInsight> Insights,
     AnnualScriptDay? Day,
     AnnualScriptNextYear NextYear,
-    string Closing);
+    string Closing,
+    AnnualScriptInferences? Inferences = null);
 
 public sealed record AnnualScriptPersona(
     string Prototype,
