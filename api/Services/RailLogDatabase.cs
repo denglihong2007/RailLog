@@ -3839,12 +3839,13 @@ public sealed partial class RailLogDatabase
             {
                 var unlocked = item.Trigger != 0;
                 var hiddenLocked = item.Definition.Hidden && !unlocked;
+                var title = hiddenLocked ? "？？？" : item.Definition.Title;
                 return new AchievementResponse(
                     item.Definition.Id,
                     item.Definition.Category,
                     item.Definition.CategoryTag,
                     hiddenLocked ? "help_outline" : item.Definition.Icon,
-                    hiddenLocked ? "？？？" : item.Definition.Title,
+                    title,
                     hiddenLocked ? "隐藏成就，取得后显示" : item.Definition.Description,
                     unlocked ? "unlocked" : "locked",
                     unlocked ? item.Trigger : null,
@@ -3876,10 +3877,19 @@ public sealed partial class RailLogDatabase
                             .Select(highlight => new AchievementTripHighlightResponse(
                                 highlight.Label,
                                 ToSummary(highlight.Trip)))
-                            .ToList());
+                            .ToList(),
+                    AchievementTitlePinyin(title));
             })
             .ToList();
         return new AchievementsResponse(totalUsers, items);
+    }
+
+    private static string? AchievementTitlePinyin(string title)
+    {
+        var pinyin = NPinyin.Pinyin.GetPinyin(title ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(pinyin)) return null;
+        var compact = new string(pinyin.Where(c => !char.IsWhiteSpace(c)).ToArray());
+        return compact.Length == 0 ? null : compact.ToLowerInvariant();
     }
 
     private static async Task<int> GetAchievementExperienceAsync(

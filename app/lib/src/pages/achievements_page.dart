@@ -71,6 +71,9 @@ class _AchievementsPageState extends State<AchievementsPage>
   /// 当前选中的详细标签；切换分类时尽量沿用，null 表示「全部」。
   String? _selectedTag;
 
+  /// 成就卡片排序方式；默认保持服务端顺序。
+  AchievementSortOrder _sortOrder = AchievementSortOrder.defaultOrder;
+
   /// 本次进入页面要**按页面出现顺序**逐个庆祝的成就。
   final List<DashboardAchievement> _targets = [];
 
@@ -289,6 +292,30 @@ class _AchievementsPageState extends State<AchievementsPage>
         title: const Text('成就'),
         scrolledUnderElevation: 3,
         actions: [
+          PopupMenuButton<AchievementSortOrder>(
+            key: const ValueKey('achievement-sort-menu'),
+            tooltip: '排序方式',
+            initialValue: _sortOrder,
+            onSelected: (order) => setState(() => _sortOrder = order),
+            itemBuilder: (context) => [
+              for (final order in AchievementSortOrder.values)
+                PopupMenuItem(
+                  key: ValueKey('achievement-sort-${order.name}'),
+                  value: order,
+                  child: Row(
+                    children: [
+                      if (order == _sortOrder)
+                        const Icon(Icons.check, size: 18)
+                      else
+                        const SizedBox(width: 18),
+                      const SizedBox(width: 8),
+                      Text(order.label),
+                    ],
+                  ),
+                ),
+            ],
+            icon: const Icon(Icons.sort),
+          ),
           IconButton(
             tooltip: '提交成就创意',
             onPressed: _openProposal,
@@ -351,11 +378,12 @@ class _AchievementsPageState extends State<AchievementsPage>
     final tags = _tagsFor(all);
     // 切到没有这个标签的分类时退回「全部」；切回来仍能恢复原选择。
     final selectedTag = tags.contains(_selectedTag) ? _selectedTag : null;
-    final achievements = selectedTag == null
+    final filtered = selectedTag == null
         ? all
         : all
               .where((item) => item.categoryTag == selectedTag)
               .toList(growable: false);
+    final achievements = sortAchievements(filtered, _sortOrder);
     final tagCounts = <String, int>{
       for (final tag in tags)
         tag: all.where((item) => item.categoryTag == tag).length,

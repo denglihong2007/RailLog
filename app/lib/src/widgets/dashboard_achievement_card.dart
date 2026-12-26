@@ -687,6 +687,13 @@ IconData dashboardAchievementIconKey(String key) => switch (key) {
   'code' => Icons.code,
   'remove_road_outlined' => Icons.remove_road_outlined,
   'filter_8_outlined' => Icons.filter_8_outlined,
+  'spa_outlined' => Icons.spa_outlined,
+  'mood' => Icons.mood,
+  'square_foot' => Icons.square_foot,
+  'lunch_dining_outlined' => Icons.lunch_dining_outlined,
+  'light_mode_outlined' => Icons.light_mode_outlined,
+  'hearing' => Icons.hearing,
+  'wrong_location_outlined' => Icons.wrong_location_outlined,
   _ => Icons.emoji_events_outlined,
 };
 

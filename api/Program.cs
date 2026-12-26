@@ -176,6 +176,7 @@ builder.Services.AddCors(options => options.AddPolicy("oauth-public", policy =>
 builder.Services.AddControllers();
 
 var app = builder.Build();
+AchievementEngine.TimetableDirectory = TimetableDatabasePath.ResolveDirectory(app.Environment);
 
 await app.Services.GetRequiredService<RailLogDatabase>().InitializeAsync();
 

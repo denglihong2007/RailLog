@@ -279,7 +279,8 @@ public sealed record AchievementResponse(
     string? Note,
     string? NarrativeNote,
     IReadOnlyList<AchievementRequirementResponse>? Requirements = null,
-    IReadOnlyList<AchievementTripHighlightResponse>? Highlights = null);
+    IReadOnlyList<AchievementTripHighlightResponse>? Highlights = null,
+    string? TitlePinyin = null);
 
 public sealed record AchievementRequirementResponse(
     string Key,

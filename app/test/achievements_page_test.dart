@@ -5,6 +5,7 @@ import 'package:raillog/src/models/dashboard_achievement.dart';
 import 'package:raillog/src/pages/achievements_page.dart';
 import 'package:raillog/src/services/achievement_unlock_notifier.dart';
 import 'package:raillog/src/theme/app_theme.dart';
+import 'package:raillog/src/widgets/dashboard_achievement_card.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 成就页是「点查看更多」之后的整页路径，也是卡片出问题时最惨的地方：列表里绝大
@@ -300,6 +301,65 @@ void main() {
     expect(find.byType(ConfettiWidget), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('排序菜单可切换拼音与初始经验排序', (tester) async {
+    final achievements = [
+      _achievement(
+        'a',
+        AchievementCategory.milestones,
+        title: '乙',
+        pinyin: 'yi',
+        baseExperience: 10,
+      ),
+      _achievement(
+        'b',
+        AchievementCategory.milestones,
+        title: '甲',
+        pinyin: 'jia',
+        baseExperience: 30,
+      ),
+      _achievement(
+        'c',
+        AchievementCategory.milestones,
+        title: '丙',
+        pinyin: 'bing',
+        baseExperience: 20,
+      ),
+    ];
+    List<String> visibleIds() => [
+      for (final card in tester.widgetList<DashboardAchievementCard>(
+        find.byType(DashboardAchievementCard),
+      ))
+        card.achievement.id,
+    ];
+
+    await tester.pumpWidget(_app(achievements));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(visibleIds(), ['a', 'b', 'c']);
+
+    await tester.tap(find.byKey(const ValueKey('achievement-sort-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('achievement-sort-pinyin')));
+    await tester.pumpAndSettle();
+    expect(visibleIds(), ['c', 'b', 'a']);
+
+    await tester.tap(find.byKey(const ValueKey('achievement-sort-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('achievement-sort-baseExperience')),
+    );
+    await tester.pumpAndSettle();
+    expect(visibleIds(), ['b', 'c', 'a']);
+
+    await tester.tap(find.byKey(const ValueKey('achievement-sort-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('achievement-sort-defaultOrder')),
+    );
+    await tester.pumpAndSettle();
+    expect(visibleIds(), ['a', 'b', 'c']);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 const _screenHeight = 600.0;
@@ -403,18 +463,23 @@ DashboardAchievement _achievement(
   AchievementCategory category, {
   bool unlocked = false,
   String categoryTag = '',
+  String? title,
+  String? pinyin,
+  int? baseExperience,
 }) => DashboardAchievement(
   id: id,
   category: category,
   categoryTag: categoryTag,
   iconKey: 'flag_outlined',
-  title: id,
+  title: title ?? id,
+  pinyin: pinyin,
   requirement: '达成要求',
   unlocked: unlocked,
   triggerTripId: null,
   unlockedUserCount: 1,
   totalUserCount: 10,
   experience: 40,
+  baseExperience: baseExperience,
   hidden: false,
   narrativeNote: null,
   progressCurrent: 1,
