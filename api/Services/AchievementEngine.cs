@@ -3265,7 +3265,7 @@ public static partial class AchievementEngine
             ChangeNote: new("同一车号乘坐 11 次", "重复次数越多，经验越高（线性递增）"),
             Trigger: i => FirstSameRollingStockNumberCompletion(i.Trips, 2)),
         new("homophoneStations", FunJourneys, "hearing", "晦涩莫测",
-            "在 14 天内先后到访 2 座拼音名（不含声调）相同的车站", 15,
+            "在 30 天内先后到访 2 座拼音名（不含声调）相同的车站", 15,
             MaxExperience: 40,
             Note: "若到访过多组，以间隔时间最短的一次计入；两站直达再 +5 点，总上限 40 点",
             NarrativeNote: "季姬寂，集鸡，鸡即棘鸡。棘鸡饥叽，季姬及箕稷济鸡……",
@@ -3278,7 +3278,7 @@ public static partial class AchievementEngine
                 "阶梯式：间隔越短经验越高，两站直达再 +5 点，最高 40 点"),
             Trigger: i => FirstStationPairCompletion(i.Trips, MatchHomophoneStationPair)),
         new("lookalikeStations", FunJourneys, "wrong_location_outlined", "谬以千里",
-            "在 14 天内先后到访 2 座专名不易区分且相距较远的车站", 15,
+            "在 30 天内先后到访 2 座专名不易区分且相距较远的车站", 15,
             MaxExperience: 40,
             Note: "至少一座站名中没有对应行政区区划级别或所属地，两站所指地区专名相同但位于不同省；" +
                 "若到访过多组，以间隔时间最短的一次计入；两站直达再 +5 点，总上限 40 点",
@@ -3288,7 +3288,7 @@ public static partial class AchievementEngine
             Requirements: trips => StationPairRequirements(trips, MatchLookalikeStationPair),
             Tier: new(trips => LookalikeStationD(trips), d => 3 * d, AdditionalCount: true),
             Bonus: trips => StationPairDirectBonus(trips, MatchLookalikeStationPair),
-            ChangeNote: new("两次到访间隔不超过 2 小时 40 分钟",
+            ChangeNote: new("两次到访间隔不超过 1 天 2 小时 40 分钟",
                 "阶梯式：间隔越短经验越高，两站直达再 +5 点，最高 40 点"),
             Trigger: i => FirstStationPairCompletion(i.Trips, MatchLookalikeStationPair)),
     ];
@@ -7115,19 +7115,26 @@ public static partial class AchievementEngine
 
     private static readonly StationPairKind MatchHomophoneStationPair = StationPairKind.Homophone;
     private static readonly StationPairKind MatchLookalikeStationPair = StationPairKind.Lookalike;
-    private static readonly TimeSpan StationPairWindow = TimeSpan.FromDays(14);
+    private static readonly TimeSpan StationPairWindow = TimeSpan.FromDays(30);
 
     private sealed record StationPairMatch(
         string First,
         string Second,
         StationVisit FirstVisit,
         StationVisit SecondVisit,
+        int D,
         PublicTrip? DirectTrip)
     {
         public TimeSpan Gap => SecondVisit.Time - FirstVisit.Time;
-        public int D => Gap <= TimeSpan.Zero
-            ? 9
-            : Math.Min(9, (int)Math.Floor(24 / Gap.TotalHours));
+    }
+
+    private static int StationPairD(StationPairKind kind, TimeSpan gap)
+    {
+        if (gap <= TimeSpan.Zero) return 9;
+        var value = kind == StationPairKind.Homophone
+            ? 24 / gap.TotalHours
+            : 10 / gap.TotalDays;
+        return Math.Min(9, (int)Math.Floor(value));
     }
 
     private sealed record StationPairResult(
@@ -7232,7 +7239,9 @@ public static partial class AchievementEngine
                         var (firstVisit, secondVisit) = previous.Time <= visit.Time
                             ? (previous, visit)
                             : (visit, previous);
-                        best = new StationPairMatch(partner, station, firstVisit, secondVisit, null);
+                        best = new StationPairMatch(
+                            partner, station, firstVisit, secondVisit,
+                            StationPairD(kind, gap), null);
                     }
                 }
                 latest[station] = visit;
