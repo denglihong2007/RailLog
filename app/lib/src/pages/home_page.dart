@@ -1754,8 +1754,13 @@ class _PublicUserPageState extends State<PublicUserPage> {
     final minSize = (collapsedExtent / constraints.maxHeight)
         .clamp(0.18, 0.5)
         .toDouble();
-    final maxSheetHeight = constraints.maxHeight > floatingTopBarClearance()
-        ? constraints.maxHeight - floatingTopBarClearance()
+    final wrapsOwnerGroup =
+        !isEmpty && constraints.maxWidth < kFloatingTopBarTwoRowBreakpoint;
+    final topClearance = floatingTopBarClearance(
+      rows: wrapsOwnerGroup ? 2 : 1,
+    );
+    final maxSheetHeight = constraints.maxHeight > topClearance
+        ? constraints.maxHeight - topClearance
         : 0.0;
     final maxSize = (maxSheetHeight / constraints.maxHeight)
         .clamp(minSize, kMapSheetMaxSize)
@@ -1770,7 +1775,7 @@ class _PublicUserPageState extends State<PublicUserPage> {
           : TripMapBackground(
               tripsFuture: _mapTripsFuture!,
               fitPadding: [
-                (floatingTopBarClearance() + 8).round(),
+                (topClearance + 8).round(),
                 collapsedExtent.round() + 8,
                 48,
                 48,
@@ -1787,6 +1792,8 @@ class _PublicUserPageState extends State<PublicUserPage> {
             context,
             dashboard,
             allowFullscreen: !isEmpty,
+            showTripActions: !isEmpty,
+            wrapsOwnerGroup: wrapsOwnerGroup,
           ),
         ),
       ],
@@ -1800,7 +1807,7 @@ class _PublicUserPageState extends State<PublicUserPage> {
         openMapTrip: _openTripFromMap,
         onRefresh: _refresh,
         includeOwner: false,
-        showOverviewCard: false,
+        showOverview: false,
         scrollController: controller,
         physics: const ClampingScrollPhysics(),
         padding: EdgeInsets.fromLTRB(16, 8, 16, 32 + bottomInset),
@@ -1862,7 +1869,7 @@ class _PublicUserPageState extends State<PublicUserPage> {
                 openMapTrip: _openTripFromMap,
                 onRefresh: _refresh,
                 includeOwner: true,
-                showOverviewCard: true,
+                showOverview: true,
                 physics: const AlwaysScrollableScrollPhysics(),
                 padding: EdgeInsets.fromLTRB(16, 20, 16, 32 + bottomInset),
               ),
@@ -1910,45 +1917,109 @@ class _PublicUserPageState extends State<PublicUserPage> {
     );
   }
 
+  Future<void> _openAllTrips(PublicUserDashboard dashboard) async {
+    await Navigator.of(context).push<void>(
+      m3PageRoute(
+        builder: (_) => AllTripsPage(
+          trips: dashboard.stats.allTrips,
+          openTrip: (context, entry) => _openTrip(context, dashboard, entry),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openTrend(PublicUserDashboard dashboard) async {
+    await Navigator.of(context).push<void>(
+      m3PageRoute(
+        builder: (_) => TripChartPage(
+          trips: dashboard.stats.allTrips,
+          openTrip: (context, entry) => _openTrip(context, dashboard, entry),
+        ),
+      ),
+    );
+  }
+
   Widget _buildFloatingTopBar(
     BuildContext context,
     PublicUserDashboard dashboard, {
     required bool allowFullscreen,
+    required bool showTripActions,
+    required bool wrapsOwnerGroup,
   }) {
     final user = dashboard.user;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, kFloatingTopBarTop, 12, 0),
-      child: Row(
-        children: [
+    final leading = <Widget>[
+      FloatingPillButton(
+        icon: Icons.arrow_back,
+        tooltip: '返回',
+        onPressed: () => Navigator.of(context).maybePop(),
+      ),
+      const SizedBox(width: kFloatingTopBarGap),
+      const FloatingTitlePill(title: '用户主页'),
+      if (allowFullscreen) ...[
+        const SizedBox(width: kFloatingTopBarGap),
+        FloatingPillButton(
+          icon: Icons.fullscreen,
+          tooltip: '全屏地图',
+          onPressed: () => _openFullMap(dashboard),
+        ),
+      ],
+    ];
+    final ownerGroup = Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: kFloatingTopBarGap,
+      children: [
+        if (showTripActions) ...[
           FloatingPillButton(
-            icon: Icons.arrow_back,
-            tooltip: '返回',
-            onPressed: () => Navigator.of(context).maybePop(),
+            icon: Icons.format_list_bulleted,
+            tooltip: '全部行程',
+            onPressed: () => _openAllTrips(dashboard),
           ),
-          const SizedBox(width: 8),
-          const FloatingTitlePill(title: '用户主页'),
-          if (allowFullscreen) ...[
-            const SizedBox(width: 8),
-            FloatingPillButton(
-              icon: Icons.fullscreen,
-              tooltip: '全屏地图',
-              onPressed: () => _openFullMap(dashboard),
-            ),
-          ],
-          const SizedBox(width: 8),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: FloatingOwnerChip(
-                name: user.displayName,
-                avatarUrl: user.avatarUrl,
-                bio: user.bio,
-                achievementExperience: user.achievementExperience,
-              ),
-            ),
+          FloatingPillButton(
+            icon: Icons.show_chart,
+            tooltip: '里程趋势',
+            onPressed: () => _openTrend(dashboard),
           ),
         ],
+        Flexible(
+          child: FloatingOwnerChip(
+            name: user.displayName,
+            avatarUrl: user.avatarUrl,
+            bio: user.bio,
+            achievementExperience: user.achievementExperience,
+          ),
+        ),
+      ],
+    );
+    final content = wrapsOwnerGroup
+        ? Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: leading),
+              const SizedBox(height: kFloatingTopBarGap),
+              ownerGroup,
+            ],
+          )
+        : Row(
+            children: [
+              ...leading,
+              const SizedBox(width: kFloatingTopBarGap),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: ownerGroup,
+                ),
+              ),
+            ],
+          );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        12,
+        kFloatingTopBarTop,
+        12,
+        0,
       ),
+      child: content,
     );
   }
 
@@ -2000,7 +2071,7 @@ class _PublicDashboardBody extends StatelessWidget {
     required this.openMapTrip,
     required this.onRefresh,
     required this.includeOwner,
-    required this.showOverviewCard,
+    required this.showOverview,
     this.scrollController,
     this.physics,
     this.padding = EdgeInsets.zero,
@@ -2012,7 +2083,7 @@ class _PublicDashboardBody extends StatelessWidget {
   final TripMapTripOpener openMapTrip;
   final Future<void> Function() onRefresh;
   final bool includeOwner;
-  final bool showOverviewCard;
+  final bool showOverview;
   final ScrollController? scrollController;
   final ScrollPhysics? physics;
   final EdgeInsetsGeometry padding;
@@ -2040,18 +2111,20 @@ class _PublicDashboardBody extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
               ],
-              _OverviewSection(
-                stats: stats,
-                onChanged: onRefresh,
-                openTrip: openTrip,
-                openMapTrip: openMapTrip,
-                mapTrips: dashboard.trips,
-                subject: 'TA',
-                enableTripManagement: false,
-                showMapAction: false,
-                showCard: showOverviewCard,
-              ),
-              const SizedBox(height: 24),
+              if (showOverview) ...[
+                _OverviewSection(
+                  stats: stats,
+                  onChanged: onRefresh,
+                  openTrip: openTrip,
+                  openMapTrip: openMapTrip,
+                  mapTrips: dashboard.trips,
+                  subject: 'TA',
+                  enableTripManagement: false,
+                  showMapAction: false,
+                  showCard: true,
+                ),
+                const SizedBox(height: 24),
+              ],
               _StatsGrid(
                 stats: stats,
                 onChanged: onRefresh,

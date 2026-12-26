@@ -306,7 +306,8 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
       widget.primaryViewLabel != null && widget.otherViews.isNotEmpty;
 
   /// 口径切换胶囊紧挨在圆环切换左侧；放不下时整组操作换到第二行。
-  bool _twoRowFloatingBar(double width) => _showViewSwitch && width < 460;
+  bool _twoRowFloatingBar(double width) =>
+      _showViewSwitch && width < kFloatingTopBarTwoRowBreakpoint;
 
   Future<void> _openFullMap() async {
     await Navigator.of(context).push<void>(

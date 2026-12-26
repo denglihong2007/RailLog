@@ -6,6 +6,7 @@ import 'package:raillog/src/models/trip_record.dart';
 import 'package:raillog/src/pages/dashboard_unlocks_page.dart';
 import 'package:raillog/src/pages/entity_detail_page.dart';
 import 'package:raillog/src/theme/app_theme.dart';
+import 'package:raillog/src/widgets/floating_top_bar.dart';
 import 'package:raillog/src/widgets/map_sheet_layout.dart';
 import 'package:raillog/src/widgets/trip_map_background.dart';
 
@@ -152,8 +153,11 @@ void main() {
     );
     final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
     final secondRowBottom = tester.getRect(find.byTooltip('排序方式')).bottom;
+    final visualBottom =
+        secondRowBottom -
+        (kFloatingTopBarRowExtent - kFloatingTopBarHeight) / 2;
     final sheetTop = (1 - layout.maxSize) * 800;
-    expect(sheetTop - secondRowBottom, closeTo(12, 0.01));
+    expect(sheetTop - visualBottom, closeTo(12, 0.01));
   });
 
   testWidgets('汇总头与下方列表之间不留下大片空隙', (tester) async {
