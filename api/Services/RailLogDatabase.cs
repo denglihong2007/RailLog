@@ -50,8 +50,10 @@ public sealed partial class RailLogDatabase
     private readonly string _connectionString;
     private readonly IMemoryCache _cache;
     private readonly SemaphoreSlim _statisticsLock = new(1, 1);
+    private readonly SemaphoreSlim _annualReportLock = new(1, 1);
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly TimeSpan _statisticsCacheLifetime;
+    private readonly TimeSpan _annualSnapshotCacheLifetime;
 
     // 可选注入：本机 .tmp harness 用 3 参构造本类型，因此新参数必须可选且位于末尾。
     private readonly ILogger<RailLogDatabase>? _logger;
@@ -89,6 +91,11 @@ public sealed partial class RailLogDatabase
             configuration.GetValue<int?>("Achievements:RecomputeWaitSeconds") ?? 5) * 1000;
         var cacheMinutes = Math.Max(1, configuration.GetValue<int?>("Statistics:CacheMinutes") ?? 5);
         _statisticsCacheLifetime = TimeSpan.FromMinutes(cacheMinutes);
+        var annualSnapshotMinutes = Math.Clamp(
+            configuration.GetValue<int?>("AnnualReport:SnapshotCacheMinutes") ?? 20,
+            1,
+            180);
+        _annualSnapshotCacheLifetime = TimeSpan.FromMinutes(annualSnapshotMinutes);
         var configured = configuration.GetConnectionString("RailLog") ?? "Data Source=raillog.db";
         var builder = new SqliteConnectionStringBuilder(configured);
         if (!Path.IsPathRooted(builder.DataSource))
@@ -276,6 +283,35 @@ public sealed partial class RailLogDatabase
                 Detail TEXT NULL,
                 CreatedAt TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS AnnualReportNarratives (
+                UserId TEXT NOT NULL,
+                Year INTEGER NOT NULL,
+                FactsHash TEXT NOT NULL,
+                PayloadJson TEXT NOT NULL,
+                Model TEXT NOT NULL,
+                CreatedAt TEXT NOT NULL,
+                UpdatedAt TEXT NOT NULL,
+                PRIMARY KEY (UserId, Year),
+                FOREIGN KEY (UserId) REFERENCES AspNetUsers (Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS AnnualReportAskUsage (
+                UserId TEXT NOT NULL,
+                Year INTEGER NOT NULL,
+                Day TEXT NOT NULL,
+                Count INTEGER NOT NULL,
+                PRIMARY KEY (UserId, Year, Day),
+                FOREIGN KEY (UserId) REFERENCES AspNetUsers (Id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS AnnualReportEvents (
+                Id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+                UserId TEXT NULL,
+                Year INTEGER NOT NULL,
+                Event TEXT NOT NULL,
+                ValueMs INTEGER NULL,
+                CreatedAt TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS IX_AnnualReportEvents_Year_Event
+                ON AnnualReportEvents (Year, Event);
             CREATE TABLE IF NOT EXISTS OAuthClients (
                 ClientId TEXT NOT NULL PRIMARY KEY,
                 Name TEXT NOT NULL,

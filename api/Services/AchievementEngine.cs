@@ -3340,6 +3340,31 @@ public static partial class AchievementEngine
     private static readonly IReadOnlyDictionary<string, AchievementDefinition> DefinitionById =
         BuildDefinitionIndex();
 
+    public sealed record AchievementMetadata(
+        string Id,
+        string Icon,
+        string Title,
+        string Description,
+        int Experience,
+        bool Hidden);
+
+    public static bool TryGetAchievementMetadata(string id, out AchievementMetadata metadata)
+    {
+        if (DefinitionById.TryGetValue(id, out var definition))
+        {
+            metadata = new AchievementMetadata(
+                definition.Id,
+                definition.Icon,
+                definition.Title,
+                definition.Description,
+                definition.Experience,
+                definition.Hidden);
+            return true;
+        }
+        metadata = null!;
+        return false;
+    }
+
     private static IReadOnlyDictionary<string, AchievementDefinition> BuildDefinitionIndex()
     {
         var index = new Dictionary<string, AchievementDefinition>(StringComparer.Ordinal);
