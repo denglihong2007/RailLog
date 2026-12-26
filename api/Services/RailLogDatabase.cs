@@ -3245,14 +3245,18 @@ public sealed partial class RailLogDatabase
             reader.GetInt32(offset + 15) == 1);
     }
 
-    // 行程时间按北京时间墙钟存储（不带偏移）；2026-07 之前的旧数据带 Z，
-    // FromDb 的 DateTime.Parse 已把它换算成服务器本地时间（北京），这里再
-    // 兜底一次，然后统一取日历日。
+    // 行程时间按北京时间墙钟存储（不带偏移）；2026-07 之前的旧数据虽然带 Z，
+    // 存的仍是被误标成 UTC 的墙钟时间，App 也是直接解析后展示。这里按墙钟取
+    // 日历日，不能先换算成本地时间，否则 16:00 以后发车的行程会落到第二天。
     private static DateTime ChinaTravelDay(StatisticsTrip trip) =>
-        ToBeijingWallClock(trip.Trip.DepartureTime ?? trip.TravelDate).Date;
+        FromDbWallClock(trip.Trip.DepartureTime ?? trip.TravelDate).Date;
 
-    private static DateTime ToBeijingWallClock(DateTime value) =>
-        value.Kind == DateTimeKind.Utc ? value.ToLocalTime() : value;
+    private static DateTime FromDbWallClock(DateTime value) =>
+        value.Kind == DateTimeKind.Local
+            ? DateTime.SpecifyKind(
+                value.Subtract(TimeZoneInfo.Local.GetUtcOffset(value)),
+                DateTimeKind.Unspecified)
+            : DateTime.SpecifyKind(value, DateTimeKind.Unspecified);
 
     private static double? ValidDurationSeconds(PublicTrip trip)
     {
