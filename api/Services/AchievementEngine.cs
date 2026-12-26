@@ -4262,7 +4262,7 @@ public static partial class AchievementEngine
             var emus = formation.Where(model => model.Category == TrainCategory.EMU).ToList();
             if (emus.Count >= 2) return true;
             foreach (var emu in emus)
-                if (emu.Numbers.Count > 1 &&
+                if ((emu.Numbers.Count > 1 || emu.SegmentCount > 1) &&
                     NormalizedModelCode(emu.ModelCode) == "CRH2A" &&
                     emu.Numbers.Contains("2460", StringComparer.OrdinalIgnoreCase))
                     return true;
@@ -6155,7 +6155,8 @@ public static partial class AchievementEngine
     private static bool HasCoupledEmu(string? value) =>
         TrainModelParser.ParseTrainFormations(value)
             .Any(formation => formation.Any(model =>
-                model.Category == TrainCategory.EMU && model.Numbers.Count > 1));
+                model.Category == TrainCategory.EMU &&
+                (model.Numbers.Count > 1 || model.SegmentCount > 1)));
 
     /// <summary>“换挂”：相邻两个编组之间机车车组完全不同、客车完全相同，且都不含动车组。
     /// 换的是机车本身，所以同一型号换车号（SS8 0001 → SS8 0002）也算，只要没有一台车

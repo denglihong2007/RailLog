@@ -245,6 +245,34 @@ void main() {
       expect(formations[1].segments.single.numbers, ['0002']);
     });
 
+    test('counts repeated same-model segments within a formation', () {
+      final formation = TrainModelParser.parseFormations(
+        'CRH3C+CRH3C/CRH3C-3001+CRH3C-3002',
+      );
+      expect(formation, hasLength(2));
+      expect(formation[0].segments.single.model, 'CRH3C');
+      expect(formation[0].segments.single.numbers, isEmpty);
+      expect(formation[0].segments.single.segmentCount, 2);
+      expect(formation[1].segments.single.numbers, ['3001', '3002']);
+      expect(formation[1].segments.single.segmentCount, 2);
+
+      final mergedAcrossFormations = TrainModelParser.parse(
+        'CRH3C-3001/CRH3C-3002/CRH3C-3003',
+      ).single;
+      expect(mergedAcrossFormations.segmentCount, 3);
+      expect(mergedAcrossFormations.numbers, ['3001', '3002', '3003']);
+    });
+
+    test('parses XL and UZ baggage/postal coaches as coach prefixes', () {
+      final results = TrainModelParser.parse('XL25G 1234+UZ25T 5678');
+      expect(results.map((result) => result.category), [
+        TrainCategory.coach,
+        TrainCategory.coach,
+      ]);
+      expect(results.map((result) => result.prefix), ['XL', 'UZ']);
+      expect(results.map((result) => result.model), ['25G', '25T']);
+    });
+
     test('ignores empty formations', () {
       expect(TrainModelParser.parseFormations('//'), isEmpty);
       expect(TrainModelParser.parseFormations('HXD1D 0001/'), hasLength(1));
