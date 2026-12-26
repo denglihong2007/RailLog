@@ -7964,7 +7964,13 @@ public static partial class AchievementEngine
                 NormalizedStation(trip.FromStation),
                 NormalizedStation(trip.ToStation)) > 0)
             names.Reverse();
-        return string.Join("|", names);
+        // 同一线路在枢纽处可能被切成相邻多段（如 西安→窑村、窑村→郑州 都是陇海线），
+        // 合并相邻同名段，否则同一走法会被算成不同路线。
+        var merged = new List<string>(names.Count);
+        foreach (var name in names)
+            if (merged.Count == 0 || !string.Equals(merged[^1], name, StringComparison.Ordinal))
+                merged.Add(name);
+        return string.Join("|", merged);
     }
 
     private static bool TryRouteStation(
