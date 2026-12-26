@@ -111,6 +111,7 @@ class _AuthPageState extends State<AuthPage> {
                       ),
                     ],
                     selected: {_mode},
+                    showSelectedIcon: false,
                     onSelectionChanged: _busy
                         ? null
                         : (value) => setState(() => _mode = value.first),

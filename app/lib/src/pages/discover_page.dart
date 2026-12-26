@@ -292,6 +292,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
               ),
             ],
             selected: {_mode},
+            showSelectedIcon: false,
             onSelectionChanged: (selection) => _setMode(selection.single),
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -658,6 +659,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
               ),
             ],
             selected: {_sortMode},
+            showSelectedIcon: false,
             onSelectionChanged: (selection) {
               setState(() => _sortMode = selection.single);
             },

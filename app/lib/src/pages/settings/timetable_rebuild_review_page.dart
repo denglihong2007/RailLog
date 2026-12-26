@@ -375,6 +375,7 @@ class _ProposalCard extends StatelessWidget {
                   ),
                 ],
                 selected: decision == null ? const {} : {decision!},
+                showSelectedIcon: false,
                 onSelectionChanged: enabled
                     ? (selection) =>
                           onDecide(selection.isEmpty ? null : selection.first)

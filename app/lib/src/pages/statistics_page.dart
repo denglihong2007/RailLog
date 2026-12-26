@@ -595,6 +595,7 @@ class _ModeSelector<T> extends StatelessWidget {
             )
             .toList(growable: false),
         selected: {value},
+        showSelectedIcon: false,
         onSelectionChanged: (selection) => onChanged(selection.first),
       ),
     );

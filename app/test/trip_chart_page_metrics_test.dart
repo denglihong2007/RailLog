@@ -2,6 +2,7 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
+import 'package:raillog/src/models/trip_chart_series.dart';
 import 'package:raillog/src/pages/trip_chart_page.dart';
 import 'package:raillog/src/theme/app_theme.dart';
 
@@ -130,6 +131,31 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1 段行程'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  testWidgets('分段筛选切换选项时胶囊宽度不变', (tester) async {
+    await _pumpPage(tester, trips);
+
+    await tester.tap(find.byIcon(Icons.tune));
+    await tester.pumpAndSettle();
+
+    final railFilter = find.byType(SegmentedButton<TripChartRailFilter>);
+    final initialWidth = tester.getSize(railFilter).width;
+
+    await tester.tap(find.text('非铁路'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(railFilter).width,
+      moreOrLessEquals(initialWidth, epsilon: 0.01),
+    );
+
+    await tester.tap(find.text('铁路'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(railFilter).width,
+      moreOrLessEquals(initialWidth, epsilon: 0.01),
+    );
     expect(tester.takeException(), isNull);
   }, timeout: const Timeout(Duration(seconds: 30)));
 }

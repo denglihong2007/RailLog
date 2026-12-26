@@ -246,6 +246,7 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
                         ),
                       ],
                       selected: {descending},
+                      showSelectedIcon: false,
                       onSelectionChanged: (selection) {
                         setSheetState(() => descending = selection.first);
                       },
@@ -467,6 +468,7 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
               ),
           ],
           selected: {_viewIndex},
+          showSelectedIcon: false,
           onSelectionChanged: (selection) => setState(() {
             _viewIndex = selection.first;
             _focusedName = null;
