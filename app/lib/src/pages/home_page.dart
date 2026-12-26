@@ -521,7 +521,7 @@ class _HomePageState extends State<HomePage> {
         .toDouble();
     final topClearance = _advertisementVisible
         ? kFloatingTopBarBannerClearance
-        : kFloatingTopBarClearance;
+        : floatingTopBarClearance(context);
     final maxSheetHeight = constraints.maxHeight > topClearance
         ? constraints.maxHeight - topClearance
         : 0.0;
@@ -538,7 +538,7 @@ class _HomePageState extends State<HomePage> {
           : TripMapBackground(
               tripsFuture: _mapTripsFuture,
               fitPadding: [
-                (floatingTopBarClearance() + 8).round(),
+                (floatingTopBarClearance(context) + 8).round(),
                 collapsedExtent.round() + 8,
                 48,
                 48,
@@ -1757,6 +1757,7 @@ class _PublicUserPageState extends State<PublicUserPage> {
     final wrapsOwnerGroup =
         !isEmpty && constraints.maxWidth < kFloatingTopBarTwoRowBreakpoint;
     final topClearance = floatingTopBarClearance(
+      context,
       rows: wrapsOwnerGroup ? 2 : 1,
     );
     final maxSheetHeight = constraints.maxHeight > topClearance

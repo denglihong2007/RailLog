@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:raillog/src/pages/all_trips_page.dart';
@@ -106,8 +107,10 @@ void main() {
 
     final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
     final rowBottom = tester.getRect(find.byTooltip('里程趋势')).bottom;
-    final visualBottom =
-        rowBottom - (kFloatingTopBarRowExtent - kFloatingTopBarHeight) / 2;
+    final rowExtent = floatingTopBarRowExtent(
+      tester.element(find.byType(MapSheetLayout)),
+    );
+    final visualBottom = rowBottom - (rowExtent - kFloatingTopBarHeight) / 2;
     final sheetTop = (1 - layout.maxSize) * 800;
     expect(sheetTop - visualBottom, closeTo(12, 0.01));
 
@@ -139,8 +142,26 @@ void main() {
 
     final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
     final rowBottom = tester.getRect(find.byTooltip('里程趋势')).bottom;
-    final visualBottom =
-        rowBottom - (kFloatingTopBarRowExtent - kFloatingTopBarHeight) / 2;
+    final rowExtent = floatingTopBarRowExtent(
+      tester.element(find.byType(MapSheetLayout)),
+    );
+    final visualBottom = rowBottom - (rowExtent - kFloatingTopBarHeight) / 2;
+    final sheetTop = (1 - layout.maxSize) * 800;
+    expect(sheetTop - visualBottom, closeTo(12, 0.01));
+  });
+
+  testWidgets('桌面端窄屏空间不足时按实际按钮高度为最高档让位', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await _pumpPublicUser(tester, const Size(360, 800));
+
+    final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
+    final rowBottom = tester.getRect(find.byTooltip('里程趋势')).bottom;
+    final rowExtent = floatingTopBarRowExtent(
+      tester.element(find.byType(MapSheetLayout)),
+    );
+    expect(rowExtent, kFloatingTopBarHeight);
+    final visualBottom = rowBottom - (rowExtent - kFloatingTopBarHeight) / 2;
     final sheetTop = (1 - layout.maxSize) * 800;
     expect(sheetTop - visualBottom, closeTo(12, 0.01));
   });

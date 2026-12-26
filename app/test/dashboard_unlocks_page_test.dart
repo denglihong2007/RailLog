@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:raillog/src/models/dashboard_trip_entry.dart';
 import 'package:raillog/src/models/dashboard_unlock_entry.dart';
 import 'package:raillog/src/models/trip_record.dart';
@@ -153,9 +154,34 @@ void main() {
     );
     final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
     final secondRowBottom = tester.getRect(find.byTooltip('排序方式')).bottom;
+    final rowExtent = floatingTopBarRowExtent(
+      tester.element(find.byType(MapSheetLayout)),
+    );
     final visualBottom =
-        secondRowBottom -
-        (kFloatingTopBarRowExtent - kFloatingTopBarHeight) / 2;
+        secondRowBottom - (rowExtent - kFloatingTopBarHeight) / 2;
+    final sheetTop = (1 - layout.maxSize) * 800;
+    expect(sheetTop - visualBottom, closeTo(12, 0.01));
+  });
+
+  testWidgets('桌面端窄屏两行顶栏按实际按钮高度为最高档让位', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await _pumpPage(
+      tester,
+      size: const Size(360, 800),
+      primaryViewLabel: '车型',
+      otherViews: [
+        DashboardUnlockView(label: '车号', entries: [_entry('CR400AF-2011')]),
+      ],
+    );
+    final layout = tester.widget<MapSheetLayout>(find.byType(MapSheetLayout));
+    final secondRowBottom = tester.getRect(find.byTooltip('排序方式')).bottom;
+    final rowExtent = floatingTopBarRowExtent(
+      tester.element(find.byType(MapSheetLayout)),
+    );
+    expect(rowExtent, kFloatingTopBarHeight);
+    final visualBottom =
+        secondRowBottom - (rowExtent - kFloatingTopBarHeight) / 2;
     final sheetTop = (1 - layout.maxSize) * 800;
     expect(sheetTop - visualBottom, closeTo(12, 0.01));
   });

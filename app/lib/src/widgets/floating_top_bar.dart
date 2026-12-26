@@ -5,19 +5,8 @@ const double kFloatingTopBarTop = 12.0;
 const double kFloatingTopBarHeight = 40.0;
 const double kFloatingTopBarGap = 8.0;
 
-/// 悬浮按钮带 Material 最小点击区，实际布局占位 48，比视觉高度多出的
-/// 上下各 4 也要算进行高与行距，否则多行顶栏会互相贴住。
+/// 悬浮按钮带 Material 最小点击区的布局占位（移动端 48）。
 const double kFloatingTopBarRowExtent = 48.0;
-
-/// 点击区比视觉高度多出的下沿：清除区按可见下沿算，再留 12，所以从
-/// 布局占位下沿只再让出 8。
-const double _kFloatingTopBarBottomGap = 8.0;
-
-/// 单行悬浮顶栏下方需要让出的高度。
-const double kFloatingTopBarClearance =
-    kFloatingTopBarTop +
-    kFloatingTopBarRowExtent +
-    _kFloatingTopBarBottomGap;
 
 /// 顶栏下再叠一行公告/广告横幅时需要让出的高度。
 ///
@@ -33,13 +22,25 @@ const double kFloatingTopBarBannerClearance =
 /// 悬浮顶栏的操作组放不下时整组换到第二行的宽度断点。
 const double kFloatingTopBarTwoRowBreakpoint = 460.0;
 
-/// 多行悬浮顶栏下方需要让出的高度。
-double floatingTopBarClearance({int rows = 1}) => rows <= 1
-    ? kFloatingTopBarClearance
-    : kFloatingTopBarTop +
-          rows * kFloatingTopBarRowExtent +
-          (rows - 1) * kFloatingTopBarGap +
-          _kFloatingTopBarBottomGap;
+/// 单个悬浮按钮在当前平台的实际布局占位高度。
+///
+/// 移动端点击区把 40 高的按钮撑到 48；桌面端
+/// [MaterialTapTargetSize.shrinkWrap] 下保持 40。
+double floatingTopBarRowExtent(BuildContext context) =>
+    Theme.of(context).materialTapTargetSize == MaterialTapTargetSize.padded
+    ? kFloatingTopBarRowExtent
+    : kFloatingTopBarHeight;
+
+/// 多行悬浮顶栏下方需要让出的高度：从最后一行可见下沿再留 12。
+double floatingTopBarClearance(BuildContext context, {int rows = 1}) {
+  final rowExtent = floatingTopBarRowExtent(context);
+  final tapPadding = (rowExtent - kFloatingTopBarHeight) / 2;
+  return kFloatingTopBarTop +
+      (rows - 1) * (rowExtent + kFloatingTopBarGap) +
+      tapPadding +
+      kFloatingTopBarHeight +
+      12;
+}
 
 /// 单个悬浮圆形按钮：底色与应用常规背景一致，与地图上的全屏按钮同款。
 class FloatingPillButton extends StatelessWidget {

@@ -624,6 +624,7 @@ class _DashboardUnlocksPageState extends State<DashboardUnlocksPage> {
     final colors = Theme.of(context).colorScheme;
     final bottomInset = MediaQuery.paddingOf(context).bottom;
     final topClearance = floatingTopBarClearance(
+      context,
       rows: _twoRowFloatingBar(constraints.maxWidth) ? 2 : 1,
     );
     final hasProgress = progressCatalog != null && !_showPieView;

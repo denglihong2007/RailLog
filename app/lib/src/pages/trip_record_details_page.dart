@@ -590,7 +590,7 @@ class _TripDetailsContentState extends State<_TripDetailsContent> {
             .toDouble();
         final maxSheetHeight = math.max(
           0.0,
-          constraints.maxHeight - kFloatingTopBarClearance,
+          constraints.maxHeight - floatingTopBarClearance(context),
         );
         final maxSize = (maxSheetHeight / constraints.maxHeight)
             .clamp(minSize, kMapSheetMaxSize)
