@@ -13,6 +13,17 @@ const double kFloatingTopBarRowExtent = 48.0;
 const double kFloatingTopBarClearance =
     kFloatingTopBarTop + kFloatingTopBarRowExtent + 12;
 
+/// 顶栏下再叠一行公告/广告横幅时需要让出的高度。
+///
+/// 横幅按视觉高度 [kFloatingTopBarHeight] 排在 40 高的行位下，而不是 48 的
+/// 悬浮按钮行，多算 8 会和横幅之间拉开一段异常空隙。
+const double kFloatingTopBarBannerClearance =
+    kFloatingTopBarTop +
+    kFloatingTopBarHeight +
+    kFloatingTopBarGap +
+    kFloatingTopBarHeight +
+    12;
+
 /// 多行悬浮顶栏下方需要让出的高度。
 double floatingTopBarClearance({int rows = 1}) => rows <= 1
     ? kFloatingTopBarClearance

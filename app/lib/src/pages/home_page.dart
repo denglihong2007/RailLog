@@ -519,9 +519,9 @@ class _HomePageState extends State<HomePage> {
     final minSize = (collapsedExtent / constraints.maxHeight)
         .clamp(0.18, 0.5)
         .toDouble();
-    final topClearance = floatingTopBarClearance(
-      rows: _advertisementVisible ? 2 : 1,
-    );
+    final topClearance = _advertisementVisible
+        ? kFloatingTopBarBannerClearance
+        : kFloatingTopBarClearance;
     final maxSheetHeight = constraints.maxHeight > topClearance
         ? constraints.maxHeight - topClearance
         : 0.0;
